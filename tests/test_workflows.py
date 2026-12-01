@@ -117,7 +117,10 @@ def steps_of(text, uses):
 
 
 PER_JOB = "AGENT_TOOLSDIRECTORY: ${{ runner.temp }}/tool"
-PER_RUNNER = "AGENT_TOOLSDIRECTORY: ${{ runner.workspace }}/../python-${{ runner.name }}"
+# A hosted runner is named "GitHub Actions <id>" and the spaces break setup-python's setup.sh, so only a
+# self-hosted runner keeps its own directory; a hosted one gets the directory of the job.
+PER_RUNNER = ("AGENT_TOOLSDIRECTORY: ${{ runner.environment == 'self-hosted' && "
+              "format('{0}/../python-{1}', runner.workspace, runner.name) || format('{0}/tool', runner.temp) }}")
 
 
 @pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.y*ml")), ids=lambda p: p.name)

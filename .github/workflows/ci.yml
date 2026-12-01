@@ -38,7 +38,9 @@ jobs:
           # is shared by every runner on the host and setup-python writes into it without a lock, while a runner
           # runs one job at a time. Only in this read-only workflow; tools go into a virtualenv of the job, so no
           # package a job installs reaches the next one.
-          AGENT_TOOLSDIRECTORY: ${{ runner.workspace }}/../python-${{ runner.name }}
+          # A hosted runner is named "GitHub Actions <id>" and the spaces break setup-python's setup.sh, so only a
+          # self-hosted runner keeps its own directory; a hosted one gets the directory of the job.
+          AGENT_TOOLSDIRECTORY: ${{ runner.environment == 'self-hosted' && format('{0}/../python-{1}', runner.workspace, runner.name) || format('{0}/tool', runner.temp) }}
         with:
           python-version: ${{ matrix.python }}
       - name: Virtualenv of this job
