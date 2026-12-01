@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+__pycache__/
+*.pyc
+.managed
+.pytest_cache/
+.ruff_cache/
+# Release archives built by `hk release build`
+dist/
+
+# Workstation-local mise settings, local only
+.mise.local.toml
+
+# Local working notes and reports, never committed
+research_notes/
+reports/

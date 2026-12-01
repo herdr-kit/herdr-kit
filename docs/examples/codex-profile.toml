@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Example: one account that runs Claude and Codex, and one account that runs Codex only
+# (copy into ~/.config/herdr-kit/config.toml and adapt; docs/reference/providers.md).
+#
+# A profile is one account's environment. Its `env` may name the home of each provider it uses:
+# CLAUDE_CONFIG_DIR for Claude, CODEX_HOME for Codex, GEMINI_CLI_HOME (the folder that holds `.gemini`) for Gemini.
+# `providers` is the list of the providers the profile's agents may run under; without it a profile is Claude plus every
+# provider whose home variable it names, and nothing is refused. With it, only those providers start there.
+#
+# Credentials never go in env. Every value of `env` reaches the panes as an argument of `herdr agent start`, so it is
+# visible in the process list. Log in inside the provider's own home with the provider's login command (a person runs
+# it), or use a secret manager. `hk doctor` warns `profile_env_credential` for an env key that looks like a credential,
+# and names the key, never the value.
+
+[[profile]]
+name = "work"
+pool = "default"
+env = { CLAUDE_CONFIG_DIR = "~/.claude-work", CODEX_HOME = "~/.codex-work" }
+providers = ["claude", "codex"]
+
+# A Codex-only account: `providers = ["codex"]` means the implicit ~/.claude is not counted for it in `hk usage`,
+# placement, `hk switch` or `hk doctor`, and a Claude project is refused here.
+[[profile]]
+name = "codex-only"
+pool = "default"
+env = { CODEX_HOME = "~/.codex-only" }
+providers = ["codex"]
+
+[[session]]
+name = "work"
+alias = "hw"
+profile = "work"
+
+[[session]]
+name = "codex"
+alias = "hx"
+profile = "codex-only"
+
+# A Claude project, as always. `[defaults] model` and `effort` are Claude's: they never reach a Codex or Gemini agent.
+[[project]]
+name = "api"
+path = "~/code/api"
+sessions = ["work"]
+model = "sonnet"
+
+# A Codex project. `model` is passed as `-m gpt-5` at start; an `effort` is not passed (`hk doctor` warns `model_unmapped`),
+# and `-m` in agent_args as well as `model` is a config error. `hk restart kb --dry-run` prints the launch line once
+# `[compact] providers` lists codex (below); the restart run itself needs a measurement on a logged-in Codex (not available). The agent runs under any session
+# whose profile lists "codex", here both. A Codex agent is pinned: a handoff or a switch stops it with its session.
+[[project]]
+name = "kb"
+path = "~/code/kb"
+agent = "codex"
+model = "gpt-5"
+sessions = ["work", "codex"]
+
+# The one switch for every action on a non-Claude agent, off by default (`["claude"]`: Claude is always on). Uncomment it to
+# make `hk restart kb --dry-run` plan the Codex restart and `hk doctor` say, per capability, why a listed provider does nothing
+# yet (`provider_inert:codex:compact`, `:statefile`, `:resume`; each needs a measurement on a logged-in Codex (not available)).
+# Nothing is typed into a Codex pane either way. A `[[compact.rule]]` without `providers` stays Claude-only.
+# [compact]
+# providers = ["claude", "codex"]

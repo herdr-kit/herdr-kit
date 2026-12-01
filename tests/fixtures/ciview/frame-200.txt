@@ -1,0 +1,20 @@
+CI · 10:00:00 · data 10 s old
+POOLS  pool-a ▰▰▰▰▰▰▰ 7/7  pool-b ▰▰▱▱ 2/4    RUNNERS  2 online  1 offline  1 drain
+MAIN   ✓ green  a1b2c3d  verdict 14 min ago
+ALARMS ⚠ slot wait 28 min (PR #201)
+       ⚠ stale status ci-heavy-grant 5 h (PR #202)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ITEM    STAGE         CLASS         Q  WAIT       WAITING ON             RUNNER   RED
+▶ PR #201 ■▶··· grant   class-x       1  28 min ⚠   heavy slot pool-a
+  PR #202 ■▶··· grant   class-y/first    5 h ⚠      orphan: ci-heavy-grant
+  PR #203 ■■✗·· tests   class-x                                            runner-2 ✗ bats-shard-3
+  main    ■■▶·· tests   class-z                                            runner-1
+  PR #204 ■■▶·· tests   class-x                                            runner-1
+  PR #205 ■■■■■ done    class-z
+
+
+
+
+
+
+↑↓ select  enter detail  p pools  o open  m main  r refresh  f filter: all  q quit

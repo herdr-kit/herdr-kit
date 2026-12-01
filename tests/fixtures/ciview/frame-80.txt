@@ -1,0 +1,16 @@
+CI · 10:00:00 · data 10 s old
+POOLS  pool-a ▰▰▰▰▰▰▰ 7/7  pool-b ▰▰▱▱ 2/4
+RUNNERS  2 online  1 offline  1 drain
+MAIN   ✓ green  a1b2c3d  verdict 14 min ago
+ALARMS ⚠ slot wait 28 min (PR #201)
+       ⚠ stale status ci-heavy-grant 5 h (PR #202)
+────────────────────────────────────────────────────────────────────────────────
+  ITEM    STAGE         CLASS Q  WAIT       WAITING ON     RED
+▶ PR #201 ■▶··· grant   clas… 1  28 min ⚠   heavy slot po…
+  PR #202 ■▶··· grant   clas…    5 h ⚠      orphan: ci-he…
+  PR #203 ■■✗·· tests   clas…                              ✗ bats-shard-3
+  main    ■■▶·· tests   clas…
+  PR #204 ■■▶·· tests   clas…
+  PR #205 ■■■■■ done    clas…
+
+↑↓ select  enter detail  p pools  o open  m main  f filter: all  q quit

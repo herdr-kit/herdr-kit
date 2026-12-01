@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+id = "herdr-kit"
+name = "herdr-kit"
+version = "0.66.4"
+min_herdr_version = "0.9.3"
+description = "Workspaces per project, agents per pane, notifications, CI status and lazy dev tabs from ~/.config/herdr-kit/config.toml"
+platforms = ["macos", "linux"]
+
+[[actions]]
+id = "start-agent"
+title = "Start agent here"
+description = "Start the configured coding agent in the focused shell pane"
+contexts = ["workspace"]
+command = ["sh", "hook.sh", "start-agent"]
+
+[[actions]]
+id = "new-agent-pane"
+title = "New agent pane"
+description = "Split the focused pane and start the configured coding agent in the new pane"
+contexts = ["workspace"]
+command = ["sh", "hook.sh", "new-agent-pane"]
+
+[[actions]]
+id = "reconcile"
+title = "Sync workspaces"
+description = "Create missing workspaces and tabs from the herdr-kit config"
+contexts = ["workspace"]
+command = ["sh", "hook.sh", "reconcile"]
+
+[[actions]]
+id = "window-title"
+title = "Refresh window title"
+description = "Show session, account and workspace in the terminal window title"
+contexts = ["workspace"]
+command = ["sh", "hook.sh", "window-title"]
+
+[[actions]]
+id = "ci-refresh"
+title = "Refresh CI status"
+description = "Refresh the $ci sidebar token for every workspace of this session"
+contexts = ["workspace"]
+command = ["sh", "hook.sh", "ci-all"]
+
+[[startup]]
+command = ["sh", "hook.sh", "startup"]
+
+[[events]]
+on = "workspace.focused"
+command = ["sh", "hook.sh", "window-title"]
+
+[[events]]
+on = "tab.focused"
+command = ["sh", "hook.sh", "window-title"]
+
+[[events]]
+on = "tab.focused"
+command = ["sh", "hook.sh", "lazy-tab"]
+
+[[events]]
+on = "workspace.focused"
+command = ["sh", "hook.sh", "lazy-tab"]
+
+[[events]]
+on = "workspace.focused"
+command = ["sh", "hook.sh", "ci"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["sh", "hook.sh", "notify"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["sh", "hook.sh", "start-prompt"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["sh", "hook.sh", "start-prompt"]

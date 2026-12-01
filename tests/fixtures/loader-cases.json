@@ -1,0 +1,226 @@
+{
+ "about": "Which install record Claude Code 2.1.296 loads for a plugin, derived from an internal fixture; keep the two in step. Per case: cwd is the session start directory; roots maps a directory to its canonical checkout root (absent = not in a git checkout); missing lists installPaths absent on disk; noInstallPath lists record indexes whose installPath field is removed; expect is the record that loads.",
+ "rule": "Applicable: scope user or managed; or scope project/local with projectPath === cwd, or roots[projectPath] and roots[cwd] both set and equal. Choice: the first applicable record in array order with an installPath on disk; else the first applicable with an installPath; else the first applicable.",
+ "records": [
+  {
+   "scope": "user",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.11.1",
+   "version": "1.11.1",
+   "installedAt": "2026-01-01T00:00:00Z",
+   "lastUpdated": "2026-01-01T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  },
+  {
+   "scope": "project",
+   "projectPath": "/work/projects/acme/app",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.10.0",
+   "version": "1.10.0",
+   "installedAt": "2026-01-02T00:00:00Z",
+   "lastUpdated": "2026-01-02T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  },
+  {
+   "scope": "project",
+   "projectPath": "/work/projects/acme/svc",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.10.0",
+   "version": "1.10.0",
+   "installedAt": "2026-01-03T00:00:00Z",
+   "lastUpdated": "2026-01-03T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  },
+  {
+   "scope": "project",
+   "projectPath": "/work/projects/acme/site",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.10.0",
+   "version": "1.10.0",
+   "installedAt": "2026-01-04T00:00:00Z",
+   "lastUpdated": "2026-01-04T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  },
+  {
+   "scope": "project",
+   "projectPath": "/work/projects/acme/web",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.10.0",
+   "version": "1.10.0",
+   "installedAt": "2026-01-05T00:00:00Z",
+   "lastUpdated": "2026-01-05T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  },
+  {
+   "scope": "project",
+   "projectPath": "/work",
+   "installPath": "/work/.claude/plugins/cache/market/guard-plugin/1.11.1",
+   "version": "1.11.1",
+   "installedAt": "2026-01-06T00:00:00Z",
+   "lastUpdated": "2026-01-06T12:00:00Z",
+   "gitCommitSha": "0000000000000000000000000000000000000000"
+  }
+ ],
+ "cases": [
+  {
+   "name": "svc as measured on 2.1.296: the user record, first in the array, loads",
+   "measured": true,
+   "cwd": "/work/projects/acme/svc",
+   "roots": {
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [],
+   "noInstallPath": [],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "svc with the user record missing on disk: the svc project record loads",
+   "cwd": "/work/projects/acme/svc",
+   "roots": {
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 2,
+    "version": "1.10.0"
+   }
+  },
+  {
+   "name": "a subfolder of svc: the svc record applies by the checkout root",
+   "cwd": "/work/projects/acme/svc/docs",
+   "roots": {
+    "/work/projects/acme/svc/docs": "/work/projects/acme/svc",
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 2,
+    "version": "1.10.0"
+   }
+  },
+  {
+   "name": "a worktree of svc: its checkout root is svc's main checkout",
+   "cwd": "/work/projects/acme/svc/.claude/worktrees/w1",
+   "roots": {
+    "/work/projects/acme/svc/.claude/worktrees/w1": "/work/projects/acme/svc",
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 2,
+    "version": "1.10.0"
+   }
+  },
+  {
+   "name": "the user record without installPath is skipped: the svc record loads",
+   "cwd": "/work/projects/acme/svc",
+   "roots": {
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [],
+   "noInstallPath": [
+    0
+   ],
+   "expect": {
+    "index": 2,
+    "version": "1.10.0"
+   }
+  },
+  {
+   "name": "another repository: no project record applies; nothing on disk, so the first with an installPath",
+   "cwd": "/work/projects/other",
+   "roots": {
+    "/work/projects/other": "/work/projects/other"
+   },
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "the home folder (not a git checkout): the exact-path record applies, but the user record comes first",
+   "cwd": "/work",
+   "roots": {},
+   "missing": [],
+   "noInstallPath": [],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "a folder under home that is not a checkout: the home record does not apply, only the user one",
+   "cwd": "/work/notes",
+   "roots": {},
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "home is itself a checkout (dotfiles): the nearest .git is home, so the home record applies in any folder under it without its own .git (the user record, first, has no installPath here)",
+   "cwd": "/work/notes",
+   "roots": {
+    "/work/notes": "/work",
+    "/work": "/work"
+   },
+   "missing": [],
+   "noInstallPath": [
+    0
+   ],
+   "expect": {
+    "index": 5,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "no applicable record has an installPath: the first applicable loads",
+   "cwd": "/work/projects/acme/svc",
+   "roots": {
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [],
+   "noInstallPath": [
+    0,
+    2
+   ],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  },
+  {
+   "name": "a submodule inside svc (a .git file without commondir): its own root, so the svc record does not apply there",
+   "cwd": "/work/projects/acme/svc/vendor/lib",
+   "roots": {
+    "/work/projects/acme/svc/vendor/lib": "/work/projects/acme/svc/vendor/lib",
+    "/work/projects/acme/svc": "/work/projects/acme/svc"
+   },
+   "missing": [
+    "/work/.claude/plugins/cache/market/guard-plugin/1.11.1"
+   ],
+   "noInstallPath": [],
+   "expect": {
+    "index": 0,
+    "version": "1.11.1"
+   }
+  }
+ ],
+ "paths": "Paths are compared as strings (NFC), with no realpath. Claude Code records the start directory as a physical path: measured on 2.1.296, a session started through a symlinked folder reports the target. projectPath is written from that start directory. An implementation that gets cwd from a logical path ($PWD, a shell prompt) resolves it to the physical path first; projectPath is used as written.",
+ "checkoutRoots": "roots[dir] is Claude Code's canonical checkout root, taken from the nearest .git upward (a directory, or a file). It is the folder itself for a .git directory. For a .git file it is the main checkout, but only for a valid worktree (gitdir → commondir → worktrees/<name>, with a gitdir backlink). For any other .git file (a submodule, a --separate-git-dir repo, a broken worktree) it is the folder itself."
+}

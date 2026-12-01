@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+name: DCO
+
+# Reports pull request commits without a Signed-off-by trailer (Developer Certificate of Origin,
+# CONTRIBUTING.md). Informational: the job always succeeds and lists missing sign-offs as warnings and
+# in the job summary, so it never blocks a merge. Do not make it a required check.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Check Signed-off-by on each commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          echo "## DCO sign-off" >> "$GITHUB_STEP_SUMMARY"
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$c" | git interpret-trailers --parse | grep -q '^Signed-off-by: .\+ <.\+@.\+>$'; then
+              subject=$(git log -1 --format=%s "$c")
+              echo "::warning title=DCO::commit ${c:0:12} has no Signed-off-by line: $subject"
+              echo "- \`${c:0:12}\` $subject" >> "$GITHUB_STEP_SUMMARY"
+              missing=$((missing + 1))
+            fi
+          done
+          if [ "$missing" -eq 0 ]; then
+            echo "Every commit is signed off." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo
+              echo "$missing commit(s) without a sign-off. Add one with \`git commit --amend -s\` or"
+              echo "\`git rebase --signoff $BASE\`, then force-push (CONTRIBUTING.md). This check is informational."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

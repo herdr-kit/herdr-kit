@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Example: two Claude accounts kept apart, one for work and one for private projects
+# (copy into ~/.config/herdr-kit/config.toml and adapt; docs/reference/profiles-and-pools.md).
+#
+# A profile is one account's environment (its Claude config folder). A pool is a group of profiles, and a pool
+# is a hard wall: switching, handoff, migration and messages between agents never cross from one pool to another.
+# A config with a single account needs none of this.
+#
+# Each profile needs a config folder of its own. Do not share settings.json, CLAUDE.md or the projects folder
+# between the two (copy them, do not symlink): `hk doctor` warns when a file is shared across the wall.
+
+[features]
+hq = true                      # the coordinator workspaces (a pool without `hq = true` runs none: `hk doctor` warns)
+
+[[pool]]
+name = "work"
+hq = true                      # a coordinator of its own for this pool: the project hq-work
+sees = []                      # the pools whose names an agent here may see in read-only views
+
+[[pool]]
+name = "private"
+hq = true                      # and one for this pool: the project hq-private (optional: without it `hk doctor` warns
+                               # `pool_hq_missing`, and the warning is harmless if you do not want a second coordinator)
+
+[[profile]]
+name = "acme"
+pool = "work"
+env = { CLAUDE_CONFIG_DIR = "~/.claude-work" }
+
+[[profile]]
+name = "home"
+pool = "private"
+env = { CLAUDE_CONFIG_DIR = "~/.claude-private" }
+
+# Sessions name their profile; the profile decides the pool.
+[[session]]
+name = "work"
+alias = "hw"
+profile = "acme"
+
+[[session]]
+name = "private"
+alias = "hp"
+profile = "home"
+
+# Placement (docs/reference/placement.md) chooses the session, and so the profile, where a new agent starts when a project has
+# two or more sessions to choose between. "report" (the default, written out here) only logs what it would choose
+# (`hk placement log`); read it for a few days, then set mode = "act". "off" turns it off. It never crosses a pool.
+[placement]
+mode = "report"
+history_days = 30              # a transcript of the project newer than this many days is its history
+
+# A project lists the sessions it may run in; keep them within one pool.
+[[project]]
+name = "api"
+path = "~/code/api"
+sessions = ["work"]
+profile = "acme"               # optional pin: placement starts this project under this profile (must be in its pool;
+                               # with a single session there is nothing to choose, so it only documents the intent)
+
+[[project]]
+name = "blog"
+path = "~/code/blog"
+sessions = ["private"]

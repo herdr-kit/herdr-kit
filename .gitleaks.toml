@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# gitleaks configuration (gitleaks dir <tree>). The default rules stay on. The test suite carries a few
+# synthetic values on purpose (redaction and audit fixtures); each is cleared here by the exact value it has,
+# only for the rule that reports it and only inside the file that holds it, never by a wildcard. The allow-lists
+# sit on the rules, not at the top level: a top-level allow-list with paths clears the whole file whatever its
+# regexes say. A check made before publication plants a different token in an allow-listed file and expects a finding,
+# so a wider rule fails the check.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "curl-auth-header"
+
+[[rules.allowlists]]
+description = "synthetic fixture values in tests/test_dialogs.py"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)tests/test_dialogs\.py$''']
+regexes = [
+  "^curl\\ \\-H\\ 'Authorization:\\ Bearer\\ abc123short'$",
+]
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "synthetic fixture values in tests/test_audit.py"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)tests/test_audit\.py$''']
+regexes = [
+  "^TOKEN\":\\ \"SENTINEL\\-secret\\-123\"$",
+  "^apiKeyHelper\":\\ \"SENTINEL\\-secret\\-123\"$",
+]
+
+[[rules.allowlists]]
+description = "synthetic fixture values in tests/test_dialogs.py"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)tests/test_dialogs\.py$''']
+regexes = [
+  "^TOKEN=abcdef123456\"$",
+  "^TOKEN=abcdef123457\"$",
+]
+
+[[rules]]
+id = "jwt"
+
+[[rules.allowlists]]
+description = "synthetic fixture values in tests/test_dialogs.py"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)tests/test_dialogs\.py$''']
+regexes = [
+  "^eyJhbGciOiJIUzI1NiJ9\\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\\.c2lnbmF0dXJlc2lnbmF0dXJl\"$",
+]

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Public-readiness debt: occurrences that existed when the guard was added.
+#
+# Format: ["<tracked file>"] then <token> = { count = <n>, reason = "<why>" }.
+# Tokens are defined in tests/public_ready_tokens.toml. This list only shrinks:
+# the guard fails when a file or token is not listed here, when a file has more
+# occurrences than its count (new debt), and when it has fewer (lower the count;
+# delete the entry at zero) in the same PR. New code never gets an entry. See CONTRIBUTING.md.
+

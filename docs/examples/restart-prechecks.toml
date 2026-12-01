@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Example restart prechecks for `hk restart` (copy into ~/.config/herdr-kit/config.toml and adapt).
+#
+# herdr-kit ships no prechecks of its own. These three are the ones releases up to 0.9.9 had built in: a
+# project whose checkout has `mise` tasks that report its release trains and its incident mode. Up to 0.9.9
+# the group was built in under a project's name; pick your own name for it and use that name in the
+# compact rule:
+#
+#   restart_precheck = "~/.local/share/herdr-kit/releases/current/bin/herdr-kit restart-precheck release-gate --dir ~/src/app"
+#
+# The keys are described in docs/reference/agent-operations.md (Restarting an agent, "Restart prechecks are data").
+
+# `mise run conductor:status -- --json` in the checkout: a JSON object with a `trains` list, no train in
+# staging or prod, and `prodGate` present and null.
+[restart.prechecks.conductor]
+command = ["mise", "run", "conductor:status", "--", "--json"]
+label = "conductor:status"
+dir_files = ["mise.toml", ".mise.toml"]
+dir_message = "not a repository with a mise config"
+json_list = "trains"
+json_null = "prodGate"
+item_field = "stage"
+item_deny = ["prod", "production", "staging"]
+item_noun = "train"
+ok_message = "clear: {count} train(s), none in staging/prod, prodGate null"
+
+# `mise run incident:status` in the checkout: exactly one line, "incident-mode: no active incident".
+[restart.prechecks.incident]
+command = ["mise", "run", "incident:status"]
+label = "incident:status"
+dir_files = ["mise.toml", ".mise.toml"]
+dir_message = "not a repository with a mise config"
+expect_lines = ["incident-mode: no active incident"]
+ok_message = "no active incident"
+
+# Both, in order, stopping at the first that is not clear.
+[restart.prechecks.release-gate]
+all = ["conductor", "incident"]
+ok_message = "clear: no train in staging/prod, prodGate null, no active incident"

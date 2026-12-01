@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Recommended Herdr add-ons. `hk init` offers the ones marked recommended; `hk plugins add <id>`
+# installs any of them. Bumping `ref` here upgrades everyone who has the plugin on the next update.
+#
+# kind = "plugin": a Herdr plugin installed from GitHub (`herdr plugin install <source> --ref <ref>`);
+#                  keys bind its actions (command = "<plugin id>.<action>").
+# kind = "popup":  no install, only a shortcut that opens `command` in a Herdr popup; `requires`
+#                  names the program it needs.
+
+[[item]]
+id = "herdr-sidebar"
+kind = "plugin"
+source = "alexarthurs/herdr-sidebar/plugins/herdr-sidebar"
+ref = "v0.15.0"
+recommended = true
+description = "VS Code-like sidebar: file explorer, search, source control; docks on the left of every tab"
+keys = [
+  { key = "prefix+shift+e", action = "open-sidebar", description = "sidebar: show/hide (explorer)" },
+  { key = "prefix+shift+s", action = "show-git", description = "sidebar: source control" },
+  { key = "prefix+shift+o", action = "quick-open", description = "sidebar: quick open file" },
+]
+
+[[item]]
+id = "herdr-file-viewer"
+kind = "plugin"
+source = "smarzban/herdr-file-viewer"
+ref = "v1.17.0"
+recommended = true
+description = "Git-aware read-only file viewer in a split or a tab"
+keys = [
+  { key = "prefix+f", action = "open-file-viewer", description = "file viewer in a split" },
+  { key = "prefix+shift+f", action = "open-file-viewer-tab", description = "file viewer in a tab" },
+]
+
+[[item]]
+id = "lazygit"
+kind = "popup"
+requires = "lazygit"
+recommended = true
+description = "lazygit in a popup, in the folder of the active pane (needs lazygit: brew install lazygit)"
+keys = [
+  { key = "prefix+shift+l", command = 'cd "${HERDR_ACTIVE_PANE_CWD:-$PWD}" && lazygit', description = "lazygit (popup)", width = "90%", height = "90%" },
+]

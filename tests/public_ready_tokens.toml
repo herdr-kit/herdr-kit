@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Public-readiness tokens: what must not appear in shipped code and templates.
+#
+# One data file, read by tests/test_public_ready.py and meant to be reused by a
+# future publish-guard declaration. Patterns are Python regular expressions
+# (TOML literal strings, so backslashes are literal). Use (?i) for
+# case-insensitive matching. Each token names the scope it applies to.
+#
+# A token may name `exempt`: a regular expression for paths inside its scope that it
+# does not apply to (e.g. translation catalogs for the language token), and `skip_line`:
+# a regular expression for lines it does not scan (e.g. the SPDX copyright header).
+#
+# Existing occurrences are recorded in tests/public_ready_allow.toml.
+# Rules: CONTRIBUTING.md ("Rules for every pull request").
+
+[scopes]
+# Default code, shipped templates, the Herdr plugin and the installer.
+shipped = ["lib/", "bin/", "plugin/", "templates/", "install.sh"]
+# Code whose user-facing defaults must be English.
+code = ["lib/", "bin/", "plugin/"]
+# Everything that goes into the public tree as written: shipped code plus the public docs and the
+# GitHub templates. In zero-debt mode it covers every exported file.
+exported = ["lib/", "bin/", "plugin/", "templates/", "install.sh", "README.md", "docs/", ".github/",
+            "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md"]
+
+[tokens.decision-id]
+pattern = '\bD-\d+(?:\.\d+)?\b'
+scope = "shipped"
+why = "internal decision record ids"
+hit = "per D-4.1"
+miss = "AD-1 D-day"
+
+[tokens.personal-path]
+pattern = '/Users/[A-Za-z]|/home/(?!user/)[a-z][a-z0-9_-]*/|~/\.claude_[A-Za-z0-9]'
+scope = "shipped"
+why = "personal or machine-specific paths"
+hit = "/Users/someone/x ~/.claude_b /home/someone/x /home/userx/y"
+miss = "~/.claude-work /home/ ~/.claude /home/user/x"
+
+[tokens.secret-ref]
+pattern = 'op://'
+scope = "shipped"
+why = "password-manager references (vault and item names)"
+hit = "op://vault/item/field"
+
+[tokens.email]
+pattern = '(?i)\b(?!git@)[a-z0-9._%+-]+@(?!example\.(?:com|org|net|test|invalid|example)\b)(?![a-z0-9.-]*users\.noreply\.github\.com)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b'
+scope = "shipped"
+why = "personal e-mail addresses (example.com and the reserved example domains, GitHub noreply and git@host SSH URLs are fine)"
+hit = "mail jane.doe@corp.io"
+miss = "jane@example.com 1+jane@users.noreply.github.com git@github.com:owner/repo.git a@example.test b@example.invalid"
+
+[tokens.dangling-spec]
+pattern = 'docs/superpowers/|\bspec 20\d\d-\d\d-\d\d-[a-z0-9-]+'
+scope = "shipped"
+why = "points at a design document the public export leaves out"
+hit = "see docs/superpowers/specs/x.md and spec 2026-11-01-default-session"
+miss = "docs/public/CLAUDE.md and a spec of its own"
+
+[tokens.polish-diacritics]
+pattern = '[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]'
+scope = "code"
+# Translation catalogs other than English hold other languages by design; en.toml is the base and stays English.
+exempt = '^lib/herdr_kit/locales/(?!en\.toml$)[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?\.toml$'
+# The copyright holder's name in the SPDX header comment is a name, not a user-facing default.
+# REUSE-IgnoreStart
+skip_line = '^# SPDX-FileCopyrightText: \d{4}(-\d{4})? Bogumił Wrona$'
+# REUSE-IgnoreEnd
+why = "user-facing defaults must be English; other languages come from config or a translation catalog"
+hit = "zażółć"
+miss = "plain English"
+
+# Zero-debt mode (HERDR_KIT_PUBLIC_ZERO_DEBT=1), used on the exported public tree
+# at export time (the export runs the guard in this mode): the allow-list must be empty, tokens whose scope is
+# in `widen` apply to every file (docs, tests, README and CHANGELOG too), and the
+# files in `exempt` are skipped because they define the tokens and their controls.
+# `placeholder` marks values the owner still has to fill in (copyright holder,
+# contacts); a tree that still contains one is not published by accident.
+[zero_debt]
+widen = ["shipped", "exported"]
+exempt = ["tests/public_ready_tokens.toml", "tests/test_public_ready.py", "tests/public_tokens.py"]
+placeholder = '<(?:HOLDER|security contact|conduct contact|OWNER|REPO)>'

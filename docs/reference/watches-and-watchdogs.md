@@ -1,0 +1,129 @@
+<!--
+SPDX-FileCopyrightText: 2026 Bogumił Wrona
+SPDX-License-Identifier: MIT
+-->
+
+# Reference: Watches, idle watchdog, session crons and lane governor
+
+Part of the herdr-kit reference ([index](README.md)).
+
+<!-- manual:begin -->
+## Watches
+
+A watch is a project script that herdr-kit runs for you, outside the model. The compact daemon starts it every
+`every` seconds; the agent is woken only when its output changes, the watch goes blind or sees again, or a
+heartbeat is due. A run that finds nothing new costs no tokens. Add one `[[watch]]` entry per script to
+`config.toml`:
+
+```toml
+[[watch]]
+name = "prs"                                   # lower-case letters, digits, _ and -
+agent = "work/lead"                            # who is woken: SESSION/AGENT
+command = ["~/bin/watch-prs.sh", "owner/repo"]  # no shell; the first word is the script
+every = "5m"                                   # at least 60 s
+timeout = "60s"                                # 1 s up to just under every (default 60s, or every - 1 s when shorter)
+heartbeat = "12h"                              # wake even when nothing changed (default: never)
+cwd = "~/work/project"                         # optional
+ignore = ["^generated at "]                    # optional: lines matching a regex do not count as a change
+```
+
+The script prints the state you watch and exits non-zero when its source is stale (the API is down, a login ran
+out). It may print up to 64 KiB; the agent gets up to 2000 characters of it. `ignore` takes regular expressions;
+a line that matches one is left out when the output is compared, so a timestamp does not wake the agent every run.
+`heartbeat` wakes the agent after that long without any wake, so silence can be told apart from a dead watch.
+`templates/watch-example.sh` prints the open pull requests of one repository with their check states and is a good
+starting point.
+
+The agent receives one message per wake, and its first line says why:
+
+- `watch <name>: changed` and the new output;
+- `watch <name>: blind: <why>`, when the script failed, timed out, printed nothing, printed more than 64 KiB or printed text that is not UTF-8;
+- `watch <name>: sees again`, when a blind watch works again;
+- `watch <name>: heartbeat` and the current output.
+
+The script's environment is minimal: only `PATH`, `HOME`, `LANG`, `LC_ALL` and `HK_WATCH` (the watch name). It
+gets its credentials from its own keychain, `op` or config file; herdr-kit never passes a token to it.
+
+**The output goes into the agent's prompt: never print secrets.** The agent is shown it as data, not as
+instructions, and any third-party text in it (pull request titles, commit messages) is someone else's words.
+
+Watches keep running under `hk compact halt`, which stops compact actions, not monitoring. They stop when
+`[watches] enabled = false` (the off switch for all watches; or remove the entry) or when the daemon stops.
+
+```
+hk watch run <name>     # run one watch now, as the daemon would
+hk watch status [--json]   # per watch: last run, last action, blind or ok, next run
+```
+
+The output of each run is appended to `watch-<name>.log` in the `logs` directory of the cache directory. `hk doctor`
+warns about a watch that has not run for three times its `every` and about a blind one.
+
+## Idle watchdog
+
+An agent that stopped can sit unnoticed for hours: a cron inside a Claude session dies with a compact, a restart or a
+profile switch. `[idle_watch]` runs in the compact daemon instead. It finds agents by **name** in `herdr agent list`
+of every running session (no profile in the config), so it keeps working when the profile changes.
+
+```toml
+[idle_watch]
+enabled = true            # default false
+idle_minutes = 20         # idle this long, with no PR of its own, before a wake
+wakes_before_alarm = 2    # wakes in a row that changed nothing before the ALARM
+notify = "hq"             # gets a copy of every wake (no wake) and the ALARM (with a wake); "" = nobody
+
+[[idle_watch.agent]]
+name = "api-main"
+message = "[wake:REQUEST] WIP 0 since {since}: take the next item from the register"   # {since}: clock time idleness began
+pr_branch_not = "^chore/tracking-hygiene"   # head branches that are another agent's, not this one's
+
+[[idle_watch.agent]]
+name = "api-hygiene"
+pr_branch = "^chore/tracking-hygiene"       # only these head branches count as this agent's PRs
+```
+
+An agent counts as stalled when its status is `idle` for `idle_minutes` and none of the author's open PRs in its folder
+(`gh pr list --author @me`) has a head branch matching `pr_branch` and not `pr_branch_not`. Herdr reports an agent as
+working while its subagents run, so idle already means none is working. When `gh` cannot answer, the PR condition is
+left out (one needless wake beats a missed stall). The check repeats every `idle_minutes`. After `wakes_before_alarm`
+wakes without a PR or a long stretch of work in between, `notify` gets the ALARM once and the agent is left alone until
+it works for `idle_minutes` or opens a PR. A wake that cannot be sent counts as a failed wake. `hk doctor` warns about a
+configured agent that is not running. With several pools, `notify = "hq"` means the coordinator of the idle agent's own pool (`hq-<pool>`); a pool without a running coordinator gets no copy and the log has `idle_watch_wall`. Every wake and alarm is in `hk compact log`.
+
+## Session crons after a compact
+
+Claude Code keeps session crons in the process, so a compact, a restart or a profile change leaves an agent without any
+of them and nothing says so. `hk crons hook` is a SessionStart hook that reads the agent's own state file (the one
+`[compact]` names for it, found by agent name, so no profile is in any path), takes the lines `- Cron <id> — <name>`
+from its section "Zadania w tle" (or "Background tasks") and puts them into the agent's context with the reminder to
+re-create them. An agent whose file lists no cron gets nothing; the hook never fails a start. It needs no config key.
+Register it per Claude profile in `settings.json` (event `SessionStart`):
+
+```
+~/.local/share/herdr-kit/releases/current/bin/herdr-kit crons hook || true
+```
+
+`hk doctor` warns about an agent whose state file lists crons in a profile where the hook is not registered.
+
+## Lane governor
+
+Long test runs fail when other agents' test runs take the CPU at the same time. If your machine already serialises
+heavy runs with a mkdir lock that records its holder in an `owner.json` (`pid`, `childPid`, `pgid`), the compact
+daemon can give the holder the CPU: while the lock is held, every other heavy lane of yours runs in Darwin background
+(E cores, throttled I/O; what `taskpolicy -b` does). When nobody holds the lock, what the governor put in background
+(and the children that inherited it) runs normally again; a process in background for another reason (`taskpolicy -b`,
+a launchd `Background` job) keeps it. The governor remembers each process it backgrounded by pid and start time, so a
+reused pid is never released. Nothing is stopped, killed or reniced, and only processes inside lane trees are changed.
+
+```toml
+[lanes]
+enabled = true
+dry_run = true      # log what it would do (lane_background / lane_release in the compact log), change nothing
+protect = ["~/.cache/example/heavy-lane.lock/owner.json"]
+# patterns = ["vitest", "pytest"]   # regular expressions naming heavy commands; replaces the defaults
+```
+
+A lane is a process whose command line matches a pattern, with all its descendants. A shell, `claude`, `git`, `gh`, an editor or a pager is never a lane itself, whatever its arguments mention (an agent's `claude -p "fix the pytest failure"`, `git commit -m "…vitest…"`), and `claude` is never in a lane; the command such a shell runs can be. A holder is recognised from `owner.json` only while its `pid` started before the recorded `since` (a reused pid is not a holder), and each change is logged once. `hk lanes status` lists them and
+what the next tick does; `hk lanes release` takes every lane out of background at once, whoever put it there (to roll back: run it, then
+`enabled = false`; the first tick after turning it off releases what the governor backgrounded). `hk doctor` warns when the governor is on
+and nothing would be protected. macOS only (Darwin background); elsewhere the calls fail and nothing changes.
+

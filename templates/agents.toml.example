@@ -1,0 +1,134 @@
+# Example agent catalog for `hk agents generate`. Copy it to ~/.config/herdr-kit/agents.toml and edit it there.
+#
+# Each [[agent]] becomes a Claude Code subagent definition, .claude/agents/<name>.md, for every [[target]] that
+# lists it. `hk agents generate` writes the frontmatter from these keys; `prompt` gives the body:
+#   prompt = "template:<name>"  -> templates/agents/<name>.md shipped with herdr-kit
+#   prompt = "<file>"           -> a file under ~/.config/herdr-kit/agents/ (your own bodies)
+#
+# Model and effort per review kind (the cost table): cheap mechanical checks run on a small model, the kinds
+# where a missed bug is expensive run on the strongest one.
+#   review-lint                               haiku  medium  (runs commands, reports their output)
+#   review-tests, reviewer                    sonnet medium
+#   review-logic, review-security, review-risk opus   high
+#   judge                                     opus   high    (judgment before a production act)
+# An agent gets the model and effort set here only when its caller passes no `model` or `effort` parameter;
+# the reviewer's body tells it to pass neither when it spawns the kinds.
+#
+# Every review agent sets `omit_claude_md = true` (rendered `omitClaudeMd: true`): it starts without the user's,
+# the project's and the local CLAUDE.md, like an outside auditor, and works from its brief. `tools` is an allowlist,
+# so no MCP tool reaches a review agent, and none loads a skill: each kind's checklist is in its own prompt.
+#
+# Every review agent sets `read_only = true`: the generated definition drops Edit, Write and NotebookEdit
+# (disallowedTools) and runs `hk agents guard --read-only` before each Bash call. That guard is an allowlist: only
+# plain reads pass (git status/diff/log/show, gh pr view/diff/checks, ls, cat, grep, find, ... in one pipeline,
+# with listed options); everything else is refused. The reviewer needs `Agent` to run the kinds; `spawn_only`
+# limits it to them (a hook refuses any other subagent type).
+# `run_commands` (review-lint and review-tests only) also lets through commands that start with one of these
+# prefixes word for word and add only paths or test selectors (`tests/test_x.py::test_y`; no option, no `=`): a
+# flag you want goes into the prefix itself, as in "python3 -m pytest -q". Such a command runs the project's own
+# code (tests, build scripts), which the guard cannot see: that is trust in the project's tests, not a sandbox.
+# Leave it out to keep an agent on the strict allowlist. Edit the list to your projects' commands.
+# `git_roots` and `git_repos` (together) let the kinds run `git -C <dir>` on a linked work tree (`git worktree add`)
+# of one of the repositories, under one of the roots: where the coordinator's session makes its review work trees.
+# Add both to each read-only kind, for example:
+#   git_roots = ["/private/tmp/claude-501/<the coordinator session's directory>"]
+#   git_repos = ["~/projects/app"]
+# With `run_commands` as well, a kind runs the project's commands in such a directory as
+# `<herdr-kit> agents run <dir> <command>` (it starts in its caller's directory, and `cd` is refused).
+# `fetch_urls` (https URLs) lets a kind `curl` one GET of exactly one of those, for example a health endpoint.
+# `gh_wrapper = true` lets a kind run `<herdr-kit> agents gh <gh arguments>`: gh with the read-only token that the
+# top-level [gh_tokens] table names for the repository's owner, instead of the session's own token, which may have
+# expired. Each value is "keychain:<service>", a keychain item that holds the token (the catalog never holds one):
+#   [gh_tokens]
+#   example-org = "keychain:herdr-kit-gh-example-org"
+# Hooks in a project's .claude/agents/ run only after the folder's trust dialog is accepted, and not in `-p` runs.
+
+[[agent]]
+name = "reviewer"
+description = "Code review coordinator: picks the review kinds a change needs, runs them as subagents and merges their findings into one verdict (PASS, PASS with findings, VETO). Give it the change (diff path, commit range or PR number) and the project path."
+prompt = "template:reviewer"
+model = "sonnet"
+effort = "medium"
+tools = ["Agent", "Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+spawn_only = ["review-lint", "review-tests", "review-logic", "review-security", "review-risk"]
+# `review_scope` lets this agent's guard run exactly `<herdr-kit> review scope <project> [--pr N] <files>`, which
+# says which changed files the project's PR gate reviews (.claude/review-gate.json): the expensive kinds
+# run only on the rest.
+review_scope = true
+
+[[agent]]
+name = "review-lint"
+description = "Runs the project's lint, typecheck, build and test commands on a change and reports only their results. Read-only."
+prompt = "template:review-lint"
+model = "haiku"
+effort = "medium"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+run_commands = ["python3 -m pytest -q", "python3 -m pytest", "ruff check", "npm test", "npm run lint", "make test", "go test", "cargo test", "uv run pytest", "uv run pytest -q"]
+
+[[agent]]
+name = "review-tests"
+description = "Reviews whether a change is tested: missing tests, weak assertions, weakened or skipped tests. Read-only."
+prompt = "template:review-tests"
+model = "sonnet"
+effort = "medium"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+run_commands = ["python3 -m pytest -q", "python3 -m pytest", "ruff check", "npm test", "npm run lint", "make test", "go test", "cargo test", "uv run pytest", "uv run pytest -q"]
+
+[[agent]]
+name = "review-logic"
+description = "Reviews the logic of a change for bugs: wrong results, edge cases, broken callers, races. Read-only."
+prompt = "template:review-logic"
+model = "opus"
+effort = "high"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+
+[[agent]]
+name = "review-security"
+description = "Reviews a change for security flaws: auth, secrets, payments, network, permissions, infrastructure as code. Read-only."
+prompt = "template:review-security"
+model = "opus"
+effort = "high"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+
+[[agent]]
+name = "review-risk"
+description = "Reviews the risk of shipping a change: data migrations, production config, compatibility, architecture, rollback. Read-only."
+prompt = "template:review-risk"
+model = "opus"
+effort = "high"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+
+[[agent]]
+name = "judge"
+description = "Judgment before a production act: a coordinator calls it for a CONCUR or PV before a production act, a production slot grant or a veto, and it answers GO, NO-GO or NEED-MORE with quoted evidence from sources it reads itself. Read-only."
+prompt = "template:judge"
+model = "opus"
+effort = "high"
+tools = ["Read", "Grep", "Glob", "Bash"]
+read_only = true
+omit_claude_md = true
+
+# A target is a project directory that gets the listed agents. By default the files are written to a staging
+# folder under herdr-kit's state dir, and you copy them into the project yourself. With `direct = true` they are
+# written into `dir`/.claude/agents/ in place (with a backup of any file they change); a direct target must not
+# be inside a git checkout, so herdr-kit never writes into a project's working tree.
+# A target with `user = true` (and `direct = true`) is a Claude profile, the folder CLAUDE_CONFIG_DIR points at
+# (~/.claude by default, or a second profile folder): the files go to `dir`/agents/, the profile's user-scope
+# agents, so every session of that profile can spawn them without a file in any project checkout. A project's own
+# .claude/agents/ wins on a name clash.
+[[target]]
+name = "demo-project"
+dir = "~/projects/demo"
+agents = ["reviewer", "review-lint", "review-tests", "review-logic", "review-security", "review-risk"]

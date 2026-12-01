@@ -1,0 +1,33 @@
+{
+ "conditions": {},
+ "from": "s1",
+ "layout": null,
+ "left": [],
+ "move": [
+  {
+   "agent": "api",
+   "caller": false,
+   "cdir": "<HOME>/.claude-one",
+   "cwd": "",
+   "pane": "w1:p1",
+   "project": "api",
+   "sid": "sid-api",
+   "status": "idle"
+  },
+  {
+   "agent": "web",
+   "caller": false,
+   "cdir": "<HOME>/.claude-one",
+   "cwd": "",
+   "pane": "w2:p1",
+   "project": "web",
+   "sid": "sid-web",
+   "status": "idle"
+  }
+ ],
+ "notes": [],
+ "refusals": [],
+ "refused": {},
+ "to": "s2",
+ "wait_minutes": 1
+}

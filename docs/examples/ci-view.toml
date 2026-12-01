@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Example [ci_view] section for config.toml: `hk ci view`, a read-only terminal view of a CI board.
+# The board is neutral JSON (schema 1, see docs/examples/board-v1.json); a script of yours converts the
+# state of your own CI dispatcher into it, so no project-specific code lives in herdr-kit.
+[ci_view]
+enabled = true                  # off by default; with [features] hq = true a "CI" tab joins the HQ workspace
+tab = true                      # false: no tab, run `hk ci view` yourself
+refresh_seconds = 30            # how often the board is re-read; GitHub is never called by this loop
+dispatcher_state = { command = ["~/bin/ci-board.sh"] }   # or { path = "~/.local/state/ci/board.json" }
+data_stale_seconds = 300       # the age of the data turns red from this (and from three refresh intervals)
+stale_status_minutes = 60       # alarm: a pending status older than this with no run behind it
+slot_wait_alarm_minutes = 20    # alarm: a wait for a heavy slot longer than this
+ghost_run_hours = 24            # a GitHub run queued or in progress this long, with nothing to act on, is a ghost: off the list (g shows them);
+                                # a slot wait, a pending status, a red job and the red main's row are never ghosts
+
+# GitHub is called only for the job list of a detail view, for the verdict of main (at the start, every
+# gh_main_refresh_seconds, and on `m`), through one cache shared by all viewers (ETag, 304 costs nothing):
+gh_main_refresh_seconds = 300   # how often main is re-checked; 0 = only on `m`, otherwise at least 60
+gh_detail_ttl_seconds = 60      # a cached answer younger than this is served with no call (minimum 60)
+gh_min_remaining = 1000         # below this many remaining requests no call is made
+gh_max_calls_per_hour = 120     # ceiling for all viewers together

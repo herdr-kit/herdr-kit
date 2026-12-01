@@ -1,0 +1,985 @@
+{
+ "empty": {
+  "config": "",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "hq": {
+  "config": "[features]\nhq = true\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": true,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [
+    {
+     "agent": "claude",
+     "agent_args": [],
+     "agents": [
+      "HQ"
+     ],
+     "builtin": true,
+     "layout": "single",
+     "name": "hq",
+     "path": "<HOME>/.config/herdr-kit/hq",
+     "sessions": [
+      "*"
+     ],
+     "start_prompts": {},
+     "tabs": [
+      {
+       "exclusive": false,
+       "label": "Context",
+       "lazy_command": "<ROOT>/bin/herdr-kit context --watch",
+       "ports": []
+      }
+     ]
+    }
+   ],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [
+      "hq"
+     ],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": [
+      "hq"
+     ]
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "missing": {
+  "config": null,
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": false,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "realistic": {
+  "config": "\nversion = 1\n[defaults]\nagent = \"claude\"\nagent_args = [\"--model\", \"opus\"]\nautostart = [\"api\"]\n[[defaults.tabs]]\nlabel = \"Shell\"\n[features]\nhq = true\nci_status = false\n[context]\nstate_dir = \"~/state/sessions\"\nlarge_tokens = 150000\n[notifications]\non = [\"blocked\"]\n[update]\nchannel = \"main\"\n[hq]\npath = \"~/hq\"\nagent_name = \"Lead\"\n[compact]\nenabled = true\ndry_run = false\nsoft_threshold = 400000\nhard_threshold = 600000\nrestart_precheck_required = [\"api-*\"]\n[[compact.rule]]\nagents = [\"reviewer\"]\nexclude = true\n[[compact.rule]]\nsessions = [\"personal\"]\nsoft_threshold = \"50%\"\n[[session]]\nname = \"work\"\nalias = \"hw\"\nenv = { CLAUDE_CONFIG_DIR = \"~/.claude-work\" }\n[[session]]\nname = \"personal\"\nalias = \"hp\"\nenv = { CLAUDE_CONFIG_DIR = \"~/.claude-personal\" }\nprojects = [\"web\"]\nautostart = []\n[[project]]\nname = \"api\"\npath = \"~/code/api\"\nagents = [\"API-Main\", \"Reviewer\"]\nlayout = \"split-right\"\nstart_prompts = { \"API-Main\" = \"/start\" }\nsessions = [\"work\"]\n[[project.tabs]]\nlabel = \"Dev\"\nlazy_command = \"npm run dev\"\nports = [3000]\n[[project]]\nname = \"web\"\npath = \"~/code/web\"\nagent = \"codex\"\n[[plugin]]\nid = \"my-tool\"\nkind = \"plugin\"\nsource = \"example/my-tool\"\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [
+    "--model",
+    "opus"
+   ],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": false,
+    "enabled": true,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": 600000,
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [
+     "api-*"
+    ],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [
+     {
+      "agents": [
+       "reviewer"
+      ],
+      "exclude": true
+     },
+     {
+      "sessions": [
+       "personal"
+      ],
+      "soft_threshold": "50%"
+     }
+    ],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": 400000,
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 150000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/state/sessions"
+   },
+   "custom_plugins": [
+    {
+     "id": "my-tool",
+     "kind": "plugin",
+     "source": "example/my-tool"
+    }
+   ],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": false,
+    "context": true,
+    "hq": true,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/hq",
+   "notifications": {
+    "on": [
+     "blocked"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [
+    {
+     "agent": "claude",
+     "agent_args": [
+      "--model",
+      "opus"
+     ],
+     "agents": [
+      "Lead"
+     ],
+     "builtin": true,
+     "layout": "single",
+     "name": "hq",
+     "path": "<HOME>/hq",
+     "sessions": [
+      "*"
+     ],
+     "start_prompts": {},
+     "tabs": [
+      {
+       "exclusive": false,
+       "label": "Context",
+       "lazy_command": "<ROOT>/bin/herdr-kit context --watch",
+       "ports": []
+      }
+     ]
+    },
+    {
+     "agent": "claude",
+     "agent_args": [
+      "--model",
+      "opus"
+     ],
+     "agents": [
+      "API-Main",
+      "Reviewer"
+     ],
+     "builtin": false,
+     "layout": "split-right",
+     "name": "api",
+     "path": "<HOME>/code/api",
+     "sessions": [
+      "work"
+     ],
+     "start_prompts": {
+      "API-Main": "/start"
+     },
+     "tabs": [
+      {
+       "exclusive": true,
+       "label": "Shell",
+       "lazy_command": "",
+       "ports": []
+      },
+      {
+       "exclusive": true,
+       "label": "Dev",
+       "lazy_command": "npm run dev",
+       "ports": [
+        3000
+       ]
+      }
+     ]
+    },
+    {
+     "agent": "codex",
+     "agent_args": [
+      "--model",
+      "opus"
+     ],
+     "agents": [
+      "web"
+     ],
+     "builtin": false,
+     "layout": "single",
+     "name": "web",
+     "path": "<HOME>/code/web",
+     "sessions": [
+      "*"
+     ],
+     "start_prompts": {},
+     "tabs": [
+      {
+       "exclusive": true,
+       "label": "Shell",
+       "lazy_command": "",
+       "ports": []
+      }
+     ]
+    }
+   ],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "hw",
+     "autostart": [
+      "api",
+      "hq"
+     ],
+     "env": {
+      "CLAUDE_CONFIG_DIR": "<HOME>/.claude-work"
+     },
+     "implicit": false,
+     "name": "work",
+     "projects": [
+      "hq",
+      "api",
+      "web"
+     ]
+    },
+    {
+     "alias": "hp",
+     "autostart": [
+      "hq"
+     ],
+     "env": {
+      "CLAUDE_CONFIG_DIR": "<HOME>/.claude-personal"
+     },
+     "implicit": false,
+     "name": "personal",
+     "projects": [
+      "hq",
+      "web"
+     ]
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "main"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "session-no-projects": {
+  "config": "[[session]]\nname = \"x\"\nprojects = []\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": false,
+     "name": "x",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "single-rule-table": {
+  "config": "[compact.rule]\nagents = [\"x\"]\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "stray-include": {
+  "config": "version = 1\ninclude = [\"missing.toml\"]\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "stray-machine-table": {
+  "config": "version = 1\n[[session]]\nname = \"a\"\n[[session]]\nname = \"b\"\n[machine]\nsessions = [\"a\"]\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": false,
+     "name": "a",
+     "projects": []
+    },
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": false,
+     "name": "b",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ },
+ "version-only": {
+  "config": "version = 1\n",
+  "effective": {
+   "activate": {
+    "marketplace": "",
+    "plugin_config_dir": ""
+   },
+   "agent": "claude",
+   "agent_args": [],
+   "compact": {
+    "allow_clear": true,
+    "busy_max_minutes": 180,
+    "cooldown_minutes": 30,
+    "dry_run": true,
+    "enabled": false,
+    "exclude": false,
+    "focus_template": "",
+    "halt_file": "<HOME>/.local/state/herdr-kit/compact/HALT",
+    "hard_threshold": "80%",
+    "interval": 15,
+    "min_idle_seconds": 120,
+    "prepare_template": "herdr-kit compact: twój kontekst ma {ctx}; za chwilę zostanie wyczyszczony. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file}: cel pracy; co zrobione i co w toku; otwarte sprawy i decyzje (z godzinami); następny krok; ważne ścieżki, gałęzie, sha; oraz sekcję „Zadania w tle”: każdy cron sesji i każde zadanie w tle (powłoka, podagent, Monitor) z id, celem i tym, czego oczekujesz po jego wyniku.\n2. Wybierz tryb. mode=clear tylko wtedy, gdy do kontynuacji wystarczy sam ten plik: nie masz cronów sesji ani podagentów działających w tle i nie czekasz na wynik, który ma wrócić do tej rozmowy. W każdym innym przypadku mode=compact.\n3. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-COMPACT id={id} mode=<clear|compact> state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment (np. czekasz na wdrożenie), zamiast tego odpowiedz linią DEFER-COMPACT id={id} for=<minuty, najwyżej 45> reason=<jedno słowo> (najwyżej dwa razy z rzędu).\nNa przyszłość: przed krytycznym krokiem możesz sam wstrzymać compact: `hk compact hold --for 30m --reason <słowo>` (najwyżej 60 min), a po nim `hk compact release`.",
+    "prepare_timeout_minutes": 15,
+    "prewarm_minutes": 10,
+    "restart_precheck": "",
+    "restart_precheck_required": [],
+    "resume_template": "herdr-kit compact: kontekst wyczyszczony (/clear). Przeczytaj {state_file}, najpierw sekcję „Zadania w tle” (wyniki tych zadań mogą przyjść do tej rozmowy), potem kontynuuj od następnego kroku. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "rules": [],
+    "size_source": "record",
+    "skip_focused": true,
+    "soft_threshold": "60%",
+    "state_file": "",
+    "state_max_age_minutes": 20,
+    "verify_minutes": 10,
+    "window_tokens": 1000000
+   },
+   "context": {
+    "large_tokens": 100000,
+    "refresh_seconds": 15,
+    "state_dir": "<HOME>/.local/state/herdr-kit/context"
+   },
+   "custom_plugins": [],
+   "exists": true,
+   "features": {
+    "auto_update": true,
+    "ci_status": "auto",
+    "context": true,
+    "hq": false,
+    "keybindings": true,
+    "notifications": true,
+    "window_title": true
+   },
+   "hq_dir": "<HOME>/.config/herdr-kit/hq",
+   "notifications": {
+    "on": [
+     "blocked",
+     "done"
+    ],
+    "terminal": "auto"
+   },
+   "plugins": [],
+   "projects": [],
+   "restart": {
+    "age_reason_template": "wersja pluginów sprzed {age_days} d",
+    "prechecks": {},
+    "prepare_template": "herdr-kit restart ({why}): za chwilę nowy proces claude w tym panelu, z --resume tej rozmowy. Rozmowa zostanie; podagenci i powłoki w tle zginą, crony sesji mogą nie wrócić. W tej turze, bez nowej pracy:\n1. Zapisz (nadpisz) stan do {state_file} z sekcją „Zadania w tle”: każdy cron sesji (harmonogram, prompt, cel), żeby po wznowieniu go odtworzyć.\n2. Zakończ turę ostatnią linią dokładnie tak:\nREADY-FOR-RESTART id={id} state=<pełna ścieżka pliku stanu>\nJeśli teraz to zły moment, odpowiedz zamiast tego linią DEFER-RESTART id={id} reason=<jedno słowo>.",
+    "resume_tail_template": " To wznowienie po restarcie procesu (herdr-kit restart). Najpierw uruchom CronList: --resume może przywrócić crony sesji. Odtwórz (CronCreate) tylko te crony z sekcji „Zadania w tle”, których brakuje, bez duplikatów, potem uruchom CronList jeszcze raz i wypisz wynik. Pierwsza linia odpowiedzi: RESUMED id={id} state={state_file}",
+    "resume_template": "herdr-kit restart: nowy proces claude (--resume) po aktualizacji pluginów. Przeczytaj {state_file}, najpierw sekcję „Zadania w tle”, potem kontynuuj od następnego kroku.",
+    "state_section": "Zadania w tle"
+   },
+   "sessions": [
+    {
+     "alias": "",
+     "autostart": [],
+     "env": {},
+     "implicit": true,
+     "name": "default",
+     "projects": []
+    }
+   ],
+   "shell": {
+    "short_alias": true
+   },
+   "tab_label": "Agents",
+   "update": {
+    "channel": "stable"
+   }
+  },
+  "machine": "[hq]\npath = \"~/src/api\"\n"
+ }
+}

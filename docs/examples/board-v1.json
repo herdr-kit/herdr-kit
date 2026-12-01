@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "generated_at": "2026-11-07T10:00:00Z",
+  "repo": "example/app",
+  "pools": [
+    {"name": "pool-a", "heavy_used": 7, "heavy_limit": 7, "holders": ["PR #101 ci", "PR #103 ci"]},
+    {"name": "pool-b", "heavy_used": 2, "heavy_limit": 4}
+  ],
+  "runners": [
+    {"name": "runner-1", "pool": "pool-a", "state": "online"},
+    {"name": "runner-2", "pool": "pool-a", "state": "offline"},
+    {"name": "runner-3", "pool": "pool-b", "state": "drain"}
+  ],
+  "main": {"sha": "a1b2c3d", "verdict": "green", "verdict_at": "2026-11-07T09:46:00Z", "url": "https://example.test/main/a1b2c3d"},
+  "rows": [
+    {"key": "PR #101", "workflow": "ci", "repo": "example/app", "run_id": 4101, "sha": "s101", "url": "https://example.test/pull/101", "title": "waits for a slot",
+     "stage": "grant", "class": "class-x", "queue_pos": 1, "waiting_since": "2026-11-07T09:32:00Z",
+     "waiting_on": "heavy slot pool-a", "runner": null, "red_jobs": [], "stale_statuses": [], "jobs": []},
+    {"key": "PR #102", "repo": "example/app", "sha": "s102", "url": "https://example.test/pull/102", "title": "orphan status",
+     "stage": "grant", "class": "class-y",
+     "stale_statuses": [{"context": "ci-heavy-grant", "state": "pending", "since": "2026-11-07T05:00:00Z"}]},
+    {"key": "PR #103", "sha": "s103", "url": "https://example.test/pull/103", "title": "tests running",
+     "stage": "tests", "class": "class-x", "runner": "runner-1", "red_jobs": ["bats-shard-3"],
+     "jobs": [{"name": "bats-1", "group": "bats", "state": "success", "seconds": 190, "url": "https://example.test/job/1"},
+              {"name": "bats-shard-3", "group": "bats", "state": "failure", "seconds": 95, "url": "https://example.test/job/3"}]}
+  ]
+}

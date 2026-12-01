@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# herdr-kit launcher (shell shortcut: `hk`). Finds Python 3.11+ even where `python3` is older
+# (macOS ships 3.9 as /usr/bin/python3, and login shells put it first). The interpreter found is
+# cached in ~/.cache/herdr-kit/python. Python never imports from the current directory: the probes run
+# isolated (-I, which 3.9 has too) and herdr-kit itself with -P (3.11+; keeps PYTHONPATH for $root/lib), so a
+# `shlex.py` or `herdr_kit/` in the checkout an agent works in cannot replace herdr-kit's code (hk agents guard).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/herdr-kit/python
+ok() { [ -n "$1" ] && "$1" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
+py=${HERDR_KIT_PYTHON:-}
+if [ -z "$py" ] && [ -r "$cache" ]; then
+  py=$(cat "$cache")
+  [ -x "$py" ] || py=
+fi
+if [ -z "$py" ]; then
+  PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/mise/shims"
+  for c in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+    p=$(command -v "$c" 2>/dev/null) || continue
+    real=$("$p" -I -c 'import sys; print(sys.executable)' 2>/dev/null) || continue
+    if ok "$real"; then py=$real; break; fi
+  done
+  [ -n "$py" ] || { echo "herdr-kit: Python 3.11+ not found (macOS: brew install python@3.14)" >&2; exit 1; }
+  mkdir -p "$(dirname "$cache")" && printf '%s\n' "$py" > "$cache"
+fi
+PYTHONPATH="$root/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -P -m herdr_kit "$@"

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "generated_at": "2026-11-07T09:59:50Z",
+  "pools": [{"name": "pool-a", "heavy_used": 7, "heavy_limit": 7}, {"name": "pool-b", "heavy_used": 2, "heavy_limit": 4}],
+  "runners": [
+    {"name": "runner-1", "pool": "pool-a", "state": "online"}, {"name": "runner-2", "pool": "pool-a", "state": "online"},
+    {"name": "runner-3", "pool": "pool-b", "state": "offline"}, {"name": "runner-4", "pool": "pool-b", "state": "drain"}
+  ],
+  "main": {"sha": "a1b2c3d4e5", "verdict": "green", "verdict_at": "2026-11-07T09:46:00Z", "url": "https://example.test/main"},
+  "rows": [
+    {"key": "main", "sha": "a1b2c3d4e5", "url": "https://example.test/main", "stage": "tests", "class": "class-z", "runner": "runner-1", "title": "main after merge"},
+    {"key": "PR #201", "sha": "s201", "url": "https://example.test/pull/201", "title": "waits for a heavy slot", "stage": "grant", "class": "class-x",
+     "queue_pos": 1, "waiting_since": "2026-11-07T09:32:00Z", "waiting_on": "heavy slot pool-a"},
+    {"key": "PR #202", "sha": "s202", "url": "https://example.test/pull/202", "title": "orphaned grant status", "stage": "grant", "class": "class-y/first",
+     "stale_statuses": [{"context": "ci-heavy-grant", "state": "pending", "since": "2026-11-07T05:00:00Z"}]},
+    {"key": "PR #203", "sha": "s203", "url": "https://example.test/pull/203", "title": "a red shard", "stage": "tests", "class": "class-x",
+     "runner": "runner-2", "red_jobs": ["bats-shard-3"],
+     "jobs": [{"name": "unit", "group": "", "state": "success", "seconds": 140, "url": "https://example.test/job/9"},
+              {"name": "bats-shard-1", "group": "bats", "state": "success", "seconds": 190, "url": "https://example.test/job/1"},
+              {"name": "bats-shard-2", "group": "bats", "state": "success", "seconds": 200, "url": "https://example.test/job/2"},
+              {"name": "bats-shard-3", "group": "bats", "state": "failure", "seconds": 95, "url": "https://example.test/job/3"},
+              {"name": "e2e-1", "group": "e2e", "state": "success", "seconds": 300, "url": "https://example.test/job/4"},
+              {"name": "e2e-2", "group": "e2e", "state": "in_progress", "seconds": 0, "url": "https://example.test/job/5"}]},
+    {"key": "PR #204", "sha": "s204", "url": "https://example.test/pull/204", "title": "tests running", "stage": "tests", "class": "class-x", "runner": "runner-1"},
+    {"key": "PR #205", "sha": "s205", "url": "https://example.test/pull/205", "title": "merged and deploying", "stage": "done", "class": "class-z"}
+  ]
+}

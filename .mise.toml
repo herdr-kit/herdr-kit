@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+[tools]
+# CI installs it from this pin (jdx/mise-action, install_args): the runner hosts carry no shellcheck of their
+# own, and a distro copy on older runners made the result depend on the host a job landed on.
+shellcheck = "0.11.0"
+# The secret scan of CI (`gitleaks dir`), pinned the same way.
+gitleaks = "8.30.1"

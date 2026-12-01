@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Status line wrapper: records the weekly usage of this Claude profile for herdr-kit (hk usage, hk handoff), then
+# runs the status line command given as arguments with the same input. In settings.json:
+#   "statusLine": {"type": "command", "command": "<herdr-kit>/bin/hk-statusline ~/.claude/statusline.sh"}
+# Runs on every refresh: the interpreter comes from herdr-kit's cache (written by `hk`), else python3.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/herdr-kit/python
+py=${HERDR_KIT_PYTHON:-}
+[ -z "$py" ] && [ -r "$cache" ] && py=$(cat "$cache")
+[ -n "$py" ] && [ -x "$py" ] || py=python3
+exec "$py" -I "$root/lib/herdr_kit/usage.py" "$@"

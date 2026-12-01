@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Release: build the archive of a version tag, sign its SHA256SUMS keyless with Sigstore cosign (a short-lived
+# certificate for this workflow's GitHub OIDC identity; no private key exists anywhere), attest build provenance
+# for the archive, and upload archive, SHA256SUMS and the signature bundle to the GitHub Release of the tag.
+#
+# Runs only for tags vX.Y.Z whose commit is on main, so it never adds or renames a pull-request check.
+# Two jobs (runners: comments at each job): `test` installs pytest and runs the suite with read-only permissions; `release` holds the write and
+# signing permissions, installs nothing from a package index and runs only this repository's stdlib code and
+# pinned actions, so third-party test code never runs next to dist/ before it is signed.
+# Verifying a release: docs/reference/install.md, "Verifying a release". Every action is pinned to a full commit sha.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        env:
+          # A Python of this job only: the runner's tool cache is shared by every runner on the host, and a
+          # directory that outlives the job could hold an interpreter left by a job of another repository; this
+          # one builds and signs a release.
+          AGENT_TOOLSDIRECTORY: ${{ runner.temp }}/tool
+        with:
+          python-version: "3.14"
+
+      - name: Tests
+        run: |
+          pip install --require-hashes -r .github/ci-requirements.txt
+          python -m pytest -q
+        env:
+          HERDR_KIT_PYTHON: python
+
+  # Signing runs only on runners kept for deploy and signing jobs, never on the pool that runs pull requests: the
+  # label in CI_DEPLOY_RUNNER, else `deploy-isolated`. With no such runner the job waits (fail-closed).
+  release:
+    needs: test
+    runs-on: ${{ vars.CI_DEPLOY_RUNNER || 'deploy-isolated' }}
+    permissions:
+      contents: write        # create the GitHub Release and upload its files
+      id-token: write        # GitHub OIDC token for the keyless signing certificate and the attestation
+      attestations: write    # store the build provenance attestation
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0              # all branches and tags: the tag's ancestry and origin/main
+          persist-credentials: false
+
+      - name: Tag is vX.Y.Z and its commit is on main
+        run: |
+          printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::not a release tag: $TAG"; exit 1; }
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || { echo "::error::origin/main not fetched"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$TAG ($sha) is not on main"; exit 1; }
+          echo "$TAG is $sha, on main"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        env:
+          # A Python of this job only: the runner's tool cache is shared by every runner on the host, and a
+          # directory that outlives the job could hold an interpreter left by a job of another repository; this
+          # one builds and signs a release.
+          AGENT_TOOLSDIRECTORY: ${{ runner.temp }}/tool
+        with:
+          python-version: "3.14"
+
+      - name: Build the release archive and SHA256SUMS (stdlib only, nothing installed)
+        run: |
+          bin/herdr-kit release build "$TAG" --out dist
+          cat dist/SHA256SUMS
+        env:
+          HERDR_KIT_PYTHON: python
+
+      - name: An existing release of this tag must hold the same bytes
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/existing"
+            have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            for f in dist/SHA256SUMS dist/herdr-kit-*.tar.gz; do
+              name=$(basename "$f")
+              printf '%s\n' "$have" | grep -Fqx "$name" || continue
+              gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/existing"
+              cmp "$RUNNER_TEMP/existing/$name" "$f" ||
+                { echo "::error::the release $TAG already has a different $name; not replacing it"; exit 1; }
+              echo "release $TAG already has an identical $name"
+            done
+          fi
+
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          # Into this job's temp, not $HOME/.cosign: a binary left on a shared self-hosted runner by another job
+          # would sign this release.
+          install-dir: ${{ runner.temp }}/cosign
+
+      - name: Sign SHA256SUMS (keyless)
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+
+      - name: Check the signature as an installer will
+        run: |
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/${TAG}" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-ref "refs/tags/$TAG" \
+            --certificate-github-workflow-trigger push \
+            dist/SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/herdr-kit-*.tar.gz
+
+      - name: Upload to the GitHub Release (never replaces an existing file)
+        run: |
+          files=(dist/herdr-kit-*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            for f in "${files[@]}"; do
+              if printf '%s\n' "$have" | grep -Fqx "$(basename "$f")"; then
+                echo "kept $(basename "$f") (already uploaded)"
+              else
+                gh release upload "$TAG" "$f"
+              fi
+            done
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "$TAG" \
+              --notes "herdr-kit $TAG. Verify before installing: docs/reference/install.md, Verifying a release."
+          fi
