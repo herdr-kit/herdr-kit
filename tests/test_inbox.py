@@ -78,6 +78,7 @@ def test_a_failed_wake_leaves_the_message_for_the_next_turn(home, monkeypatch):
 
 
 def test_outside_a_pane_the_sender_and_the_session_must_be_named(home, fake_herdr):
+    fake_herdr.set({"sessions": {"s1": {"running": True, "workspaces": [], "agents": AGENTS}}})
     with pytest.raises(inbox.InboxError, match="--from"):
         inbox.send("s1/bob", "x")
     with pytest.raises(inbox.InboxError, match="session"):
@@ -358,8 +359,10 @@ def test_hook_speaks_the_configured_language(pane, write_config, capsys):
     assert hook_out(capsys)["additionalContext"].startswith(i18n.message("inbox.delivered", "pl").format(count=1))
 
 
-def test_list_counts_unread_and_read_per_mailbox(pane, capsys):
+def test_list_counts_unread_and_read_per_mailbox(pane, fake_herdr, capsys):
     pane("alice")
+    fake_herdr.set({"sessions": {"s1": {"running": True, "workspaces": [], "agents": AGENTS},
+                                 "s2": {"running": True, "workspaces": [], "agents": []}}})
     inbox.send("bob", "a")
     inbox.send("bob", "b")
     inbox.send("s2/carol", "c")
@@ -493,13 +496,101 @@ def test_send_refuses_a_session_whose_herdr_server_is_stopped(pane, fake_herdr, 
     assert msg["to"] == "s2/bob" and err is None
 
 
-def test_send_to_a_running_or_unknown_session_and_system_sends_are_not_checked(pane, fake_herdr, home):
+def test_send_to_a_running_session_and_system_sends_are_not_checked(pane, fake_herdr, home):
     pane("alice")
     fake_herdr.set({"sessions": {"s1": {"running": True, "workspaces": [], "agents": AGENTS},
                                  "s2": {"running": False, "workspaces": [], "agents": []}}})
     assert inbox.send("bob", "x")[0]["to"] == "s1/bob"
-    assert inbox.send("s9/bob", "x")[0]["to"] == "s9/bob"          # not a Herdr session name: as before
     assert inbox.send("s2/bob", "x", sender="watch", system=True)[0]["to"] == "s2/bob"
+    assert inbox.send("s9/bob", "x", sender="watch", system=True)[0]["to"] == "s9/bob"
+
+
+TWO = {"sessions": {"s1": {"running": True, "workspaces": [], "agents": AGENTS},
+                    "s2": {"running": False, "workspaces": [], "agents": []},
+                    "s3": {"running": True, "workspaces": [], "agents": []}}}
+
+
+def mail(home):
+    return sorted(str(p.relative_to(home)) for p in (home / ".local/state/herdr-kit").rglob("*.json")
+                  if "inbox" in p.parts)
+
+
+def test_send_refuses_a_session_herdr_does_not_have(pane, fake_herdr, home):
+    pane("alice")
+    fake_herdr.set(TWO)
+    with pytest.raises(inbox.InboxError, match=r"no session s9 in Herdr or the config \(Herdr sessions: default, s1, s2, s3\).*--queue") as e:
+        inbox.send("s9/bob", "x")
+    assert "HQ" not in str(e.value)
+    assert mail(home) == []
+    assert inbox.send("s9/bob", "x", queue=True)[0]["to"] == "s9/bob"
+
+
+@pytest.mark.parametrize("to", ["HQ/hq", "hq/hq", "Hq/bob", "s9/hq"])
+def test_a_wrong_hq_address_is_refused_with_the_hq_of_the_senders_session(pane, fake_herdr, home, to):
+    pane("alice")
+    fake_herdr.set(TWO)
+    with pytest.raises(inbox.InboxError, match=r"HQ reads s1/hq: hk inbox send s1/hq"):
+        inbox.send(to, "x")
+    assert mail(home) == []
+
+
+def test_outside_a_pane_the_hint_names_the_hq_of_every_running_session(home, fake_herdr):
+    fake_herdr.set(TWO)
+    with pytest.raises(inbox.InboxError, match=r"HQ reads <session>/hq of a running session: default/hq, s1/hq, s3/hq"):
+        inbox.send("HQ/hq", "x", sender="operator")
+
+
+@pytest.mark.parametrize("to", ["HQ", "s1/HQ", "HQ/HQ", "s1/Bob"])
+def test_an_agent_name_wrong_only_in_case_is_refused_with_the_lower_case_name(pane, fake_herdr, home, to):
+    pane("alice")
+    low = to.rpartition("/")[2].lower()
+    with pytest.raises(inbox.InboxError, match=rf"lower case.*'{low}'"):
+        inbox.send(to, "x")
+    assert mail(home) == []
+
+
+def test_a_name_wrong_in_more_than_case_gets_no_suggestion(pane):
+    pane("alice")
+    with pytest.raises(inbox.InboxError, match="Herdr names") as e:
+        inbox.send("s1/b ob", "x")
+    assert "lower case" not in str(e.value)
+
+
+def test_send_to_a_configured_session_herdr_does_not_have_yet_waits_for_it(pane, fake_herdr, home, write_config):
+    pane("alice")
+    write_config('[[session]]\nname = "s1"\n[[session]]\nname = "later"\n[[session]]\nname = "away"\n'
+                 '[machine]\nsessions = ["s1", "later"]\n')
+    assert inbox.send("later/bob", "x")[0]["to"] == "later/bob"
+    assert inbox.send("away/bob", "x")[0]["to"] == "away/bob"         # declared, lives on another host
+
+
+def test_an_unknown_session_is_refused_when_the_config_does_not_load(home, fake_herdr, write_config):
+    fake_herdr.set(TWO)
+    write_config("not toml [")
+    assert "no session s9" in inbox.stopped("s9")
+
+
+@pytest.mark.parametrize("states", [None, {}])
+def test_nothing_is_refused_when_herdr_cannot_list_its_sessions(home, monkeypatch, states):
+    from herdr_kit import herdr
+    monkeypatch.setattr(herdr, "session_states", lambda timeout=2: states)
+    assert inbox.stopped("HQ", "hq") is None
+
+
+def test_cli_send_to_a_wrong_hq_address_exits_with_the_hint(pane, fake_herdr, home):
+    from herdr_kit import cli
+    pane("alice")
+    fake_herdr.set(TWO)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["inbox", "send", "HQ/hq", "x"])
+    assert "hk inbox send s1/hq" in str(e.value.code)
+
+
+def test_a_lost_mailbox_can_still_be_read(pane, fake_herdr, home, capsys):
+    pane("alice")
+    inbox.send("HQ/hq", "lost", queue=True)
+    assert inbox.address("HQ/hq") == ("HQ", "hq")
+    assert [m["body"] for _, m in inbox.pending("HQ", "hq")] == ["lost"]
 
 
 def test_send_without_herdr_is_not_checked(home):
@@ -774,6 +865,17 @@ def test_orphans_are_the_unread_mailboxes_of_agents_a_running_session_does_not_h
     drop("s1", "carol", 600, "[wake:REVIEW] x")
     drop("s1", "carol", 300, "y")
     drop("s1", "bob", 600, "to a live agent")
-    drop("s9", "ghost", 600, "session not running")
+    drop("s2", "ghost", 600, "session not running")
+    fake_herdr.set(TWO)
     found = inbox.orphans()
     assert [(o["mailbox"], o["unread"]) for o in found] == [("s1/carol", 2)]
+
+
+def test_orphans_include_the_mailboxes_of_sessions_that_do_not_exist(pane, fake_herdr, home, write_config):
+    pane("alice")
+    fake_herdr.set(TWO)
+    write_config('[[session]]\nname = "s1"\n[[session]]\nname = "later"\n')
+    drop("HQ", "hq", 600, "lost")
+    drop("later", "bob", 600, "declared, not made yet")
+    drop("s2", "bob", 600, "stopped")
+    assert [(o["mailbox"], o["unread"]) for o in inbox.orphans()] == [("HQ/hq", 1)]

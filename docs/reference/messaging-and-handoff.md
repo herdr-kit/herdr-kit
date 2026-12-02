@@ -30,9 +30,12 @@ other than `default`: `~/.local/state/herdr-kit/pools/<pool>/inbox/<session>/<ag
 (`id`, `at`, `from`, `pane`, `to`, `wake`, `body`). `send` takes a message only when it fits in one prompt on its
 own: about 8 800 UTF-16 units with its frame and the `> ` before every line; a longer text goes in a file the
 message names. A send to a Herdr session whose server is not running is refused, since nobody reads its mailboxes
-(`hk inbox list` shows where the agent's mailbox is); `--queue` leaves the message for when that session starts.
-Reading moves a message to `read/` next to it, so two readers never get the same message; nothing is deleted.
-Inside a pane the sender is the pane's agent.
+(`hk inbox list` shows where the agent's mailbox is); `--queue` leaves the message for when that session starts. A send
+to a session that neither Herdr nor the config has is a mistyped address and is refused too: the refusal lists Herdr's
+sessions and, for an address with `hq` in it, names the mailbox HQ reads (`<session>/hq`). `hk doctor` reports messages
+already waiting in such a mailbox; `hk inbox read --as <session>/<agent>` reads them. Reading moves a message to `read/`
+next to it, so two readers never get the same message; nothing is deleted. Inside a pane the sender is the pane's
+agent.
 
 With more than one pool (see Profiles and pools) `send` is walled: a message to a session of another pool is refused
 and logged. `hk inbox list` shows an agent the names and counts of the mailboxes of its own pool and of the pools its
