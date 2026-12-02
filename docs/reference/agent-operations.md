@@ -45,7 +45,7 @@ Before and during a rollout of a plugin release:
 
 ```bash
 hk activate classify                    # impact class A/B/C/normal per recently updated plugin, soak, quiet window
-hk activate exercise --plugin agentic-roles-plugin   # synthetic deny/allow cases against the installed hooks
+hk activate exercise --plugin guard-plugin           # synthetic deny/allow cases against the installed hooks
 hk activate soak --since 00:46 --session work --agent operator   # tool calls and hook errors/blocks since then
 hk activate soak --since 00:46 --agent operator --class C --ring 01   # verdict: PASS/WAIT/INCONCLUSIVE/ALARM (exit 0/3/4/1; 2: unknown --plugin; a pool-wall refusal is also exit 3: it prints nothing on stdout and one line on stderr)
 hk activate soak --since 00:46 --plugin guard-plugin --class C      # only this plugin's new version is under soak
