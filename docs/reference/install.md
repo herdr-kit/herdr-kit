@@ -22,7 +22,12 @@ only by `GIT_SSH` is run as it is); if both tries fail, the installer also print
 
 If Herdr is not installed yet, the installer asks on your terminal before it installs it; where there is no terminal to
 ask on (CI, a script, an ssh command without a tty) it stops with "re-run with --yes". Replace the final `sh` of the
-command above by `sh -s -- --yes` then: it installs Herdr and takes every default of the wizard.
+command above by `sh -s -- --yes` then: it installs Herdr and takes every default of the wizard. With Herdr already
+there, an install without a terminal goes on and runs `init --yes`, which on a new machine writes a config of the
+defaults (no projects; the recommended add-ons; with Claude Code, a session per profile when it finds several, and the
+compact service in dry run) and sets the machine up without asking: it links the Herdr plugin, installs the add-ons,
+writes the shortcuts and the shell hook in your rc file and, where they apply, installs Herdr's agent integration and
+that service.
 
 For a private repository, or a machine where `gh` is signed in, use the GitHub CLI instead:
 

@@ -16,7 +16,11 @@ from .reconcile import ROOT
 PLUGIN_ID = "herdr-kit"
 RC_BEGIN = "# >>> herdr-kit >>>"
 RC_END = "# <<< herdr-kit <<<"
-RC_BLOCK = re.compile(re.escape(RC_BEGIN) + r".*?" + re.escape(RC_END) + r"\n?", re.S)
+# The one rule for the shell hook block: a marker counts only as a whole line (blanks around it allowed), and a block runs
+# from a begin line to the next end line with no other begin line between. Anything else in an rc file is the user's own.
+_RC_BEGIN_LINE = rf"[ \t]*{re.escape(RC_BEGIN)}[ \t]*$"
+RC_BLOCK = re.compile(rf"^{_RC_BEGIN_LINE}\n(?:(?!{_RC_BEGIN_LINE})[^\n]*\n)*?[ \t]*{re.escape(RC_END)}[ \t]*(?:\n|\Z)",
+                      re.M)
 # The command, quoted or bare, of a `$(<command> shell-init ...)` line; a commented-out line does not count.
 RC_COMMAND = re.compile(r"""^[^#\n]*\$\(\s*(?:"([^"\n]+)"|([^\s"')]+))\s+shell-init\b""", re.M)
 
@@ -92,7 +96,7 @@ def rc_snippet(shell):
 
 def rc_installed(shell=None):
     path, _ = rc_file(shell)
-    return path.exists() and RC_BEGIN in path.read_text()
+    return path.exists() and RC_BLOCK.search(path.read_text()) is not None
 
 
 def rc_stale(shell=None):
@@ -116,11 +120,11 @@ def rc_stale(shell=None):
 
 def remove_rc():
     """Remove the shell hook block from every rc file that has it; returns the changed paths."""
-    pattern = re.compile(r"\n*" + re.escape(RC_BEGIN) + r".*?" + re.escape(RC_END) + r"\n?", re.S)
+    pattern = re.compile(r"\n*" + RC_BLOCK.pattern, RC_BLOCK.flags)     # with the blank lines above the block
     changed = []
     for shell in ("zsh", "bash"):
         path, _ = rc_file(shell)
-        if path.exists() and RC_BEGIN in path.read_text():
+        if path.exists() and RC_BLOCK.search(path.read_text()):
             path.write_text(pattern.sub("\n", path.read_text()).rstrip("\n") + "\n")
             changed.append(path)
     return changed
@@ -131,7 +135,10 @@ def install_rc(shell=None, dry=False):
     path, shell = rc_file(shell)
     text = path.read_text() if path.exists() else ""
     snippet = rc_snippet(shell)
-    new = RC_BLOCK.sub(snippet, text) if RC_BEGIN in text else text.rstrip("\n") + ("\n\n" if text else "") + snippet
+    if RC_BLOCK.search(text):
+        new = RC_BLOCK.sub(lambda _: snippet, text)    # literally: a backslash in the folder path is not a regex escape
+    else:
+        new = text.rstrip("\n") + ("\n\n" if text else "") + snippet
     if new == text:
         return None
     if not dry:

@@ -39,6 +39,8 @@ def test_the_release_entry_says_how_to_go_back():
     rollback = bullet(entry, "Rollback:")
     # both daemon commands, and when they are refused
     assert "`hk compact install --release-file`" in rollback
+    # the files that command reads from beside the archive; without the bundle `require_signature = true` refuses it
+    assert "the 0.66.4 archive" in rollback and "`SHA256SUMS`" in rollback and "`SHA256SUMS.sigstore.json`" in rollback
     assert f"Both are refused while `hk migrate` records written by {VERSION} remain" in rollback
     # an installer clone: automatic update is switched off before the checkout
     assert rollback.index("auto_update = false") < rollback.index("checkout --detach v0.66.4")

@@ -8,6 +8,7 @@ and only fails."""
 import importlib.util
 import os
 import shutil
+import site
 import subprocess
 import sys
 from pathlib import Path
@@ -17,19 +18,38 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 E2E_CONFTEST = ROOT / "tests" / "e2e" / "conftest.py"
 RAN = "the synthetic scenario ran"
+# Writes down the HOME and the pkill that anything running beside it would get, then fails.
+SCENARIO = f"""import os
+import shutil
+from pathlib import Path
+
+
+def test_scenario():
+    Path("seen").write_text(os.environ["HOME"] + "\\n" + str(shutil.which("pkill")) + "\\n")
+    raise AssertionError({RAN!r})
+"""
 
 
 def run_synthetic_tree(tmp_path, **env):
     """pytest on a synthetic scenario and on a passing test outside tests/e2e, in a tree of their own: its own pytest.ini,
-    and neither HERDR_KIT_E2E nor extra pytest options from the caller unless `env` gives them."""
+    and neither HERDR_KIT_E2E nor extra pytest options from the caller unless `env` gives them. The child runs on this
+    machine, also with HERDR_KIT_E2E: its HOME is a throwaway one and the first `pkill` on its PATH does nothing."""
     tree = tmp_path / "tree"
     (tree / "tests" / "e2e").mkdir(parents=True)
     shutil.copy(E2E_CONFTEST, tree / "tests" / "e2e" / "conftest.py")
     shutil.copy(ROOT / "VERSION", tree / "VERSION")                     # the conftest reads it at import
     (tree / "pytest.ini").write_text("[pytest]\n")
-    (tree / "tests" / "e2e" / "test_scenario.py").write_text(f"def test_scenario():\n    raise AssertionError({RAN!r})\n")
+    (tree / "tests" / "e2e" / "test_scenario.py").write_text(SCENARIO)
     (tree / "tests" / "test_outside.py").write_text("def test_outside():\n    pass\n")
-    base = {k: v for k, v in os.environ.items() if k not in ("HERDR_KIT_E2E", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")}
+    home, stubs = tmp_path / "home", tmp_path / "stubs"
+    home.mkdir()
+    stubs.mkdir()
+    (stubs / "pkill").write_text("#!/bin/sh\nexit 0\n")
+    (stubs / "pkill").chmod(0o755)
+    base = {k: v for k, v in os.environ.items()
+            if k not in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "ZDOTDIR") and not k.startswith(("HERDR_", "XDG_"))}
+    base.update(HOME=str(home), PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                PYTHONUSERBASE=site.getuserbase())                      # a pytest installed for the user stays importable
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
                            "tests/e2e/test_scenario.py", "tests/test_outside.py"],
                           cwd=tree, env={**base, **env}, capture_output=True, text=True, timeout=120)
@@ -49,6 +69,8 @@ def test_in_the_container_a_scenario_runs(tmp_path):
     out = p.stdout + p.stderr
     assert p.returncode == 1, out
     assert "1 failed, 1 passed" in out and RAN in out, out
+    # HERDR_KIT_E2E on a host: whatever a fixture or hook did there, it would find a throwaway home and an inert pkill
+    assert (tmp_path / "tree" / "seen").read_text().splitlines() == [str(tmp_path / "home"), str(tmp_path / "stubs" / "pkill")]
 
 
 @pytest.mark.parametrize("in_container, expected", [(False, []), (True, [["pkill", "-x", "herdr"]])])
@@ -59,6 +81,10 @@ def test_herdr_servers_are_stopped_only_in_the_container(monkeypatch, in_contain
     calls = []
     # Patched before the helper is looked up, in both cases: no state of the code reaches a real pkill from here.
     monkeypatch.setattr(conftest.subprocess, "run", lambda argv, *a, **kw: calls.append(argv))
+
+    def no_process(*a, **kw):
+        raise AssertionError(f"a process would have been started: {a}")
+    monkeypatch.setattr(conftest.subprocess, "Popen", no_process)
     if in_container:
         monkeypatch.setenv("HERDR_KIT_E2E", "1")
     else:

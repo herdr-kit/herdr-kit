@@ -203,6 +203,17 @@ def test_ssh_never_prompts_when_nobody_can_be_asked(tmp_path, args):
     assert field(calls[0], 2) == "SSH=unset", calls          # set for the SSH try only
 
 
+AGENT_HINT = "load an SSH key that has a passphrase into ssh-agent first (ssh-add)"
+
+
+@pytest.mark.parametrize("args", [("--yes",), ()], ids=["yes", "no-terminal"])
+def test_where_nobody_can_be_asked_a_failed_ssh_try_names_ssh_agent(tmp_path, args):
+    p = run_installer(tmp_path, *args, shims=clone_shims(tmp_path), extra_env={"HERDR_KIT_REPO": CLONE_REPO})
+    assert p.returncode == 1
+    line = next(line for line in p.stderr.splitlines() if f"could not clone {CLONE_REPO}" in line)
+    assert AGENT_HINT in line and "set up an SSH key for GitHub" in line, p.stderr
+
+
 @pytest.mark.parametrize("args, expected", [((), "SSH=unset"), (("--yes",), "SSH=ssh -o BatchMode=yes")],
                          ids=["someone-to-ask", "yes"])
 def test_on_a_terminal_ssh_may_prompt_unless_yes(tmp_path, args, expected):
@@ -212,6 +223,7 @@ def test_on_a_terminal_ssh_may_prompt_unless_yes(tmp_path, args, expected):
     assert len(calls) == 2 and f"git@github.com:{CLONE_REPO}.git" in calls[1], calls
     assert field(calls[1], 2) == expected, calls
     assert p.returncode == 1 and f"could not clone {CLONE_REPO}" in p.stderr, p.stdout + p.stderr
+    assert (AGENT_HINT in p.stderr) is bool(args), p.stderr     # who can be asked is asked for the passphrase by ssh
 
 
 # Answers only when asked from /: like the clone itself, the question ignores the config of a surrounding repository.
