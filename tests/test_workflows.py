@@ -33,14 +33,14 @@ def test_every_action_is_pinned_to_a_commit_with_its_version(where, ref, rest):
     if ref.startswith("./"):
         return                                    # an action in this repository
     assert PINNED.match(ref), f"{where}: {ref} is not pinned to a full commit sha"
-    assert VERSION_COMMENT.match(rest), f"{where}: {ref} needs the release as a comment, e.g. '# v4.4.0'"
+    assert VERSION_COMMENT.match(rest), f"{where}: {ref} needs the release as a comment, e.g. '# v7.0.1'"
 
 
 @pytest.mark.parametrize("line, ok", [
-    ("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", True),
-    ("      - uses: actions/checkout@v4", False),
-    ("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262", False),
-    ("      - uses: actions/checkout@11d5960a # v4.4.0", False),
+    ("      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", True),
+    ("      - uses: actions/checkout@v7", False),
+    ("      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", False),
+    ("      - uses: actions/checkout@3d3c42e5 # v7.0.1", False),
 ])
 def test_the_check_itself(line, ok):
     m = USES.match(line)

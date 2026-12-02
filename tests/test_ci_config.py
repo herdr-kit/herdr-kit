@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """What ci.yml runs: the shellcheck step names every shell script of scripts/, gitleaks has a pinned version, both tools
-are installed from the checksums of mise.lock, and the contributor page names the gitleaks command CI runs.
+are installed from the checksums of mise.lock, ruff also lints the scripts under docs/, the contributor page names the
+commands CI runs, and no workflow uses an action that runs on Node 20.
 These read the repository's own files, so they run in the public tree too."""
 
 import re
@@ -10,7 +11,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+CI_YML = WORKFLOWS / "ci.yml"
 MISE_TOML = ROOT / ".mise.toml"
 MISE_LOCK = ROOT / "mise.lock"
 
@@ -21,6 +23,51 @@ def test_ci_shellchecks_every_shell_script_of_scripts():
     named = lines[0].split()
     for script in sorted((ROOT / "scripts").glob("*.sh")):
         assert f"scripts/{script.name}" in named, f"{script.name} is not shellchecked in ci.yml"
+
+
+def lints_the_docs_scripts(ci, page):
+    """The ci.yml text and the contributor page both run ruff over lib, tests and docs."""
+    return (re.search(r"^\s*- run: ruff check lib tests docs$", ci, re.M) is not None
+            and re.search(r"^ruff check lib tests docs$", page, re.M) is not None)
+
+
+def test_ci_lints_the_docs_scripts():
+    ci = CI_YML.read_text()
+    page = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert lints_the_docs_scripts(ci, page)
+    # controls: either file without docs/ fails
+    for old_ci, old_page in ((ci.replace("ruff check lib tests docs", "ruff check lib tests"), page),
+                             (ci, page.replace("ruff check lib tests docs", "ruff check lib tests"))):
+        assert (old_ci, old_page) != (ci, page) and not lints_the_docs_scripts(old_ci, old_page)
+
+
+# The first major of each of these actions that runs on Node 24.
+NODE_24_MAJOR = {"actions/checkout": 5, "actions/setup-python": 6}
+
+
+def node_20_uses(text):
+    """The `uses:` lines of a workflow text that pin checkout or setup-python below its first Node 24 major, read from
+    the version comment of the pin; a line with no readable version counts too."""
+    found = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:-\s+)?uses:\s*([^@\s]+)@\S+(.*)$", line)
+        if not m or m.group(1) not in NODE_24_MAJOR:
+            continue
+        version = re.search(r"#\s*v(\d+)", m.group(2))
+        if version is None or int(version.group(1)) < NODE_24_MAJOR[m.group(1)]:
+            found.append(line.strip())
+    return found
+
+
+def test_no_workflow_uses_a_node_20_action():
+    texts = {path.name: path.read_text(encoding="utf-8") for path in sorted(WORKFLOWS.glob("*.y*ml"))}
+    assert {name: node_20_uses(text) for name, text in texts.items() if node_20_uses(text)} == {}
+    # positive controls: these files use both actions, and the check refuses the major below and a pin with no version
+    for action, major in NODE_24_MAJOR.items():
+        assert any(f"uses: {action}@" in text for text in texts.values()), action
+        pin = f"      - uses: {action}@{'0' * 40}"
+        assert node_20_uses(f"{pin} # v{major - 1}.9.9") and node_20_uses(pin)
+        assert not node_20_uses(f"{pin} # v{major}.0.0")
 
 
 def test_ci_runs_gitleaks_with_a_pinned_version():
