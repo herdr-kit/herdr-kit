@@ -23,7 +23,7 @@ sh install.sh --dev           # use this checkout (no auto-update)
 python3 -m pytest -q          # tests use a fake herdr and never touch your real sessions
 scripts/e2e.sh                # end-to-end scenarios in a container (Docker): a new computer each, real Herdr
                               # (it copies tracked files and untracked ones that are not ignored)
-ruff check lib tests
+ruff check lib tests docs
 shellcheck install.sh bin/herdr-kit plugin/hook.sh docs/demo/demo.sh
 ```
 
