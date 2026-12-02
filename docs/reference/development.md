@@ -31,7 +31,7 @@ within a day.
 It refuses a tag that is not on `origin/main` or whose `VERSION` does not match. The archive holds the
 files tracked at the tag under `bin/`, `lib/`, `plugin/`, `templates/`, `docs/reference/`, plus `VERSION`, `README.md`,
 `CHANGELOG.md`, `LICENSE`, `catalog.toml`, `install.sh` and a `RELEASE` file with the tag and commit. Tests, the rest of `docs/`,
-`internal/`, `CLAUDE.md` and tooling files stay out. Entries are sorted, every file has the tag's commit time,
+`CLAUDE.md` and tooling files stay out. Entries are sorted, every file has the tag's commit time,
 owner 0:0 and mode 644 or 755, and the gzip header has no name or time, so a rebuild gives the same bytes.
 
 Pushing a tag `vX.Y.Z` that is on `main` runs `.github/workflows/release.yml`: tests, `hk release build`,

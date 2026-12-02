@@ -73,7 +73,7 @@ the first prompt, heaviest first call at the top (read-only, nothing is written)
 alpha  first call median 64k (n=31)  CLAUDE.md 512 lines / 48.0 KB (3 files, 1 outside)
        rules unscoped 4  MEMORY 25.1 KB truncated  MCP 2
     sources ~tokens: CLAUDE.md 12k  rules 1k  MEMORY 6k  skills 18k (150)  agents 3k (20)  commands 1k (9)  rest 23k
-    largest plugins: superpowers 4k, delivery-agents-plugin 3k, shared-memory-plugin 2k
+    largest plugins: superpowers 4k, tools-plugin 3k, memory-plugin 2k
     missed: CLAUDE.md 512 lines, target under 200
 ```
 
