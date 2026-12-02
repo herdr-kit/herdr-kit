@@ -99,16 +99,17 @@ else
     else
       # A public repository clones over HTTPS with no credentials (and never prompts for any); SSH is the second try.
       if ! err=$(GIT_TERMINAL_PROMPT=0 git clone --quiet "https://github.com/$REPO.git" "$DIR" 2>&1 >/dev/null); then
-        # Where nobody can be asked, ssh must fail instead of prompting: BatchMode, added to the user's ssh command.
-        # A GIT_SSH program takes no options this script can count on, so it is left alone.
+        # Where nobody can be asked, ssh must fail instead of prompting: BatchMode, added to the ssh command git would
+        # use (GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH, then ssh). A GIT_SSH program takes no options this
+        # script can count on, so it is left alone.
         batch=
         if [ "$YES" = 1 ] || ! (: </dev/tty) 2>/dev/null; then
           if [ -n "${GIT_SSH_COMMAND:-}" ]; then
             batch=$GIT_SSH_COMMAND
-          elif [ -z "${GIT_SSH:-}" ]; then
+          else
             # Asked from /: the clone ignores the config of a repository we happen to stand in, so this does too.
             batch=$(cd / && git config --get core.sshCommand) || batch=
-            batch=${batch:-ssh}
+            if [ -z "$batch" ] && [ -z "${GIT_SSH:-}" ]; then batch=ssh; fi
           fi
           [ -z "$batch" ] || batch="$batch -o BatchMode=yes"
         fi
@@ -151,7 +152,7 @@ ok "command: $BIN/herdr-kit"
 
 # 3. Configure --------------------------------------------------------------------------------------
 say ""
-if [ "$YES" = 1 ] || ! [ -r /dev/tty ]; then
+if [ "$YES" = 1 ] || ! (: </dev/tty) 2>/dev/null; then
   HERDR_KIT_PYTHON=$PY "$DIR/bin/herdr-kit" init --yes
 else
   HERDR_KIT_PYTHON=$PY "$DIR/bin/herdr-kit" init </dev/tty

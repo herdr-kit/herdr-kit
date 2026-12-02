@@ -5,6 +5,7 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -22,10 +23,11 @@ pytestmark = pytest.mark.skipif(sys.platform not in ("darwin", "linux") or shuti
                                 reason="needs a POSIX shell")
 
 
-def run_installer(tmp_path, *args, shims=None, extra_env=None):
+def run_installer(tmp_path, *args, shims=None, extra_env=None, terminal=False):
     """install.sh with no Herdr on PATH, a stub curl that only records its call, and no controlling terminal.
 
-    shims: name -> script text, written into the PATH folder instead of the real tool."""
+    shims: name -> script text, written into the PATH folder instead of the real tool.
+    terminal: give the installer a pseudo-terminal as its controlling terminal (see run_on_a_terminal)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "curl").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/curl-calls"\n')
@@ -40,9 +42,37 @@ def run_installer(tmp_path, *args, shims=None, extra_env=None):
         (bin_dir / name).write_text(text)
         (bin_dir / name).chmod(0o755)
     env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home"), **LIBRARY_ENV, **(extra_env or {})}
+    cmd = [shutil.which("sh"), str(ROOT / "install.sh"), *args]
+    if terminal:
+        return run_on_a_terminal(cmd, env)
     # start_new_session: no controlling terminal, so /dev/tty cannot be opened (as under `curl | sh` in CI).
-    return subprocess.run([shutil.which("sh"), str(ROOT / "install.sh"), *args], capture_output=True, text=True,
-                          env=env, stdin=subprocess.DEVNULL, start_new_session=True, timeout=60)
+    return subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
+                          start_new_session=True, timeout=60)
+
+
+def run_on_a_terminal(cmd, env):
+    """`cmd` in a new session whose controlling terminal is a fresh pseudo-terminal, so /dev/tty opens; stdin, stdout and
+    stderr are as in the run without one. Nothing is ever typed there: whatever asks would wait, so the whole session is
+    killed after the timeout."""
+    import fcntl
+    import termios
+
+    master, slave = os.openpty()
+    try:
+        # preexec_fn runs after the new session is made: its leader takes the pseudo-terminal.
+        p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True,
+                             preexec_fn=lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0))
+        try:
+            out, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate(timeout=10)
+            raise
+    finally:
+        os.close(slave)
+        os.close(master)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 def test_without_a_terminal_herdr_is_not_installed_unasked(tmp_path):
@@ -175,6 +205,17 @@ def test_ssh_never_prompts_when_nobody_can_be_asked(tmp_path, args):
     assert field(calls[0], 2) == "SSH=unset", calls          # set for the SSH try only
 
 
+@pytest.mark.parametrize("args, expected", [((), "SSH=unset"), (("--yes",), "SSH=ssh -o BatchMode=yes")],
+                         ids=["someone-to-ask", "yes"])
+def test_on_a_terminal_ssh_may_prompt_unless_yes(tmp_path, args, expected):
+    p = run_installer(tmp_path, *args, shims=clone_shims(tmp_path), extra_env={"HERDR_KIT_REPO": CLONE_REPO},
+                      terminal=True)
+    calls = clone_calls(tmp_path)
+    assert len(calls) == 2 and f"git@github.com:{CLONE_REPO}.git" in calls[1], calls
+    assert field(calls[1], 2) == expected, calls
+    assert p.returncode == 1 and f"could not clone {CLONE_REPO}" in p.stderr, p.stdout + p.stderr
+
+
 # Answers only when asked from /: like the clone itself, the question ignores the config of a surrounding repository.
 CONFIGURED_SSH = ('if [ "$*" = "config --get core.sshCommand" ] && [ "$PWD" = / ]; '
                   'then echo "ssh -F /c"; exit 0; fi; exit 1')
@@ -184,7 +225,8 @@ CONFIGURED_SSH = ('if [ "$*" = "config --get core.sshCommand" ] && [ "$PWD" = / 
     ({"GIT_SSH_COMMAND": "ssh -i /k"}, CONFIGURED_SSH, "SSH=ssh -i /k -o BatchMode=yes"),
     ({"GIT_SSH": "/usr/bin/myssh"}, "exit 1", "SSH=unset"),
     ({}, CONFIGURED_SSH, "SSH=ssh -F /c -o BatchMode=yes"),
-], ids=["GIT_SSH_COMMAND", "GIT_SSH", "core.sshCommand"])
+    ({"GIT_SSH": "/usr/bin/myssh"}, CONFIGURED_SSH, "SSH=ssh -F /c -o BatchMode=yes"),   # git prefers the config
+], ids=["GIT_SSH_COMMAND", "GIT_SSH", "core.sshCommand", "core.sshCommand-over-GIT_SSH"])
 def test_the_users_ssh_command_is_kept(tmp_path, extra, config, expected):
     shims = clone_shims(tmp_path)
     shims["git"] = git_shim(tmp_path / "clone-calls", config=config)
@@ -209,9 +251,10 @@ def fixture_repository(tmp_path):
     return repo
 
 
-def install_from_fixture(tmp_path, url, before=""):
-    """The installer with --yes and a git that logs, serves the clone of `url` from the fixture repository, fails every
-    other clone and is the real git for everything else. `before` is shell run first on every logged call."""
+def install_from_fixture(tmp_path, url, before="", args=("--yes",), terminal=False):
+    """The installer (with --yes unless `args` says otherwise) and a git that logs, serves the clone of `url` from the
+    fixture repository, fails every other clone and is the real git for everything else. `before` is shell run first on
+    every logged call."""
     repo = fixture_repository(tmp_path)
     real = shutil.which("git")
     run = (f'{before}\n'
@@ -220,7 +263,7 @@ def install_from_fixture(tmp_path, url, before=""):
            f'exec "{real}" "$@"')
     shims = {"herdr": "#!/bin/sh\necho 'herdr 0'\n",
              "git": git_shim(tmp_path / "clone-calls", config=f'exec "{real}" "$@"', run=run)}
-    return run_installer(tmp_path, "--yes", shims=shims,
+    return run_installer(tmp_path, *args, shims=shims, terminal=terminal,
                          extra_env={"HERDR_KIT_REPO": CLONE_REPO, "GIT_CONFIG_NOSYSTEM": "1"})
 
 
@@ -236,6 +279,17 @@ def test_a_public_repository_installs_over_https_without_gh(tmp_path):
     assert not any("git@" in c for c in clone_calls(tmp_path)), clone_calls(tmp_path)
     assert "herdr-kit 9.9.9 in" in out and "stub init --yes" in out, out
     assert "HTTPS:" not in out, out
+
+
+@pytest.mark.parametrize("args, terminal, wizard", [
+    ((), False, "stub init --yes\n"),
+    ((), True, "stub init\n"),
+    (("--yes",), True, "stub init --yes\n"),
+], ids=["no-terminal", "terminal", "terminal-yes"])
+def test_the_wizard_asks_only_where_someone_can_be_asked(tmp_path, args, terminal, wizard):
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git", args=args, terminal=terminal)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.stdout.endswith(wizard), p.stdout + p.stderr
 
 
 def test_a_working_ssh_fallback_is_quiet_about_https(tmp_path):

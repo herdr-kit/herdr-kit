@@ -17,8 +17,8 @@ curl -fsSL https://raw.githubusercontent.com/herdr-kit/herdr-kit/main/install.sh
 ```
 
 The command needs neither `gh` nor an SSH key (the installer clones over HTTPS first). Where nobody can be asked
-(`--yes`, or no terminal), the SSH try runs with `BatchMode=yes` and fails instead of prompting; if both tries fail,
-the installer also prints the reason of the HTTPS try.
+(`--yes`, or no terminal), the SSH try runs with `BatchMode=yes` and fails instead of prompting (an SSH program named
+only by `GIT_SSH` is run as it is); if both tries fail, the installer also prints the reason of the HTTPS try.
 
 If Herdr is not installed yet, the installer asks on your terminal before it installs it; where there is no terminal to
 ask on (CI, a script, an ssh command without a tty) it stops with "re-run with --yes". Replace the final `sh` of the
