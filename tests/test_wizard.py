@@ -4,9 +4,11 @@
 """`hk init`: the compact step. A new computer with Claude Code gets the compact service (in dry run unless the
 user lets it act); a service already installed is left as it is."""
 
+import io
+
 import pytest
 
-from herdr_kit import compact, config, doctor, plugins, wizard
+from herdr_kit import compact, config, doctor, plugins, setup, wizard
 
 
 @pytest.fixture
@@ -285,3 +287,98 @@ def test_the_profile_paragraph_is_printed_only_when_it_asks(home, homes, monkeyp
     monkeypatch.setattr(wizard.Prompter, "__init__", lambda self, assume_yes: setattr(self, "yes", False))
     assert wizard.run() == 0
     assert "Profiles name these accounts" in capsys.readouterr().out
+
+
+# --- the shell hook of another folder -----------------------------------------------------------------
+
+RC_ABOVE, RC_BELOW = "export A=1\n\n", "alias b=true\n"
+
+
+def hook(command, extra=""):
+    return f'{setup.RC_BEGIN}\n{extra}eval "$("{command}" shell-init zsh)"\n{setup.RC_END}\n'
+
+
+@pytest.fixture
+def rc(home, write_config, monkeypatch):
+    """The .zshrc of a throwaway ZDOTDIR on a machine with a config; `init` keeps it and runs the machine setup."""
+    zdot = home / "zdot"
+    zdot.mkdir()
+    monkeypatch.setenv("ZDOTDIR", str(zdot))
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    write_config('version = 1\n[defaults]\nagent = "none"\n[features]\nkeybindings = false\nnotifications = false\n'
+                 'ci_status = false\n')
+    path = zdot / ".zshrc"
+    assert setup.rc_file() == (path, "zsh")      # never the rc file of whoever runs the tests
+    return path
+
+
+def rc_backups(rc):
+    return sorted(rc.parent.glob(".zshrc.bak-herdr-kit-*"))
+
+
+@pytest.mark.parametrize("assume_yes", [True, False], ids=["--yes", "no terminal"])
+def test_a_hook_of_another_folder_is_pointed_at_this_one(home, rc, monkeypatch, capsys, assume_yes):
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))      # not a terminal
+    other = home / "releases" / "herdr-kit-0.0.1"
+    old = RC_ABOVE + hook(other / "bin" / "herdr-kit") + RC_BELOW
+    rc.write_text(old)
+    assert wizard.run(assume_yes=assume_yes) == 0
+    assert rc.read_text() == RC_ABOVE + setup.rc_snippet("zsh") + RC_BELOW
+    assert [b.read_text() for b in rc_backups(rc)] == [old]
+    out = capsys.readouterr().out
+    line = next(line for line in out.splitlines() if "shell hook" in line)
+    assert "~/zdot/.zshrc" in line and "new terminal" in line, out
+    assert setup.rc_stale() is None
+
+
+@pytest.mark.parametrize("extra", ["", "export HK_EXTRA=1\n"], ids=["as written", "with a line of the user's"])
+def test_a_hook_of_this_folder_is_left_alone(rc, capsys, extra):
+    text = RC_ABOVE + hook(setup.ROOT / "bin" / "herdr-kit", extra) + RC_BELOW
+    rc.write_text(text)
+    assert setup.rc_stale() is None
+    assert wizard.run(assume_yes=True) == 0
+    assert rc.read_bytes() == text.encode() and rc_backups(rc) == []
+    assert "shell hook in ~/zdot/.zshrc" in capsys.readouterr().out
+
+
+def test_declining_leaves_the_hook_and_says_where_it_points(home, rc, monkeypatch, capsys):
+    other = home / "releases" / "herdr-kit-0.0.1"
+    text = RC_ABOVE + hook(other / "bin" / "herdr-kit") + RC_BELOW
+    rc.write_text(text)
+    asked = []
+
+    def confirm(self, q, d=True):
+        if "shell hook" not in q:
+            return d
+        asked.append((q, d))
+        return False
+    monkeypatch.setattr(wizard.Prompter, "confirm", confirm)
+    assert wizard.run() == 0
+    assert len(asked) == 1 and asked[0][1] is True, asked      # the default is yes
+    assert "~/releases/herdr-kit-0.0.1" in asked[0][0] and "~/zdot/.zshrc" in asked[0][0], asked
+    assert rc.read_bytes() == text.encode() and rc_backups(rc) == []
+    out = capsys.readouterr().out
+    assert any("still points at ~/releases/herdr-kit-0.0.1" in line for line in out.splitlines()), out
+
+
+def test_rc_stale_names_what_the_block_names(home, rc):
+    assert setup.rc_stale() is None                                      # no rc file
+    rc.write_text(RC_ABOVE)
+    assert setup.rc_stale() is None                                      # no block
+    other = home / "elsewhere"
+    rc.write_text(hook(other / "bin" / "herdr-kit"))
+    assert setup.rc_stale() == str(other)
+    rc.write_text(hook(home / "tools" / "hk"))                           # not a herdr-kit folder: the command
+    assert setup.rc_stale() == str(home / "tools" / "hk")
+    rc.write_text(f'{setup.RC_BEGIN}\neval "$(herdr-kit shell-init zsh)"\n{setup.RC_END}\n')
+    assert setup.rc_stale() == "herdr-kit"
+    here = setup.ROOT / "bin" / "herdr-kit"
+    (home / "link").symlink_to(here)
+    rc.write_text(hook(home / "link"))                                   # another way to name this folder's command
+    assert setup.rc_stale() is None
+    rc.write_text(hook("$HOME/link"))
+    assert setup.rc_stale() is None
+    rc.write_text(hook(other / "bin" / "herdr-kit", f"# was: {hook(here).splitlines()[1]}\n"))
+    assert setup.rc_stale() == str(other)                                # a commented-out line names nothing
+    rc.write_text(f"{setup.RC_BEGIN}\n# off for now\n{setup.RC_END}\n")
+    assert setup.rc_stale() is None                                      # a block that runs nothing is left as it is

@@ -305,6 +305,28 @@ def compact_setup(cfg):
     return [f"  {GREEN}✓{RESET} compact service ({manager}): {state} ({mode})"]
 
 
+def shell_hook(p, cfg):
+    """Add the shell hook when the rc file has none; offer to point one that names another herdr-kit folder at this
+    one (the block holds an absolute path, so it does not follow an install from a new folder by itself)."""
+    path, _ = setup.rc_file()
+    rc = configfile.tilde(path)
+    if not setup.rc_installed():
+        if p.confirm(f"Add herdr-kit to {rc} (commands `hk`{', session shortcuts' if any(s.alias for s in cfg.sessions) else ''})?", True):
+            setup.install_rc()
+            say(f"  {GREEN}✓{RESET} added to {rc} (backup kept) — open a new terminal to use `hk`")
+        return
+    named = setup.rc_stale()
+    if named is None:
+        say(f"  {GREEN}✓{RESET} shell hook in {rc}")
+        return
+    other, here = configfile.tilde(named), configfile.tilde(setup.ROOT)
+    if p.confirm(f"The shell hook in {rc} points at {other}. Point it at this folder ({here})?", True):
+        setup.install_rc()
+        say(f"  {GREEN}✓{RESET} shell hook in {rc} now points at {here} (backup kept) — open a new terminal to use it")
+    else:
+        say(f"  {YELLOW}!{RESET} shell hook in {rc} left as it is: it still points at {other}")
+
+
 def machine_setup(p):
     """Plugin link, keybindings, shell hook, agent integrations (idempotent)."""
     from .config import ConfigError, load
@@ -328,13 +350,7 @@ def machine_setup(p):
     if cfg.feature("keybindings") or keybindings.present():
         changed = keybindings.install(cfg, quiet=True)
         say(f"  {GREEN}✓{RESET} shortcuts in {keybindings.herdr_config_path()}{' (updated, backup kept)' if changed else ''}")
-    rc, shell = setup.rc_file()
-    if not setup.rc_installed():
-        if p.confirm(f"Add herdr-kit to {configfile.tilde(rc)} (commands `hk`{', session shortcuts' if any(s.alias for s in cfg.sessions) else ''})?", True):
-            setup.install_rc()
-            say(f"  {GREEN}✓{RESET} added to {configfile.tilde(rc)} (backup kept) — open a new terminal to use `hk`")
-    else:
-        say(f"  {GREEN}✓{RESET} shell hook in {configfile.tilde(rc)}")
+    shell_hook(p, cfg)
     for kind, env in setup.integration_targets(cfg):
         if not shutil.which(kind) and kind != "claude":
             continue
