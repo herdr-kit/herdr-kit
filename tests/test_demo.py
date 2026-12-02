@@ -5,6 +5,7 @@
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "docs" / "demo" / "demo.sh"
-TOOLS = ("sh", "env", "mkdir", "mktemp", "rm", "sed", "git", "dirname", "cat", "date")
+TOOLS = ("sh", "env", "mkdir", "mktemp", "rm", "awk", "sed", "git", "dirname", "cat", "date")
 
 
 def _tool(name: str) -> str:
@@ -129,6 +130,29 @@ def test_the_output_has_no_machine_detail(bare_path, tmp_path):
         assert fragment not in r.stdout
     assert not re.search(r"\d{4}-\d{2}-\d{2}", r.stdout)
     assert not re.search(r"\d{10,}-[0-9a-f]{6}", r.stdout)
+
+
+def test_a_temporary_folder_with_pattern_characters_changes_nothing(bare_path, tmp_path):
+    """The throwaway home is replaced as a literal string. A temporary folder whose name holds characters that mean something in a
+    regular expression or in a sed replacement gives the same transcript as an ordinary one, and never shows in it."""
+    home = tmp_path / "sentinel"
+    home.mkdir()
+    ordinary = _run(DEMO, bare_path, home)
+    assert ordinary.returncode == 0, ordinary.stderr
+    odd = tmp_path / "w [1]*&|\\x"
+    mktemp = bare_path / "mktemp"
+    mktemp.unlink()
+    used = tmp_path / "shim-used"
+    mktemp.write_text(f"#!/bin/sh\n: >{shlex.quote(str(used))}\nmkdir -p {shlex.quote(str(odd))} && printf '%s\\n' {shlex.quote(str(odd))}\n",
+                      encoding="utf-8")
+    mktemp.chmod(0o755)
+    r = _run(DEMO, bare_path, home)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ""
+    assert used.exists(), "the demo did not call the mktemp of the test"
+    assert not odd.exists(), "the demo left its work folder behind"
+    assert r.stdout == ordinary.stdout
+    assert str(tmp_path) not in r.stdout
 
 
 def test_the_demo_removes_its_work_folder(bare_path, tmp_path):

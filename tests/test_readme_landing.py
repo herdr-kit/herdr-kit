@@ -26,7 +26,7 @@ README_PATH = ROOT / "README.md"
 LAUNCHER = ROOT / "bin" / "herdr-kit"
 DEMO = ROOT / "docs" / "demo" / "demo.sh"
 DEVELOPMENT = ROOT / "docs" / "reference" / "development.md"
-TOOLS = ("sh", "env", "mkdir", "mktemp", "rm", "sed", "git", "dirname", "cat", "date")
+TOOLS = ("sh", "env", "mkdir", "mktemp", "rm", "awk", "sed", "git", "dirname", "cat", "date")
 
 TITLE = "# herdr-kit"
 H_WHO, H_WHY, H_QUICK, H_TABLE, H_DOCS = ("## Who is it for", "## Why herdr-kit", "## Quick start", "## Core and extras",

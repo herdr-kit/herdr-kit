@@ -9,8 +9,8 @@
 # Every command below runs for real, through bin/herdr-kit (set HK to name another launcher), with `env -i` and
 # only PATH, a HOME inside a folder this script creates and removes, PYTHONDONTWRITEBYTECODE=1 (so that the run
 # leaves no .pyc files in the folder it runs from) and, when it is set, LD_LIBRARY_PATH (a shared Python needs it): your
-# own configuration, state, sessions and Herdr are never read or written. No Herdr server, no network, no gh. Only the output is rewritten, in one sed:
-# the throwaway home is shown as ~, a message id as <id>, a time as <time>.
+# own configuration, state, sessions and Herdr are never read or written. No Herdr server, no network, no gh. Only the output is rewritten:
+# awk shows the throwaway home, taken as a literal string, as ~; sed shows a message id as <id> and a time as <time>.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,9 +45,18 @@ run 'inbox send default/api --from me --queue "PR 12 merged at 14:05"' \
 run 'inbox list' inbox list
 run 'inbox read --as default/api' inbox read --as default/api
 
-sed \
-  -e "s|$WORK/demo-home|~|g" \
+# The home goes to awk through the environment (-v would read backslashes as escapes) and is found with index(), not with
+# a pattern: whatever the name of the temporary folder holds, it is only text.
+DEMO_HOME="$WORK/demo-home" awk '
+{
+  rest = $0
+  shown = ""
+  while (at = index(rest, ENVIRON["DEMO_HOME"])) {
+    shown = shown substr(rest, 1, at - 1) "~"
+    rest = substr(rest, at + length(ENVIRON["DEMO_HOME"]))
+  }
+  print shown rest
+}' "$WORK/transcript" | sed \
   -e 's/[0-9]\{10,\}-[0-9a-f]\{6\}/<id>/g' \
   -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}Z/<time>/g' \
-  -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}[+-][0-9][0-9]:[0-9][0-9]/<time>/g' \
-  "$WORK/transcript"
+  -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}[+-][0-9][0-9]:[0-9][0-9]/<time>/g'
