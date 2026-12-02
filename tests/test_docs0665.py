@@ -6,8 +6,8 @@ cannot have."""
 
 from docs_text import REFERENCE
 
-# A folder that the public repository does not have, and two plugins that a reader cannot install.
-UNREACHABLE = ("`internal/`", "delivery-agents-plugin", "shared-memory-plugin")
+# A folder that the public repository does not have, and plugins that a reader cannot install.
+UNREACHABLE = ("`internal/`", "delivery-agents-plugin", "shared-memory-plugin", "agentic-roles-plugin")
 
 
 def test_the_reference_names_no_folder_or_plugin_a_reader_cannot_have():
