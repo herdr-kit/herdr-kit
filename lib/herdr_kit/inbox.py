@@ -91,7 +91,9 @@ def address(text, session=None):
     if not sname:
         raise InboxError(f"{text!r}: outside a Herdr pane give the session too (<session>/<agent>)")
     if not SESSION_RE.fullmatch(sname) or not AGENT_RE.fullmatch(agent):
-        raise InboxError(f"{text!r} is not <agent> or <session>/<agent> (Herdr names: a-z, 0-9, _ and -)")
+        low = agent.lower()
+        hint = f"; agent names are lower case: did you mean {low!r}?" if low != agent and AGENT_RE.fullmatch(low) else ""
+        raise InboxError(f"{text!r} is not <agent> or <session>/<agent> (Herdr names: a-z, 0-9, _ and -){hint}")
     return sname, agent
 
 
@@ -164,11 +166,41 @@ def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def stopped(sname):
-    """Why a message to Herdr session `sname` would wait in a mailbox nobody reads, or None: the session is known
-    to Herdr and its server is not running. An unknown name, or no Herdr to ask, is not checked."""
+def configured_sessions():
+    """Names of the sessions the config declares, on this host or another: one Herdr does not have yet is made later.
+    Empty when the config cannot be read."""
+    try:
+        cfg = config_mod.load(check_paths=False)
+    except Exception:       # noqa: BLE001 - a question asked on the way: never the caller's failure
+        return set()
+    return {s.name for s in cfg.all_sessions}
+
+
+def hq_hint(sname, agent, known, here):
+    """HQ's address, for a refused send that has `hq` in its address, in any letter case; else nothing. `here`: the
+    sender's (session, agent) inside a Herdr pane."""
+    if "hq" not in (sname.lower(), agent.lower()):
+        return ""
+    if here and known.get(here[0]):
+        return f"HQ reads {here[0]}/hq: hk inbox send {here[0]}/hq. Otherwise "
+    running = ", ".join(f"{n}/hq" for n, up in sorted(known.items()) if up)
+    return f"HQ reads <session>/hq of a running session: {running}. Otherwise " if running else ""
+
+
+def stopped(sname, agent="", here=None):
+    """Why a message to Herdr session `sname` would wait in a mailbox nobody reads, or None: Herdr knows the session and
+    its server is not running, or neither Herdr nor the config has a session of that name (a mistyped address; `agent`
+    and `here` are for `hq_hint`). Nothing is refused when Herdr cannot list its sessions."""
     known = herdr.session_states()
-    if not known or known.get(sname, True):
+    if not known:
+        return None
+    if sname not in known:
+        if sname in configured_sessions():
+            return None
+        return (f"no session {sname} in Herdr or the config (Herdr sessions: {', '.join(sorted(known))}), so nobody "
+                f"would read the message; {hq_hint(sname, agent, known, here)}check the address with `hk inbox list`, "
+                "or --queue to leave the message for a session made later")
+    if known[sname]:
         return None
     running = ", ".join(sorted(n for n, up in known.items() if up)) or "none"
     return (f"Herdr session {sname} is not running (running: {running}), so nobody reads its mailboxes; "
@@ -230,7 +262,8 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
     a failed wake leaves the message unread, so the recipient still gets it at its next turn. `system`: a message
     from herdr-kit itself (the daemon's watches): the calling pane, if any, is not the sender, so `whoami` is not asked
     and the pane-sender rule does not apply; `sender` is a plain name. A send to a Herdr session whose server is not
-    running is refused unless `queue` (or `system`): its mailbox has no reader until the session starts.
+    running, or to a session neither Herdr nor the config has, is refused unless `queue` (or `system`): its mailbox
+    has no reader.
     A message that would cross a pool wall raises Refused before anything is written (`system` messages are herdr-kit's
     own: their senders, idlewatch and watch, check the wall for the agent they speak for). `as_`: the sender
     <session>/<agent> from a plain terminal; inside a pane it must be the pane's agent, like `sender`."""
@@ -261,7 +294,7 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
         raise Refused(why)
     if not body.strip():
         raise InboxError("empty message")
-    if not (system or queue) and (why := stopped(sname) or unknown_agent(sname, agent)):
+    if not (system or queue) and (why := stopped(sname, agent, here) or unknown_agent(sname, agent)):
         raise InboxError(why)
     msg = {"id": f"{time.time_ns()}-{secrets.token_hex(3)}", "at": now_iso(),
            "from": f"{src[0]}/{src[1]}" if src else sender, "pane": here is not None, "to": f"{sname}/{agent}",
@@ -288,20 +321,22 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
 
 
 def orphans():
-    """[{mailbox, unread, oldest_unread}] unread messages in the mailbox of an agent that a running Herdr session
-    does not have and the config does not declare: nobody reads them (a mistyped address, an agent that was removed)."""
+    """[{mailbox, unread, oldest_unread}] unread messages nobody reads (a mistyped address, an agent or a session that
+    was removed): in the mailbox of an agent that a running Herdr session does not have and the config does not
+    declare, or in any mailbox of a session neither Herdr nor the config has."""
     known, out = herdr.session_states(), []
     if not known:
         return out
-    declared, listed = configured_agents(), {}
+    declared, sessions, listed = configured_agents(), configured_sessions(), {}
     for d in mailboxes(pool_config()):
         sname, agent = d.parent.name, d.name
-        if not known.get(sname):
-            continue
-        if sname not in listed:
-            listed[sname] = running_agents(sname)
-        if listed[sname] is None or agent in listed[sname] or agent in declared:
-            continue
+        if sname in known or sname in sessions:
+            if not known.get(sname):        # stopped, or not made yet: its agents read when it starts
+                continue
+            if sname not in listed:
+                listed[sname] = running_agents(sname)
+            if listed[sname] is None or agent in listed[sname] or agent in declared:
+                continue
         unread = scan(d)[0]
         if unread:
             out.append({"mailbox": f"{sname}/{agent}", "unread": len(unread), "oldest_unread": unread[0][1].get("at")})
