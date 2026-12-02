@@ -182,8 +182,6 @@ Contributions written with an AI coding assistant are welcome on the same terms 
 - **You are the contributor.** You submit the change, you sign off with your own name, and the DCO
   applies to you: you certify you have the right to submit what the assistant produced. An assistant
   never adds a `Signed-off-by` line on a person's behalf.
-- **Say so in the pull request**: which parts were AI-assisted and what you checked yourself (ran the
-  tests, read the diff, tried it on a real Herdr session).
 - **Review it like your own code.** Do not submit text or code the assistant copied from a source
   whose licence does not allow it.
 - Instructions for coding agents working in this repository are in `CLAUDE.md`.
