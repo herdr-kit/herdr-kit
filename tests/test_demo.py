@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from stripped_env import library_env
+
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "docs" / "demo" / "demo.sh"
 TOOLS = ("sh", "env", "mkdir", "mktemp", "rm", "awk", "sed", "git", "dirname", "cat", "date")
@@ -34,12 +36,6 @@ def bare_path(tmp_path):
         (bin_dir / name).symlink_to(_tool(name))
     (bin_dir / "python3").symlink_to(os.path.realpath(sys.executable))
     return bin_dir
-
-
-def library_env() -> dict[str, str]:
-    """What a stripped environment must keep for the interpreter to start: a Python from a toolcache (setup-python on a runner) is a
-    shared-library build that finds libpython through LD_LIBRARY_PATH. Read when called, so a test can set it."""
-    return {k: os.environ[k] for k in ("LD_LIBRARY_PATH",) if k in os.environ}
 
 
 def _env(path, home, **extra):
