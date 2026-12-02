@@ -17,11 +17,7 @@ from pathlib import Path
 import pytest
 
 from herdr_kit import cli, compact, release
-
-
-# A Python outside the default prefix (setup-python on a self-hosted runner) loads libpython through
-# LD_LIBRARY_PATH; a stripped environment keeps it so the interpreter still starts.
-LIBRARY_ENV = {k: os.environ[k] for k in ("LD_LIBRARY_PATH",) if k in os.environ}
+from stripped_env import library_env
 
 ROOT = Path(__file__).resolve().parents[1]
 EPOCH = "1800000000 +0000"
@@ -447,7 +443,7 @@ def test_install_sh_in_place_needs_no_git(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     r = subprocess.run([str(tools / "sh"), str(src / "install.sh"), "--in-place", "--yes"], capture_output=True,
-                       text=True, timeout=60, env={"PATH": str(tools), "HOME": str(home), **LIBRARY_ENV})
+                       text=True, timeout=60, env={"PATH": str(tools), "HOME": str(home), **library_env()})
     assert r.returncode == 0, r.stdout + r.stderr
     assert "git" not in r.stdout.split("herdr-kit installer")[1].split("python")[0]
     assert f"using herdr-kit 1.0.0 in {src}" in r.stdout
@@ -477,7 +473,7 @@ def test_install_sh_clones_from_herdr_kit_source_and_names_it(tmp_path):
     inst = tmp_path / "inst"
     r = subprocess.run([str(tools / "sh"), str(src / "install.sh"), "--yes"], capture_output=True, text=True, timeout=60,
                        env={"PATH": str(tools), "HOME": str(home), "HERDR_KIT_SOURCE": str(src),
-                            "HERDR_KIT_DIR": str(inst), "GIT_CONFIG_NOSYSTEM": "1", **LIBRARY_ENV})
+                            "HERDR_KIT_DIR": str(inst), "GIT_CONFIG_NOSYSTEM": "1", **library_env()})
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"herdr-kit 1.0.0 in {inst} (source: {src})" in r.stdout
     assert (inst / ".managed").exists() and (home / "release-calls").read_text() == "init --yes\n"

@@ -12,11 +12,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from stripped_env import library_env
 
-# A Python outside the default prefix (setup-python on a self-hosted runner) loads libpython through
-# LD_LIBRARY_PATH; a stripped environment keeps it so the interpreter still starts.
-LIBRARY_ENV = {k: os.environ[k] for k in ("LD_LIBRARY_PATH",) if k in os.environ}
+ROOT = Path(__file__).resolve().parents[1]
 
 
 pytestmark = pytest.mark.skipif(sys.platform not in ("darwin", "linux") or shutil.which("sh") is None,
@@ -41,7 +39,7 @@ def run_installer(tmp_path, *args, shims=None, extra_env=None, terminal=False):
     for name, text in shims.items():
         (bin_dir / name).write_text(text)
         (bin_dir / name).chmod(0o755)
-    env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home"), **LIBRARY_ENV, **(extra_env or {})}
+    env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home"), **library_env(), **(extra_env or {})}
     cmd = [shutil.which("sh"), str(ROOT / "install.sh"), *args]
     if terminal:
         return run_on_a_terminal(cmd, env)
@@ -245,7 +243,7 @@ def fixture_repository(tmp_path):
     (repo / "bin" / "herdr-kit").chmod(0o755)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "fixture-home"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-           "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", **LIBRARY_ENV}
+           "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", **library_env()}
     for cmd in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "-m", "fixture"], ["tag", "v9.9.9"]):
         subprocess.run([shutil.which("git"), "-C", str(repo), *cmd], check=True, capture_output=True, env=env)
     return repo

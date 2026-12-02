@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import docs_text
+from stripped_env import library_env
 from test_docs_links import scan_links
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,12 +50,6 @@ def body_lines(name: str) -> list[str]:
 
 def flat(value: str) -> str:
     return " ".join(value.split())
-
-
-def library_env() -> dict[str, str]:
-    """What a stripped environment must keep for the interpreter to start: a toolcache Python (setup-python on a CI runner) is a
-    shared-library build that finds libpython through LD_LIBRARY_PATH. Read when called, so a test can set it."""
-    return {k: os.environ[k] for k in ("LD_LIBRARY_PATH",) if k in os.environ}
 
 
 def launcher_env(home: Path) -> dict[str, str]:

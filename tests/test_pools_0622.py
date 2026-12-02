@@ -313,7 +313,7 @@ def test_an_agent_gets_the_reduced_line_on_a_config_that_mentions_pools(broken_p
     n = len(load_errors(broken_pools)[1])
     assert code == 1 and errout == ""
     assert REDUCED.replace("N errors", f"{n} error{'s' if n != 1 else ''}") in out
-    # the pool name as a word, not a directory of the checkout path (a hosted runner works in /home/runner/work/)
+    # the pool name as a word, not a directory of the checkout path (a hosted runner checks out under a directory named work)
     assert err.splitlines()[0] not in out and not re.search(r"(?<![/\w])work(?![/\w])", out)
     assert str(path) not in out                               # the path of an included file could name a profile
     code, out, _ = run(["doctor", "--json"], capsys)

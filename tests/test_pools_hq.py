@@ -394,6 +394,25 @@ def test_hq_memory_link_check_is_quiet_without_a_file_and_on_one_pool(home, writ
     assert hq_rows(single) == {}
 
 
+def test_an_agent_of_one_pool_does_not_see_the_shared_memory_row(home, write_config, monkeypatch, capsys):
+    """The row names the coordinators of several pools: a person reads it in `hk doctor`, an agent of one of them does not."""
+    load(home, write_config, BOTH)
+    memory(home, {"~/.local/share/herdr-kit": {"mode": "link"}})             # one entry over both pools' folders
+    monkeypatch.setattr(doctor.herdr, "version", lambda: None)               # no Herdr on this host: the pool rows still run
+
+    def shown():
+        cli.main(["doctor", "--json"])
+        out = capsys.readouterr().out
+        return out, {row["id"] for row in json.loads(out)["checks"]}
+
+    out, ids = shown()                                                       # a person
+    assert "pool_hq_memory" in ids and "hq-private" in out
+    as_agent(monkeypatch, "sw")                                              # an agent of pool work
+    out, ids = shown()
+    assert "pool_hq_memory" not in ids
+    assert "hq-private" not in out
+
+
 def test_doctor_says_a_pool_hq_needs_the_hq_feature(home, write_config):
     cfg = load(home, write_config, MULTI.replace("[features]\nhq = true", "[features]\nhq = false"))
     level, what, hint = hq_rows(cfg)["pool_hq_off"]
