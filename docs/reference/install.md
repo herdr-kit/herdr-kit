@@ -129,9 +129,14 @@ with `cosign did not run` and the install stops.
 
 - **Update**: an unpacked release does not update itself (`hk update` says what to do). Unpack the
   newer archive and run its `install.sh --in-place`; for the daemon, `hk compact install --release-file`
-  with the newer archive.
+  with the newer archive. The shell hook names the folder of the herdr-kit that wrote it: from 0.66.5,
+  `install.sh --in-place` asks to point it at the new folder (the default is yes, also with `--yes` or
+  without a terminal), and a new terminal then uses that folder.
 - **Rollback**: `hk compact install --release-file` with the older archive (its folder is reused if it
-  is still there), and `install.sh --in-place` from the older unpacked folder for the command.
+  is still there), and `install.sh --in-place` from the older unpacked folder for the command. An
+  `install.sh --in-place` of 0.66.4 or older does not rewrite the shell hook: first delete the lines from
+  `# >>> herdr-kit >>>` to `# <<< herdr-kit <<<` in your shell rc file, then run it from a terminal, and
+  open a new terminal.
 
 The installer's source is a parameter: `HERDR_KIT_REPO=<owner>/<name>` for another GitHub repository,
 or `HERDR_KIT_SOURCE=<git URL or path>` for any git remote, for example a mirror.

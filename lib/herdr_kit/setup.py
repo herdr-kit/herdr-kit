@@ -16,6 +16,9 @@ from .reconcile import ROOT
 PLUGIN_ID = "herdr-kit"
 RC_BEGIN = "# >>> herdr-kit >>>"
 RC_END = "# <<< herdr-kit <<<"
+RC_BLOCK = re.compile(re.escape(RC_BEGIN) + r".*?" + re.escape(RC_END) + r"\n?", re.S)
+# The command, quoted or bare, of a `$(<command> shell-init ...)` line; a commented-out line does not count.
+RC_COMMAND = re.compile(r"""^[^#\n]*\$\(\s*(?:"([^"\n]+)"|([^\s"')]+))\s+shell-init\b""", re.M)
 
 
 def plugin_target():
@@ -92,6 +95,23 @@ def rc_installed(shell=None):
     return path.exists() and RC_BEGIN in path.read_text()
 
 
+def rc_stale(shell=None):
+    """The herdr-kit folder (or else the command) that the shell hook block names, when it is not this folder's
+    `bin/herdr-kit`. None when there is no rc file or block, when the block names this folder (whatever its other
+    lines say), and when it runs no `shell-init` at all: such a block was emptied by hand and is left alone."""
+    path, _ = rc_file(shell)
+    if not path.exists():
+        return None
+    named = [quoted or bare for block in RC_BLOCK.findall(path.read_text())
+             for quoted, bare in RC_COMMAND.findall(block)]
+    here = os.path.realpath(ROOT / "bin" / "herdr-kit")
+    # A relative command is looked up on PATH by the shell, not in a folder: it never names this one.
+    if not named or any(os.path.isabs(c) and os.path.realpath(c) == here for c in map(os.path.expandvars, named)):
+        return None
+    last = Path(named[-1])
+    return str(last.parent.parent) if last.parts[-2:] == ("bin", "herdr-kit") else named[-1]
+
+
 def remove_rc():
     """Remove the shell hook block from every rc file that has it; returns the changed paths."""
     pattern = re.compile(r"\n*" + re.escape(RC_BEGIN) + r".*?" + re.escape(RC_END) + r"\n?", re.S)
@@ -109,8 +129,7 @@ def install_rc(shell=None, dry=False):
     path, shell = rc_file(shell)
     text = path.read_text() if path.exists() else ""
     snippet = rc_snippet(shell)
-    pattern = re.compile(re.escape(RC_BEGIN) + r".*?" + re.escape(RC_END) + r"\n?", re.S)
-    new = pattern.sub(snippet, text) if RC_BEGIN in text else text.rstrip("\n") + ("\n\n" if text else "") + snippet
+    new = RC_BLOCK.sub(snippet, text) if RC_BEGIN in text else text.rstrip("\n") + ("\n\n" if text else "") + snippet
     if new == text:
         return None
     if not dry:

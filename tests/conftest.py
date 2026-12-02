@@ -53,6 +53,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / ".local" / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / ".local" / "share"))
     monkeypatch.delenv("HERDR_KIT_CONFIG", raising=False)
+    monkeypatch.delenv("ZDOTDIR", raising=False)              # or the shell rc file would be the user's own
     for k in list(os.environ):
         if k.startswith("HERDR_") and k != "HERDR_KIT_CONFIG":
             monkeypatch.delenv(k, raising=False)
