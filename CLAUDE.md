@@ -23,7 +23,6 @@ shellcheck install.sh bin/herdr-kit plugin/hook.sh
 
 - Every commit carries a `Signed-off-by:` line from the person who submits it (`git commit -s`, see
   `CONTRIBUTING.md`). An agent never signs off on a person's behalf: leave the sign-off to them.
-- Say in the pull request that the change was made with an AI assistant and what you checked by hand.
 
 ## Rules that keep the tree neutral
 
