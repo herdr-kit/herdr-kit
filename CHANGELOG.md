@@ -25,7 +25,9 @@ change.
   no `shell-init` is left alone. The install page of the reference says what this means for an unpacked archive.
 - Demo: `docs/demo/demo.sh` replaces the throwaway home as literal text, whatever the name of the temporary folder holds,
   and a failing `awk` now fails the demo.
-- Reference pages: they no longer name a folder or plugins that a reader cannot have; the examples use placeholder names.
+- Reference pages: the `hk activate exercise` example and the sample output of `hk audit startup` show placeholder names
+  in place of three plugin names, and the list of what stays out of a release archive drops a folder that the public
+  repository does not have.
 - Tests: one shared helper for the environment of subprocesses; a new test checks that an agent of one pool does not see
   the `hk doctor` row about memory shared between coordinators; the tests' throwaway home no longer inherits `ZDOTDIR`.
 - Workflows: `actions/checkout` and `actions/setup-python` move to releases that run on Node 24; CI and the contributor
