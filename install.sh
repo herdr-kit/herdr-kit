@@ -98,9 +98,30 @@ else
       gh repo clone "$REPO" "$DIR" -- --quiet || die "could not clone $REPO (do you have access to it on GitHub?)"
     else
       # A public repository clones over HTTPS with no credentials (and never prompts for any); SSH is the second try.
-      GIT_TERMINAL_PROMPT=0 git clone --quiet "https://github.com/$REPO.git" "$DIR" 2>/dev/null ||
-        git clone --quiet "git@github.com:$REPO.git" "$DIR" ||
-        die "could not clone $REPO. Check the network; for a private repository, install the GitHub CLI and run 'gh auth login', or set up an SSH key for GitHub."
+      if ! err=$(GIT_TERMINAL_PROMPT=0 git clone --quiet "https://github.com/$REPO.git" "$DIR" 2>&1 >/dev/null); then
+        # Where nobody can be asked, ssh must fail instead of prompting: BatchMode, added to the user's ssh command.
+        # A GIT_SSH program takes no options this script can count on, so it is left alone.
+        batch=
+        if [ "$YES" = 1 ] || ! (: </dev/tty) 2>/dev/null; then
+          if [ -n "${GIT_SSH_COMMAND:-}" ]; then
+            batch=$GIT_SSH_COMMAND
+          elif [ -z "${GIT_SSH:-}" ]; then
+            # Asked from /: the clone ignores the config of a repository we happen to stand in, so this does too.
+            batch=$(cd / && git config --get core.sshCommand) || batch=
+            batch=${batch:-ssh}
+          fi
+          [ -z "$batch" ] || batch="$batch -o BatchMode=yes"
+        fi
+        # The subshell keeps the changed ssh command to this one clone.
+        (
+          [ -z "$batch" ] || export GIT_SSH_COMMAND="$batch"
+          git clone --quiet "git@github.com:$REPO.git" "$DIR"
+        ) || {
+          reason=$(printf '%s\n' "$err" | sed '/^[[:space:]]*$/d' | sed -n '$p')
+          [ -z "$reason" ] || say "  HTTPS: $reason" >&2
+          die "could not clone $REPO. Check the network; for a private repository, install the GitHub CLI and run 'gh auth login', or set up an SSH key for GitHub."
+        }
+      fi
     fi
   fi
   # Updates fetch with the same credentials as the clone: for an HTTPS clone let git ask gh for them
