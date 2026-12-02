@@ -378,7 +378,11 @@ def test_rc_stale_names_what_the_block_names(home, rc):
     assert setup.rc_stale() is None
     rc.write_text(hook("$HOME/link"))
     assert setup.rc_stale() is None
-    rc.write_text(hook(other / "bin" / "herdr-kit", f"# was: {hook(here).splitlines()[1]}\n"))
+    rc.write_text(f'{setup.RC_BEGIN}\neval "$(~/link shell-init zsh)"\n{setup.RC_END}\n')
+    assert setup.rc_stale() is None                                      # the shell expands `~` in a bare word
+    rc.write_text(hook("~/link"))
+    assert setup.rc_stale() == "~/link"                                  # but not in quotes: that hook finds nothing
+    rc.write_text(hook(other / "bin" / "herdr-kit",f"# was: {hook(here).splitlines()[1]}\n"))
     assert setup.rc_stale() == str(other)                                # a commented-out line names nothing
     rc.write_text(f"{setup.RC_BEGIN}\n# off for now\n{setup.RC_END}\n")
     assert setup.rc_stale() is None                                      # a block that runs nothing is left as it is

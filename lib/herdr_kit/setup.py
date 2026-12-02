@@ -102,11 +102,13 @@ def rc_stale(shell=None):
     path, _ = rc_file(shell)
     if not path.exists():
         return None
-    named = [quoted or bare for block in RC_BLOCK.findall(path.read_text())
-             for quoted, bare in RC_COMMAND.findall(block)]
+    found = [pair for block in RC_BLOCK.findall(path.read_text()) for pair in RC_COMMAND.findall(block)]
+    named = [quoted or bare for quoted, bare in found]
+    # As the shell reads each command: `~` stands for the home folder in a bare word only.
+    read = [os.path.expandvars(quoted or os.path.expanduser(bare)) for quoted, bare in found]
     here = os.path.realpath(ROOT / "bin" / "herdr-kit")
     # A relative command is looked up on PATH by the shell, not in a folder: it never names this one.
-    if not named or any(os.path.isabs(c) and os.path.realpath(c) == here for c in map(os.path.expandvars, named)):
+    if not named or any(os.path.isabs(c) and os.path.realpath(c) == here for c in read):
         return None
     last = Path(named[-1])
     return str(last.parent.parent) if last.parts[-2:] == ("bin", "herdr-kit") else named[-1]
