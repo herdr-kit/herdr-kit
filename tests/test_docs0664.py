@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 """The 0.66.4 release entry: one bullet for every task of the README batch and one for the fix of `hk add`, the lead that says
-what does and does not change, the class, the rollback and the known limits, no internal name in it, and the version in the
-three places that carry it."""
+what does and does not change, the class, the rollback and the known limits, and no internal name in it. (The version in the
+three places is checked by the test of the current release, tests/test_docs0665.py.)"""
 import re
-import tomllib
 from pathlib import Path
 
 from private_docs import changelog_entry, is_private_repo
@@ -130,14 +129,3 @@ def test_the_public_changelog_says_the_readme_is_a_landing_page():
     assert "First public release." in entry
     assert "- The README is a landing page; the manual is in `docs/reference/`." in entry
     assert forbidden_in(entry) == []
-
-
-def test_the_version_is_the_same_in_the_three_places():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == VERSION
-    plugin = tomllib.loads((ROOT / "plugin" / "herdr-plugin.toml").read_text(encoding="utf-8"))
-    assert plugin["version"] == VERSION
-    headings = re.findall(r"^## (\S+)", public_changelog(), re.M)
-    assert headings, "the public changelog has no version heading"
-    assert headings[0] == VERSION
-    if is_private_repo():                                                  # the entry sits above the 0.66.3 one
-        assert CHANGELOG.index(f"\n## {VERSION}\n") < CHANGELOG.index("\n## 0.66.3\n")
