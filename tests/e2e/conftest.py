@@ -5,8 +5,10 @@
 
 Each scenario is a new computer: its own HOME (with the distribution's skeleton files), the user's login shell
 (zsh or bash) started the way a terminal starts it, real Herdr and mise. herdr-kit is installed by its installer
-from a git repository made of the tree under test, as a user would."""
+from a git repository made of the tree under test, as a user would. Without HERDR_KIT_E2E every scenario here is skipped,
+also one named on the command line, which `collect_ignore` in tests/conftest.py does not cover."""
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,6 +18,23 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = (ROOT / "VERSION").read_text().strip()
 USER_PATH = "/usr/local/bin:/usr/bin:/bin"
+HERE = Path(__file__).resolve().parent
+
+
+def pytest_collection_modifyitems(items):
+    """On a host, skip the scenarios of this folder. pytest hands this hook every collected item, so filter by path."""
+    if os.environ.get("HERDR_KIT_E2E"):
+        return
+    skip = pytest.mark.skip(reason="end-to-end scenarios run in a container: scripts/e2e.sh")
+    for item in items:
+        if HERE in item.path.resolve().parents:
+            item.add_marker(skip)
+
+
+def stop_herdr_servers():
+    """Stop every Herdr process, only in the container: on a host they are the user's own."""
+    if os.environ.get("HERDR_KIT_E2E"):
+        subprocess.run(["pkill", "-x", "herdr"], capture_output=True)
 
 
 def git(cwd, *args):
@@ -73,7 +92,7 @@ def machine(tmp_path):
         return m
     yield make
     # Herdr servers outlive the shell that started them; one scenario's servers never reach the next.
-    subprocess.run(["pkill", "-x", "herdr"], capture_output=True)
+    stop_herdr_servers()
 
 
 @pytest.fixture
