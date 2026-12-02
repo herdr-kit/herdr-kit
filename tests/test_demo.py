@@ -155,6 +155,20 @@ def test_a_temporary_folder_with_pattern_characters_changes_nothing(bare_path, t
     assert str(tmp_path) not in r.stdout
 
 
+def test_a_failing_awk_fails_the_demo(bare_path, tmp_path):
+    """The step that replaces the home is not allowed to fail silently: no exit 0 with an empty transcript."""
+    home = tmp_path / "sentinel"
+    home.mkdir()
+    awk = bare_path / "awk"
+    awk.unlink()
+    awk.write_text("#!/bin/sh\necho 'awk of the test ran' >&2\nexit 1\n", encoding="utf-8")
+    awk.chmod(0o755)
+    r = _run(DEMO, bare_path, home)
+    assert "awk of the test ran" in r.stderr, r.stderr
+    assert r.returncode != 0
+    assert r.stdout == ""
+
+
 def test_the_demo_removes_its_work_folder(bare_path, tmp_path):
     scratch = tmp_path / "scratch"
     scratch.mkdir()

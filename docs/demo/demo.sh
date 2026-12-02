@@ -46,7 +46,8 @@ run 'inbox list' inbox list
 run 'inbox read --as default/api' inbox read --as default/api
 
 # The home goes to awk through the environment (-v would read backslashes as escapes) and is found with index(), not with
-# a pattern: whatever the name of the temporary folder holds, it is only text.
+# a pattern: whatever the name of the temporary folder holds, it is only text. A file between awk and sed, not a pipe:
+# a pipe would hide a failing awk from `set -e`.
 DEMO_HOME="$WORK/demo-home" awk '
 {
   rest = $0
@@ -56,7 +57,9 @@ DEMO_HOME="$WORK/demo-home" awk '
     rest = substr(rest, at + length(ENVIRON["DEMO_HOME"]))
   }
   print shown rest
-}' "$WORK/transcript" | sed \
+}' "$WORK/transcript" >"$WORK/shown"
+sed \
   -e 's/[0-9]\{10,\}-[0-9a-f]\{6\}/<id>/g' \
   -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}Z/<time>/g' \
-  -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}[+-][0-9][0-9]:[0-9][0-9]/<time>/g'
+  -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\(\.[0-9]*\)\{0,1\}[+-][0-9][0-9]:[0-9][0-9]/<time>/g' \
+  "$WORK/shown"
