@@ -17,7 +17,7 @@ This file is for AI coding agents (Claude Code and others) working on herdr-kit.
 
 ```sh
 python3 -m pytest -q          # never talks to a real Herdr; tests use tests/fake_herdr.py
-ruff check lib tests
+ruff check lib tests docs
 shellcheck install.sh bin/herdr-kit plugin/hook.sh
 ```
 
