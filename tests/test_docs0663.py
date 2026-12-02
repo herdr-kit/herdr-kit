@@ -3,7 +3,7 @@
 
 """The 0.66.3 release entry: one bullet for every task of the pre-publication batch, the class, the rollback and the known
 limits, the 0.66.2 limit it closes, and no internal name in it. (The version in the three places is checked by the test of
-the current release, tests/test_docs0664.py.)"""
+the current release, tests/test_docs0665.py.)"""
 import re
 from pathlib import Path
 
