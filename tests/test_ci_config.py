@@ -41,6 +41,13 @@ def test_ci_lints_the_docs_scripts():
         assert (old_ci, old_page) != (ci, page) and not lints_the_docs_scripts(old_ci, old_page)
 
 
+def test_every_page_that_names_the_lint_command_names_the_same_one():
+    for name in ("CONTRIBUTING.md", "CLAUDE.md", "docs/reference/development.md"):
+        page = (ROOT / name).read_text(encoding="utf-8")
+        commands = [command.split() for command in re.findall(r"^ruff check[^&\n]*", page, re.M)]
+        assert commands == [["ruff", "check", "lib", "tests", "docs"]], name
+
+
 # The first major of each of these actions that runs on Node 24.
 NODE_24_MAJOR = {"actions/checkout": 5, "actions/setup-python": 6}
 

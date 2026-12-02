@@ -14,7 +14,7 @@ Part of the herdr-kit reference ([index](README.md)).
 git clone git@github.com:herdr-kit/herdr-kit.git && cd herdr-kit
 sh install.sh --dev           # use this checkout (no auto-update; update it with git)
 python3 -m pytest             # tests use a fake herdr, never your real sessions
-ruff check lib tests && shellcheck install.sh bin/herdr-kit plugin/hook.sh
+ruff check lib tests docs && shellcheck install.sh bin/herdr-kit plugin/hook.sh
 ```
 
 Stdlib-only Python 3.11+, no dependencies. Layout: `bin/herdr-kit` (launcher), `lib/herdr_kit/`
