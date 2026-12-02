@@ -305,6 +305,17 @@ def compact_setup(cfg):
     return [f"  {GREEN}✓{RESET} compact service ({manager}): {state} ({mode})"]
 
 
+def write_hook(rc):
+    """`setup.install_rc()`; a failure to write (a read-only rc file, say) is a warning, so that `init` goes on with its
+    later steps. True when it did not fail."""
+    try:
+        setup.install_rc()
+    except OSError as e:
+        say(f"  {YELLOW}!{RESET} shell hook: could not write {rc} ({e}); fix that and run `herdr-kit init` again")
+        return False
+    return True
+
+
 def shell_hook(p, cfg):
     """Add the shell hook when the rc file has none; offer to point one that names another herdr-kit folder at this
     one (the block holds an absolute path, so it does not follow an install from a new folder by itself)."""
@@ -312,8 +323,8 @@ def shell_hook(p, cfg):
     rc = configfile.tilde(path)
     if not setup.rc_installed():
         if p.confirm(f"Add herdr-kit to {rc} (commands `hk`{', session shortcuts' if any(s.alias for s in cfg.sessions) else ''})?", True):
-            setup.install_rc()
-            say(f"  {GREEN}✓{RESET} added to {rc} (backup kept) — open a new terminal to use `hk`")
+            if write_hook(rc):
+                say(f"  {GREEN}✓{RESET} added to {rc} (backup kept) — open a new terminal to use `hk`")
         return
     named = setup.rc_stale()
     if named is None:
@@ -321,8 +332,8 @@ def shell_hook(p, cfg):
         return
     other, here = configfile.tilde(named), configfile.tilde(setup.ROOT)
     if p.confirm(f"The shell hook in {rc} points at {other}. Point it at this folder ({here})?", True):
-        setup.install_rc()
-        say(f"  {GREEN}✓{RESET} shell hook in {rc} now points at {here} (backup kept) — open a new terminal to use it")
+        if write_hook(rc):
+            say(f"  {GREEN}✓{RESET} shell hook in {rc} now points at {here} (backup kept) — open a new terminal to use it")
     else:
         say(f"  {YELLOW}!{RESET} shell hook in {rc} left as it is: it still points at {other}")
 

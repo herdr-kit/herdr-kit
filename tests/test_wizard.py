@@ -386,3 +386,99 @@ def test_rc_stale_names_what_the_block_names(home, rc):
     assert setup.rc_stale() == str(other)                                # a commented-out line names nothing
     rc.write_text(f"{setup.RC_BEGIN}\n# off for now\n{setup.RC_END}\n")
     assert setup.rc_stale() is None                                      # a block that runs nothing is left as it is
+
+
+# --- what counts as a block ---------------------------------------------------------------------------
+
+# Lines of the user's own that mention or repeat the begin marker above a real block.
+NOT_A_BLOCK = {
+    "marker in a comment": f"# see {setup.RC_BEGIN} below\nexport KEEP=1\n",
+    "stray begin line": f"{setup.RC_BEGIN}\nexport KEEP=1\n",
+    "indented stray begin line": f"  {setup.RC_BEGIN} \nexport KEEP=1\n",
+}
+
+
+@pytest.mark.parametrize("own", NOT_A_BLOCK.values(), ids=NOT_A_BLOCK)
+def test_rewriting_the_hook_keeps_the_lines_above_the_real_block(home, rc, own):
+    other = home / "releases" / "herdr-kit-0.0.1"
+    rc.write_text(RC_ABOVE + own + hook(other / "bin" / "herdr-kit") + RC_BELOW)
+    assert setup.rc_installed() and setup.rc_stale() == str(other)
+    assert setup.install_rc() == rc
+    assert rc.read_text() == RC_ABOVE + own + setup.rc_snippet("zsh") + RC_BELOW
+    assert setup.rc_stale() is None and setup.install_rc() is None
+
+
+@pytest.mark.parametrize("own", NOT_A_BLOCK.values(), ids=NOT_A_BLOCK)
+def test_removing_the_hook_keeps_the_lines_above_the_real_block(home, rc, own):
+    rc.write_text("export A=1\n" + own + hook(home / "bin" / "herdr-kit") + RC_BELOW)
+    assert setup.remove_rc() == [rc]
+    assert rc.read_text() == "export A=1\n" + own + RC_BELOW
+    assert not setup.rc_installed() and setup.remove_rc() == []
+
+
+NO_BLOCK = {
+    "marker in a comment": f"# see {setup.RC_BEGIN} and {setup.RC_END}\n",
+    "begin line without an end line": f'{setup.RC_BEGIN}\neval "$(/old/bin/herdr-kit shell-init zsh)"\n\n\n',
+    "end marker only inside a line": f"{setup.RC_BEGIN}\nexport KEEP=1 {setup.RC_END}\n\n\n",
+}
+
+
+@pytest.mark.parametrize("own", NO_BLOCK.values(), ids=NO_BLOCK)
+def test_without_two_whole_marker_lines_there_is_no_hook(rc, own):
+    rc.write_text(own)
+    assert not setup.rc_installed() and setup.rc_stale() is None
+    assert setup.remove_rc() == [] and rc.read_text() == own
+    assert setup.install_rc() == rc                                      # added below, nothing of the user's replaced
+    assert rc.read_text() == own.rstrip("\n") + "\n\n" + setup.rc_snippet("zsh")
+    assert setup.rc_installed() and setup.rc_stale() is None and setup.install_rc() is None
+
+
+def test_blanks_around_a_marker_line_still_make_a_block(home, rc):
+    other = home / "elsewhere"
+    block = f'  {setup.RC_BEGIN}  \n  eval "$("{other}/bin/herdr-kit" shell-init zsh)"\n\t{setup.RC_END} '
+    rc.write_text(RC_ABOVE + block)                                      # and no newline at the end of the file
+    assert setup.rc_installed() and setup.rc_stale() == str(other)
+    assert setup.install_rc() == rc
+    assert rc.read_text() == RC_ABOVE + setup.rc_snippet("zsh")
+    rc.write_text("export A=1\n" + block)
+    assert setup.remove_rc() == [rc] and rc.read_text() == "export A=1\n"
+
+
+def test_with_two_blocks_both_are_rewritten_and_both_are_removed(home, rc):
+    """Each block is handled on its own: the rewrite leaves two equal blocks, the line between them stays."""
+    one, two = hook(home / "one" / "bin" / "herdr-kit"), hook(home / "two" / "bin" / "herdr-kit")
+    rc.write_text(RC_ABOVE + one + "export BETWEEN=1\n" + two + RC_BELOW)
+    assert setup.rc_stale() == str(home / "two")
+    assert setup.install_rc() == rc
+    new = setup.rc_snippet("zsh")
+    assert rc.read_text() == RC_ABOVE + new + "export BETWEEN=1\n" + new + RC_BELOW
+    assert setup.remove_rc() == [rc]
+    assert rc.read_text() == "export A=1\nexport BETWEEN=1\n" + RC_BELOW
+
+
+@pytest.mark.parametrize("name", [r"a\d", r"a\1", r"a\n", r"a\\b", r"a\g<0>"])
+def test_a_folder_with_a_backslash_is_written_as_it_is(home, rc, monkeypatch, name):
+    rc.write_text(RC_ABOVE + hook(home / "old" / "bin" / "herdr-kit") + RC_BELOW)
+    monkeypatch.setattr(setup, "ROOT", home / name)
+    assert setup.install_rc() == rc
+    assert rc.read_text() == RC_ABOVE + setup.rc_snippet("zsh") + RC_BELOW
+    assert str(home / name / "bin" / "herdr-kit") in rc.read_text()
+    assert setup.install_rc() is None
+
+
+@pytest.mark.parametrize("with_block", [False, True], ids=["adding", "repointing"])
+def test_a_rc_file_that_cannot_be_written_is_a_warning_and_init_goes_on(home, rc, monkeypatch, capsys, with_block):
+    text = RC_ABOVE + (hook(home / "old" / "bin" / "herdr-kit") if with_block else "")
+    rc.write_text(text)
+
+    def refuse(*a, **kw):
+        raise PermissionError(13, "Permission denied", str(rc))
+    monkeypatch.setattr(setup, "install_rc", refuse)
+    assert wizard.run(assume_yes=True) == 0
+    out = capsys.readouterr().out
+    line = next(line for line in out.splitlines() if "could not write" in line)
+    assert "!" in line and "~/zdot/.zshrc" in line and "Permission denied" in line, out
+    assert "added to" not in out and "now points at" not in out, out
+    after = out[out.index(line):]
+    assert "compact: off" in after and "Next steps" in after, out           # the later steps ran
+    assert rc.read_text() == text

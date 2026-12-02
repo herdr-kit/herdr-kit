@@ -103,7 +103,9 @@ else
         # use (GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH, then ssh). A GIT_SSH program takes no options this
         # script can count on, so it is left alone.
         batch=
+        hint=
         if [ "$YES" = 1 ] || ! (: </dev/tty) 2>/dev/null; then
+          hint=" Where the installer asks nothing, load an SSH key that has a passphrase into ssh-agent first (ssh-add)."
           if [ -n "${GIT_SSH_COMMAND:-}" ]; then
             batch=$GIT_SSH_COMMAND
           else
@@ -120,7 +122,7 @@ else
         ) || {
           reason=$(printf '%s\n' "$err" | sed '/^[[:space:]]*$/d' | sed -n '$p')
           [ -z "$reason" ] || say "  HTTPS: $reason" >&2
-          die "could not clone $REPO. Check the network; for a private repository, install the GitHub CLI and run 'gh auth login', or set up an SSH key for GitHub."
+          die "could not clone $REPO. Check the network; for a private repository, install the GitHub CLI and run 'gh auth login', or set up an SSH key for GitHub.$hint"
         }
       fi
     fi

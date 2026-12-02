@@ -31,6 +31,8 @@ GitHub Pages; the catalogs are what exists in other languages today.
 - Release archives ship the catalogs (`lib/` is in every archive). If a release has broken locales, roll back
   to the previous one: `install.sh --in-place` from the previous unpacked release (or the installer at the
   previous tag) for the command, and `hk compact install --release-file` with the previous archive for the daemon.
+  If the previous release is 0.66.4 or older, follow the [Rollback bullet in Install](install.md#verifying-a-release),
+  since its `install.sh --in-place` does not rewrite the shell hook.
 - An unknown language is a config error that lists the available ones.
 - Template keys you set yourself (`[compact] prepare_template`, `resume_template`, `[[compact.rule]]` ones,
   `[restart] *_template`, `state_section`) win over the catalog in every language.
