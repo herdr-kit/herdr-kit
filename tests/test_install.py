@@ -32,7 +32,7 @@ def run_installer(tmp_path, *args, shims=None, extra_env=None):
     (bin_dir / "curl").chmod(0o755)
     (bin_dir / "python3").symlink_to(sys.executable)
     shims = shims or {}
-    for tool in ("sh", "git", "uname", "sed", "head", "cat", "dirname", "mkdir", "printf"):
+    for tool in ("sh", "git", "uname", "sed", "head", "cat", "dirname", "mkdir", "printf", "ln", "touch", "rm", "grep"):
         found = shutil.which(tool)
         if found and tool not in shims:
             (bin_dir / tool).symlink_to(found)
@@ -77,12 +77,23 @@ def test_installer_leaves_out_what_update_leaves_out():
 CLONE_REPO = "example-org/example-kit"
 
 
+def git_shim(log, config="exit 1", run="exit 1"):
+    """`git config` runs `config` and is not logged (a question, not a clone); every other call is logged, then runs `run`."""
+    return (f'#!/bin/sh\nif [ "$1" = config ]; then {config}; fi\n'
+            f'echo "git $* | GIT_TERMINAL_PROMPT=${{GIT_TERMINAL_PROMPT-unset}} | SSH=${{GIT_SSH_COMMAND-unset}}" >> "{log}"\n'
+            f'{run}\n')
+
+
+def field(call, n):
+    return call.split(" | ")[n]
+
+
 def clone_shims(tmp_path, gh_authenticated=None):
-    """A git that logs every call (argv, and whether git may prompt) and fails it; optionally a gh."""
+    """A git that logs every call (argv, whether git may prompt, the ssh command) and fails it; optionally a gh."""
     log = tmp_path / "clone-calls"
     shims = {
         "herdr": "#!/bin/sh\necho 'herdr 0'\n",
-        "git": f'#!/bin/sh\necho "git $* | GIT_TERMINAL_PROMPT=${{GIT_TERMINAL_PROMPT-unset}}" >> "{log}"\nexit 1\n',
+        "git": git_shim(log),
     }
     if gh_authenticated is not None:
         status = 0 if gh_authenticated else 1
@@ -101,7 +112,7 @@ def test_without_gh_the_clone_is_tried_over_https_first(tmp_path):
     calls = clone_calls(tmp_path)
     assert len(calls) == 2, calls
     assert calls[0].startswith("git clone") and f"https://github.com/{CLONE_REPO}.git" in calls[0], calls
-    assert calls[0].endswith("| GIT_TERMINAL_PROMPT=0"), "git may prompt for a password in the HTTPS try"
+    assert field(calls[0], 1) == "GIT_TERMINAL_PROMPT=0", "git may prompt for a password in the HTTPS try"
     assert f"git@github.com:{CLONE_REPO}.git" in calls[1], calls
     assert p.returncode == 1
     out = p.stdout + p.stderr
@@ -117,7 +128,7 @@ def test_a_gh_that_is_not_signed_in_is_as_good_as_no_gh(tmp_path):
     assert len(calls) == 2, calls
     assert not any(c.startswith("gh ") for c in calls), calls
     assert calls[0].startswith("git clone") and f"https://github.com/{CLONE_REPO}.git" in calls[0], calls
-    assert calls[0].endswith("| GIT_TERMINAL_PROMPT=0"), calls
+    assert field(calls[0], 1) == "GIT_TERMINAL_PROMPT=0", calls
     assert f"git@github.com:{CLONE_REPO}.git" in calls[1], calls
     assert p.returncode == 1 and f"could not clone {CLONE_REPO}" in p.stdout + p.stderr
 
@@ -138,3 +149,99 @@ def test_a_source_override_is_cloned_as_given(tmp_path):
     assert len(calls) == 1 and calls[0].startswith(f"git clone --quiet {source} "), calls
     assert "GIT_TERMINAL_PROMPT=0" not in calls[0]
     assert p.returncode == 1 and f"could not clone {source}" in p.stdout + p.stderr
+
+
+HTTPS_FAILURE = "fatal: unable to access: Could not resolve host"
+# Fails nothing itself: on an HTTPS URL it writes a reason to stderr, between an earlier line and a blank one.
+HTTPS_SAYS_WHY = f'case "$*" in *https://*) echo "warning: first line" >&2; echo "{HTTPS_FAILURE}" >&2; echo >&2 ;; esac'
+
+
+def test_a_failed_https_try_says_why_when_ssh_fails_too(tmp_path):
+    shims = clone_shims(tmp_path)
+    shims["git"] = git_shim(tmp_path / "clone-calls", run=f"{HTTPS_SAYS_WHY}\nexit 1")
+    p = run_installer(tmp_path, "--yes", shims=shims, extra_env={"HERDR_KIT_REPO": CLONE_REPO})
+    assert p.returncode == 1
+    assert f"  HTTPS: {HTTPS_FAILURE}\n" in p.stderr, p.stdout + p.stderr
+    assert "warning: first line" not in p.stdout + p.stderr
+    assert p.stderr.index("HTTPS: ") < p.stderr.index(f"could not clone {CLONE_REPO}"), p.stderr
+
+
+@pytest.mark.parametrize("args", [("--yes",), ()], ids=["yes", "no-terminal"])
+def test_ssh_never_prompts_when_nobody_can_be_asked(tmp_path, args):
+    run_installer(tmp_path, *args, shims=clone_shims(tmp_path), extra_env={"HERDR_KIT_REPO": CLONE_REPO})
+    calls = clone_calls(tmp_path)
+    assert len(calls) == 2 and f"git@github.com:{CLONE_REPO}.git" in calls[1], calls
+    assert field(calls[1], 2) == "SSH=ssh -o BatchMode=yes", calls
+    assert field(calls[0], 2) == "SSH=unset", calls          # set for the SSH try only
+
+
+# Answers only when asked from /: like the clone itself, the question ignores the config of a surrounding repository.
+CONFIGURED_SSH = ('if [ "$*" = "config --get core.sshCommand" ] && [ "$PWD" = / ]; '
+                  'then echo "ssh -F /c"; exit 0; fi; exit 1')
+
+
+@pytest.mark.parametrize("extra, config, expected", [
+    ({"GIT_SSH_COMMAND": "ssh -i /k"}, CONFIGURED_SSH, "SSH=ssh -i /k -o BatchMode=yes"),
+    ({"GIT_SSH": "/usr/bin/myssh"}, "exit 1", "SSH=unset"),
+    ({}, CONFIGURED_SSH, "SSH=ssh -F /c -o BatchMode=yes"),
+], ids=["GIT_SSH_COMMAND", "GIT_SSH", "core.sshCommand"])
+def test_the_users_ssh_command_is_kept(tmp_path, extra, config, expected):
+    shims = clone_shims(tmp_path)
+    shims["git"] = git_shim(tmp_path / "clone-calls", config=config)
+    run_installer(tmp_path, "--yes", shims=shims, extra_env={"HERDR_KIT_REPO": CLONE_REPO, **extra})
+    calls = clone_calls(tmp_path)
+    assert len(calls) == 2, calls
+    assert field(calls[1], 2) == expected, calls
+
+
+def fixture_repository(tmp_path):
+    """A one-commit stand-in for herdr-kit with a release tag, built with the real git and no outside configuration."""
+    repo = tmp_path / "fixture"
+    (repo / "bin").mkdir(parents=True)
+    (repo / "VERSION").write_text("9.9.9\n")
+    (repo / "bin" / "herdr-kit").write_text('#!/bin/sh\necho "stub $*"\n')
+    (repo / "bin" / "herdr-kit").chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "fixture-home"), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+           "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", **LIBRARY_ENV}
+    for cmd in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "-m", "fixture"], ["tag", "v9.9.9"]):
+        subprocess.run([shutil.which("git"), "-C", str(repo), *cmd], check=True, capture_output=True, env=env)
+    return repo
+
+
+def install_from_fixture(tmp_path, url, before=""):
+    """The installer with --yes and a git that logs, serves the clone of `url` from the fixture repository, fails every
+    other clone and is the real git for everything else. `before` is shell run first on every logged call."""
+    repo = fixture_repository(tmp_path)
+    real = shutil.which("git")
+    run = (f'{before}\n'
+           f'if [ "$1 $2 $3" = "clone --quiet {url}" ]; then exec "{real}" clone --quiet "{repo}" "$4"; fi\n'
+           f'if [ "$1" = clone ]; then exit 1; fi\n'
+           f'exec "{real}" "$@"')
+    shims = {"herdr": "#!/bin/sh\necho 'herdr 0'\n",
+             "git": git_shim(tmp_path / "clone-calls", config=f'exec "{real}" "$@"', run=run)}
+    return run_installer(tmp_path, "--yes", shims=shims,
+                         extra_env={"HERDR_KIT_REPO": CLONE_REPO, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def logged_clones(tmp_path):
+    return [c for c in clone_calls(tmp_path) if c.startswith("git clone ")]
+
+
+def test_a_public_repository_installs_over_https_without_gh(tmp_path):
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git")
+    out = p.stdout + p.stderr
+    assert p.returncode == 0, out
+    assert len(logged_clones(tmp_path)) == 1, clone_calls(tmp_path)
+    assert not any("git@" in c for c in clone_calls(tmp_path)), clone_calls(tmp_path)
+    assert "herdr-kit 9.9.9 in" in out and "stub init --yes" in out, out
+    assert "HTTPS:" not in out, out
+
+
+def test_a_working_ssh_fallback_is_quiet_about_https(tmp_path):
+    p = install_from_fixture(tmp_path, f"git@github.com:{CLONE_REPO}.git", before=HTTPS_SAYS_WHY)
+    out = p.stdout + p.stderr
+    assert p.returncode == 0, out
+    assert len(logged_clones(tmp_path)) == 2, clone_calls(tmp_path)
+    assert "herdr-kit 9.9.9 in" in out and "stub init --yes" in out, out
+    assert HTTPS_FAILURE not in out and "HTTPS:" not in out, out

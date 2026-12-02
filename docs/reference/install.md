@@ -16,10 +16,13 @@ Requirements: macOS or Linux, git, Python 3.11+ (the installer tells you how to 
 curl -fsSL https://raw.githubusercontent.com/herdr-kit/herdr-kit/main/install.sh | sh
 ```
 
-The command needs neither `gh` nor an SSH key (the installer clones over HTTPS first). If Herdr is not installed yet,
-the installer asks on your terminal before it installs it; where there is no terminal to ask on (CI, a script, an ssh
-command without a tty) it stops with "re-run with --yes". Replace the final `sh` of the command above by
-`sh -s -- --yes` then: it installs Herdr and takes every default of the wizard.
+The command needs neither `gh` nor an SSH key (the installer clones over HTTPS first). Where nobody can be asked
+(`--yes`, or no terminal), the SSH try runs with `BatchMode=yes` and fails instead of prompting; if both tries fail,
+the installer also prints the reason of the HTTPS try.
+
+If Herdr is not installed yet, the installer asks on your terminal before it installs it; where there is no terminal to
+ask on (CI, a script, an ssh command without a tty) it stops with "re-run with --yes". Replace the final `sh` of the
+command above by `sh -s -- --yes` then: it installs Herdr and takes every default of the wizard.
 
 For a private repository, or a machine where `gh` is signed in, use the GitHub CLI instead:
 
