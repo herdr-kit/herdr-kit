@@ -8,7 +8,8 @@ checkout, with
   --settings <launch>/settings.json     the tree's settings.json with hooks forced on, the variable that loads the
                                         added directory's CLAUDE.md, and $CLAUDE_PROJECT_DIR hooks pointing at the
                                         generation (herdr agent start cannot set a variable); without the
-                                        marketplaces the profile already has (`profile_marketplaces`)
+                                        marketplaces the profile already has (`profile_marketplaces`):
+                                        <launch> is launch/<gen>, or launch/<gen>+<digest> where some are left out
   --add-dir=<rules>/current             the tree's CLAUDE.md, which follows `current` at /compact and /clear
   --plugin-dir <launch>/plugin          copies of the tree's skills, agents, commands and .mcp.json (a plugin of
                                         symlinks loads nothing); called by their old names
@@ -20,6 +21,7 @@ there, so the start records the answer in that profile first (`approve_imports`)
 The settings file and the plugin belong to one generation and are read once at start, so a session's guards are
 the generation named in its `--settings`; `guard_tick` restarts an idle session on an older one and tells a busy
 one."""
+import hashlib
 import json
 import os
 import re
@@ -41,8 +43,18 @@ GUARD_EVERY = 300
 RESTART_COOLDOWN = 1800
 
 
-def _launch_dir(repo, gen):
-    return tree.rules_root(repo) / "launch" / gen.name
+def _launch_dir(repo, gen, have=()):
+    """The launch directory of a generation for a profile with the marketplaces `have`. Profiles differ in what they
+    have and a running session's files stay where it started, so each set left out has a directory of its own."""
+    left = sorted(set(_marketplaces(_tree_settings(gen))) & set(have))
+    name = f"{gen.name}+{hashlib.sha256(json.dumps(left).encode()).hexdigest()[:8]}" if left else gen.name
+    return tree.rules_root(repo) / "launch" / name
+
+
+def launch_dirs(repo, generation):
+    """Every launch directory of the generation named `generation`."""
+    base = tree.rules_root(repo) / "launch"
+    return sorted(d for d in base.glob(f"{generation}*") if d.name.partition("+")[0] == generation)
 
 
 def _log(repo, text):
@@ -166,19 +178,19 @@ def remove(path):
 def prepare(repo, gen, have=()):
     """(settings file, plugin dir or None) of a generation. The launch directory is read-only and checked against
     the generation on every start: a changed or missing file is written again. `have`: the profile's marketplaces."""
-    out = _launch_dir(repo, gen)
+    out = _launch_dir(repo, gen, have)
     want = _expected(repo, gen, have)
     settings, plugin = out / "settings.json", out / "plugin"
     has_plugin = any(k.startswith("plugin/") for k in want)
     if out.is_dir() and _on_disk(out) == want:
         return settings, plugin if has_plugin else None
     if out.exists():
-        _log(repo, f"launch files of {gen.name} differ from the generation: written again")
+        _log(repo, f"launch files of {out.name} differ from the generation: written again")
     for name in sorted(set(_marketplaces(_tree_settings(gen))) & set(have)):
         _log(repo, f"marketplace {name} left to the profile's own entry (not in the launch settings of {gen.name})")
     for path in missing_hook_targets(gen, json.loads(want["settings.json"][0])):
         _log(repo, f"a hook names {path}, which the rules tree does not hold (add it to guard_paths)")
-    tmp = tree.rules_root(repo) / "launch" / f".{gen.name}.{os.getpid()}"
+    tmp = tree.rules_root(repo) / "launch" / f".{out.name}.{os.getpid()}"
     remove(tmp)
     for rel, (data, executable) in want.items():
         dest = tmp / rel
@@ -187,7 +199,7 @@ def prepare(repo, gen, have=()):
         os.chmod(dest, 0o555 if executable else 0o444)
     for d, _subdirs, _names in os.walk(tmp, topdown=False):
         os.chmod(d, 0o555)
-    old = tree.rules_root(repo) / "launch" / f".{gen.name}.old.{os.getpid()}"
+    old = tree.rules_root(repo) / "launch" / f".{out.name}.old.{os.getpid()}"
     try:
         if out.exists():
             os.rename(out, old)
@@ -278,7 +290,7 @@ def _ps():
 def live_generations():
     """{(repo name, generation)} named by the `--settings` of any running process."""
     root = re.escape(str(config.state_dir() / "rules") + "/")
-    pat = re.compile(root + r"([^/\s]+)/launch/([^/\s]+)/settings\.json")
+    pat = re.compile(root + r"([^/\s]+)/launch/([^/\s+]+)(?:\+[^/\s]+)?/settings\.json")
     return {m.groups() for line in _ps().splitlines() for m in pat.finditer(line)}
 
 
@@ -302,7 +314,7 @@ def generation_of(argv):
             if v.startswith(root):
                 parts = v[len(root):].split("/")
                 if len(parts) == 4 and parts[1] == "launch" and parts[3] == "settings.json":
-                    return parts[0], parts[2]
+                    return parts[0], parts[2].partition("+")[0]
     return None
 
 

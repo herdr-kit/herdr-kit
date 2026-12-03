@@ -25,6 +25,8 @@ RC_BLOCK = re.compile(rf"^{_RC_BEGIN_LINE}\n(?:(?!{_RC_BEGIN_LINE})[^\n]*\n)*?[ 
                       re.M)
 # The command word, double-quoted or bare, of a `$(<command> shell-init ...)` line; a commented-out line does not count.
 RC_COMMAND = re.compile(r"""^[^#\n]*\$\(\s*(?P<word>"(?:\\.|[^"\\\n])+"|[^\s"')]+)\s+shell-init\b""", re.M)
+# The names herdr-kit's own command goes by, which tell its `shell-init` lines from another tool's.
+_OWN_NAMES = ("herdr-kit", "hk")
 # What a backslash keeps literal between double quotes.
 _ESCAPED = re.compile(r"""\\([\\$`"])""")
 
@@ -103,9 +105,21 @@ def rc_snippet(shell):
             f"{RC_END}\n")
 
 
+def _is_block(found):
+    """Whether a match of RC_BLOCK is a block. With a note after a marker it is one only around a `shell-init` line, so
+    that a comment which merely begins with a marker claims no lines."""
+    lines = found.strip("\n").split("\n")
+    noted = lines[0].strip() != RC_BEGIN or lines[-1].strip() != RC_END
+    return not noted or RC_COMMAND.search(found) is not None
+
+
+def _blocks(text):
+    return [m[0] for m in RC_BLOCK.finditer(text) if _is_block(m[0])]
+
+
 def rc_installed(shell=None):
     path, _ = rc_file(shell)
-    return path.exists() and RC_BLOCK.search(path.read_text()) is not None
+    return path.exists() and bool(_blocks(path.read_text()))
 
 
 def _written(word):
@@ -128,18 +142,25 @@ def _names_here(word):
 
 
 def _stale_words(block):
-    """The command words of a block that runs `shell-init` but never from this folder; else nothing. A block that runs
-    no `shell-init` was emptied by hand and is left alone."""
+    """The command words of herdr-kit's `shell-init` lines in a block that never runs it from this folder; else nothing.
+    Those lines name `herdr-kit`, `hk` or this folder; a single `shell-init` line under any other name is the hook too.
+    The rest belong to other tools, and a block that runs no `shell-init` was emptied by hand: both are left alone."""
     words = [m["word"] for m in RC_COMMAND.finditer(block)]
-    return [] if any(_names_here(w) for w in words) else words
+    own = [w for w in words if Path(_written(w)).name in _OWN_NAMES or _names_here(w)]
+    if not own and len(words) == 1:
+        own = words
+    return [] if any(_names_here(w) for w in own) else own
 
 
 def _repoint(block):
-    """The block with the commands of another folder replaced by this folder's; every other character stays."""
-    if not _stale_words(block):
-        return block
-    word = _command_word()
-    return RC_COMMAND.sub(lambda m: m[0][:m.start("word") - m.start()] + word + m[0][m.end("word") - m.start():], block)
+    """The block with herdr-kit's commands of another folder replaced by this folder's; every other character stays."""
+    stale, word = set(_stale_words(block)), _command_word()
+
+    def point(m):
+        if m["word"] not in stale:
+            return m[0]
+        return m[0][:m.start("word") - m.start()] + word + m[0][m.end("word") - m.start():]
+    return RC_COMMAND.sub(point, block)
 
 
 def rc_stale(shell=None):
@@ -149,7 +170,7 @@ def rc_stale(shell=None):
     path, _ = rc_file(shell)
     if not path.exists():
         return None
-    words = [w for block in RC_BLOCK.findall(path.read_text()) for w in _stale_words(block)]
+    words = [w for block in _blocks(path.read_text()) for w in _stale_words(block)]
     if not words:
         return None
     named = _written(words[-1])
@@ -183,9 +204,10 @@ def remove_rc(on_error=None):
     changed = []
     for shell in ("zsh", "bash"):
         path, _ = rc_file(shell)
-        if path.exists() and RC_BLOCK.search(path.read_text()):
+        if path.exists() and _blocks(path.read_text()):
+            kept = pattern.sub(lambda m: "\n" if _is_block(m[0]) else m[0], path.read_text())
             try:
-                _rewrite(path, pattern.sub("\n", path.read_text()).rstrip("\n") + "\n")
+                _rewrite(path, kept.rstrip("\n") + "\n")
             except OSError as e:
                 if on_error is None:
                     raise
@@ -199,8 +221,8 @@ def install_rc(shell=None, dry=False):
     """Add the shell hook block, or point one that runs another folder at this one; returns the rc path when it changed."""
     path, shell = rc_file(shell)
     text = path.read_text() if path.exists() else ""
-    if RC_BLOCK.search(text):
-        new = RC_BLOCK.sub(lambda m: _repoint(m[0]), text)
+    if _blocks(text):
+        new = RC_BLOCK.sub(lambda m: _repoint(m[0]) if _is_block(m[0]) else m[0], text)
     else:
         new = text.rstrip("\n") + ("\n\n" if text else "") + rc_snippet(shell)
     if new == text:

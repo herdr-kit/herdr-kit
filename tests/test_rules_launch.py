@@ -7,6 +7,7 @@ idle and told otherwise."""
 import json
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -558,43 +559,68 @@ def market_profile(cdir, declared=(), known=()):
     return cdir
 
 
-def launched(world, gen):
-    return json.loads((world.root / "launch" / gen.name / "settings.json").read_text())
+def settings_file(args):
+    return Path(args[args.index("--settings") + 1])
+
+
+def launched(args):
+    return json.loads(settings_file(args).read_text())
 
 
 def test_a_marketplace_the_profile_declares_is_left_to_the_profile(world, tmp_path):
-    gen = declare_markets(world, "acme", "fresh")
-    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["acme"]))
-    s = launched(world, gen)
+    declare_markets(world, "acme", "fresh")
+    s = launched(launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["acme"])))
     assert s["extraKnownMarketplaces"] == {"fresh": {"source": {"source": "github", "repo": "o/fresh"}}}
     assert s["enabledPlugins"] == {"p@acme": True}
     assert "marketplace acme" in (world.root / "launch.log").read_text()
 
 
 def test_a_marketplace_the_profile_only_knows_is_left_to_the_profile(world, tmp_path):
-    gen = declare_markets(world, "acme")
-    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", known=["acme"]))
-    assert "extraKnownMarketplaces" not in launched(world, gen)
+    declare_markets(world, "acme")
+    args = launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", known=["acme"]))
+    assert "extraKnownMarketplaces" not in launched(args)
 
 
 def test_a_marketplace_new_to_the_profile_stays(world, tmp_path):
-    gen = declare_markets(world, "acme")
-    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["other"], known=["other"]))
-    assert list(launched(world, gen)["extraKnownMarketplaces"]) == ["acme"]
+    declare_markets(world, "acme")
+    args = launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["other"], known=["other"]))
+    assert list(launched(args)["extraKnownMarketplaces"]) == ["acme"]
 
 
 def test_without_a_profile_the_default_one_counts(world, home):
-    gen = declare_markets(world, "acme")
+    declare_markets(world, "acme")
     market_profile(home / ".claude", declared=["acme"])
-    launch.flags_for(world.cfg, str(world.app))
-    assert "extraKnownMarketplaces" not in launched(world, gen)
+    assert "extraKnownMarketplaces" not in launched(launch.flags_for(world.cfg, str(world.app)))
+
+
+def test_profiles_with_different_marketplaces_do_not_share_a_launch_file(world, tmp_path):
+    gen = declare_markets(world, "acme")
+    pinned, fresh = market_profile(tmp_path / "a", declared=["acme"]), market_profile(tmp_path / "b")
+    first = launch.flags_for(world.cfg, str(world.app), pinned)
+    second = launch.flags_for(world.cfg, str(world.app), fresh)
+    assert settings_file(first) != settings_file(second)
+    assert "extraKnownMarketplaces" not in launched(first)                  # still so after the other profile's start
+    assert list(launched(second)["extraKnownMarketplaces"]) == ["acme"]
+    assert settings_file(second) == world.root / "launch" / gen.name / "settings.json"    # nothing left out
+    inode = settings_file(first).stat().st_ino
+    assert launch.flags_for(world.cfg, str(world.app), pinned) == first and settings_file(first).stat().st_ino == inode
+    assert "written again" not in (world.root / "launch.log").read_text()
+    for args in (first, second):
+        assert launch.generation_of(["claude", *args]) == ("app", gen.name)
+        assert Path(args[args.index("--plugin-dir") + 1]).parent == settings_file(args).parent
+
+
+def test_a_running_session_on_a_variant_keeps_its_generation_live(world, tmp_path, monkeypatch):
+    gen = declare_markets(world, "acme")
+    args = launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["acme"]))
+    monkeypatch.setattr(launch, "_ps", lambda: "claude " + " ".join(args) + "\n")
+    assert launch.live_generations() == {("app", gen.name)}
 
 
 @pytest.mark.parametrize("text", ["{not json", "[1]", '{"extraKnownMarketplaces": 3}'])
 def test_profile_files_that_cannot_be_read_leave_the_declaration(world, tmp_path, text):
-    gen = declare_markets(world, "acme")
+    declare_markets(world, "acme")
     cdir = market_profile(tmp_path / "p")
     (cdir / "settings.json").write_text(text)
     (cdir / "plugins" / "known_marketplaces.json").write_text(text)
-    assert "--settings" in launch.flags_for(world.cfg, str(world.app), cdir)
-    assert list(launched(world, gen)["extraKnownMarketplaces"]) == ["acme"]
+    assert list(launched(launch.flags_for(world.cfg, str(world.app), cdir))["extraKnownMarketplaces"]) == ["acme"]

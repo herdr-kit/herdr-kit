@@ -66,6 +66,35 @@ def test_a_block_that_names_this_folder_is_not_rewritten_for_another_command_in_
     assert rc.read_text() == text
 
 
+OTHER_TOOLS = 'eval "$(starship shell-init zsh)"\neval "$(wt shell-init)"\n'
+
+
+def test_the_shell_init_lines_of_other_tools_in_the_block_are_left_alone(rc, old):
+    rc.write_text(hook(old, OTHER_TOOLS))
+    assert setup.rc_stale() == str(old.parent.parent)
+    assert setup.install_rc() == rc
+    assert rc.read_text() == hook(HERE, OTHER_TOOLS)
+    assert setup.rc_stale() is None and setup.install_rc() is None
+
+
+def test_a_block_with_only_other_tools_beside_each_other_has_no_stale_hook(rc):
+    text = f"{B}\n{OTHER_TOOLS}{E}\n"
+    rc.write_text(text)
+    assert setup.rc_stale() is None and setup.install_rc() is None
+
+
+def test_a_hook_under_another_name_alone_in_its_block_is_still_pointed_here(home, rc):
+    rc.write_text(hook(home / "tools" / "my-herdr"))
+    assert setup.rc_stale() == str(home / "tools" / "my-herdr")
+    assert setup.install_rc() == rc and rc.read_text() == hook(HERE)
+
+
+def test_a_marker_with_a_note_around_lines_that_run_no_shell_init_is_no_block(rc):
+    text = f"{B}\nexport KEEP=1\n{E} was removed from here by hand\n"
+    rc.write_text(text)
+    assert not setup.rc_installed() and setup.remove_rc() == [] and rc.read_text() == text
+
+
 def test_a_block_that_runs_no_shell_init_is_not_rewritten(rc):
     text = f"{B}\n# off for now\n{E}\n"
     rc.write_text(text)
