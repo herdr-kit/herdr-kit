@@ -31,6 +31,7 @@ RUN set -eu; \
     echo "$ms  /usr/local/bin/mise" | sha256sum -c -; \
     chmod 755 /usr/local/bin/herdr /usr/local/bin/mise
 
-RUN useradd --create-home --shell /bin/zsh e2e
+# The mark of this image: the scenarios act on the machine they run on, so they ask for it (tests/e2e/conftest.py).
+RUN useradd --create-home --shell /bin/zsh e2e && touch /etc/herdr-kit-e2e-container
 USER e2e
 WORKDIR /home/e2e
