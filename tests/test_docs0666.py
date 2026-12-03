@@ -34,6 +34,17 @@ def test_the_release_entry_says_how_to_go_back():
     assert at == sorted(at), archive
 
 
+def test_the_way_back_names_the_launch_files_that_0665_does_not_see():
+    # 0.66.5 reads <generation>+<digest> as another generation: it does not count the session as using it
+    rollback = bullet(changelog_entry(CHANGELOG, f"## {VERSION}"), "Rollback:")
+    find = "`ps -axww -o args= | grep '/launch/[^/ ]*+[0-9a-f]*/settings.json'`"
+    assert find in rollback, find
+    assert rollback.index(find) < rollback.index("hk compact install --release v0.66.5")
+    text = " ".join(rollback.split())
+    assert "end every session" in text and "archive and remove the generation" in text
+    assert "writes no new state" not in text
+
+
 def test_the_version_is_the_same_in_the_three_places():
     assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == VERSION
     plugin = tomllib.loads((ROOT / "plugin" / "herdr-plugin.toml").read_text(encoding="utf-8"))
