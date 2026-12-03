@@ -136,7 +136,10 @@ path = "~/src/app"              # the main checkout; its linked worktrees count 
 - **Start.** Agents of the repository start in their checkout as before, with `--setting-sources user,local`,
   `--settings` (the tree's `settings.json` with hooks on and `$CLAUDE_PROJECT_DIR` hooks pointing at the tree),
   `--add-dir` on the tree (its `CLAUDE.md` follows `current` at `/compact` and `/clear`) and `--plugin-dir` with
-  copies of the tree's skills, agents, commands and `.mcp.json`. A skill is still called by its name; the UI lists
+  copies of the tree's skills, agents, commands and `.mcp.json`. The `--settings` file leaves out every
+  marketplace the profile already declares or has registered, because it would win over the profile's entry and a
+  tree that declares one without a `ref` would move a pinned marketplace to its default branch; one the profile does
+  not have stays. A skill is still called by its name; the UI lists
   it as `<name>:<skill>`. `hk restart` and `hk handoff` take the current generation. Each generation's launch files
   are read-only and checked against the generation at every start; a changed file is written again. A hook that
   names a file the tree does not hold (a script outside `guard_paths`) would not run: `hk doctor` warns.

@@ -534,3 +534,67 @@ def test_the_guard_restart_child_has_no_caller_identity(monkeypatch):
     env = seen[0][1]["env"]
     assert not {"HERDR_ENV", "HERDR_SESSION", "HERDR_SOCKET_PATH"} & set(env)
     assert env["HERDR_BIN_PATH"] == "/opt/herdr/bin/herdr"
+
+
+def declare_markets(world, *names):
+    """A new current generation whose settings.json also declares `names` as marketplaces and enables a plugin."""
+    p = world.app / ".claude" / "settings.json"
+    data = json.loads(p.read_text())
+    data["extraKnownMarketplaces"] = {n: {"source": {"source": "github", "repo": f"o/{n}"}} for n in names}
+    data["enabledPlugins"] = {f"p@{names[0]}": True}
+    p.write_text(json.dumps(data))
+    git(world.app, "add", ".")
+    git(world.app, "commit", "-q", "-m", "markets")
+    gen = tree.build(world.repo, git(world.app, "rev-parse", "HEAD"), [], T0.replace(hour=23))
+    tree.flip(world.repo, gen)
+    return gen
+
+
+def market_profile(cdir, declared=(), known=()):
+    pinned = {n: {"source": {"source": "github", "repo": f"o/{n}", "ref": "v1"}} for n in declared}
+    (cdir / "plugins").mkdir(parents=True, exist_ok=True)
+    (cdir / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": pinned}))
+    (cdir / "plugins" / "known_marketplaces.json").write_text(json.dumps({n: {"source": {}} for n in known}))
+    return cdir
+
+
+def launched(world, gen):
+    return json.loads((world.root / "launch" / gen.name / "settings.json").read_text())
+
+
+def test_a_marketplace_the_profile_declares_is_left_to_the_profile(world, tmp_path):
+    gen = declare_markets(world, "acme", "fresh")
+    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["acme"]))
+    s = launched(world, gen)
+    assert s["extraKnownMarketplaces"] == {"fresh": {"source": {"source": "github", "repo": "o/fresh"}}}
+    assert s["enabledPlugins"] == {"p@acme": True}
+    assert "marketplace acme" in (world.root / "launch.log").read_text()
+
+
+def test_a_marketplace_the_profile_only_knows_is_left_to_the_profile(world, tmp_path):
+    gen = declare_markets(world, "acme")
+    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", known=["acme"]))
+    assert "extraKnownMarketplaces" not in launched(world, gen)
+
+
+def test_a_marketplace_new_to_the_profile_stays(world, tmp_path):
+    gen = declare_markets(world, "acme")
+    launch.flags_for(world.cfg, str(world.app), market_profile(tmp_path / "p", declared=["other"], known=["other"]))
+    assert list(launched(world, gen)["extraKnownMarketplaces"]) == ["acme"]
+
+
+def test_without_a_profile_the_default_one_counts(world, home):
+    gen = declare_markets(world, "acme")
+    market_profile(home / ".claude", declared=["acme"])
+    launch.flags_for(world.cfg, str(world.app))
+    assert "extraKnownMarketplaces" not in launched(world, gen)
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1]", '{"extraKnownMarketplaces": 3}'])
+def test_profile_files_that_cannot_be_read_leave_the_declaration(world, tmp_path, text):
+    gen = declare_markets(world, "acme")
+    cdir = market_profile(tmp_path / "p")
+    (cdir / "settings.json").write_text(text)
+    (cdir / "plugins" / "known_marketplaces.json").write_text(text)
+    assert "--settings" in launch.flags_for(world.cfg, str(world.app), cdir)
+    assert list(launched(world, gen)["extraKnownMarketplaces"]) == ["acme"]
