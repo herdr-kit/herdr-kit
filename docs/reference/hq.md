@@ -139,7 +139,8 @@ path = "~/src/app"              # the main checkout; its linked worktrees count 
   copies of the tree's skills, agents, commands and `.mcp.json`. The `--settings` file leaves out every
   marketplace the profile already declares or has registered, because it would win over the profile's entry and a
   tree that declares one without a `ref` would move a pinned marketplace to its default branch; one the profile does
-  not have stays. A skill is still called by its name; the UI lists
+  not have stays, and once the profile has it, a later change of the tree's declaration no longer reaches that profile.
+  Profiles for which different marketplaces are left out get launch files of their own. A skill is still called by its name; the UI lists
   it as `<name>:<skill>`. `hk restart` and `hk handoff` take the current generation. Each generation's launch files
   are read-only and checked against the generation at every start; a changed file is written again. A hook that
   names a file the tree does not hold (a script outside `guard_paths`) would not run: `hk doctor` warns.

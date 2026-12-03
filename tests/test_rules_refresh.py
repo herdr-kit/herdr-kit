@@ -329,18 +329,21 @@ def test_generation_a_live_session_runs_is_kept(forge, checkout, write_config, m
     run(cfg, repo, forge, Accept())
     g1 = tree.current(repo)
     launch.prepare(repo, g1)
+    variant = tree.rules_root(repo) / "launch" / f"{g1.name}+0123abcd"          # of a profile that has a marketplace
+    variant.mkdir()
+    (variant / "settings.json").write_text("{}\n")
     forge.push_main({"CLAUDE.md": "rules v2\n"})
     run(cfg, repo, forge, Accept(), now=T0 + timedelta(minutes=20))
     monkeypatch.setattr(launch, "live_generations", lambda: {("app", g1.name)})
     run(cfg, repo, forge, Accept(), now=T0 + timedelta(hours=26))
-    assert g1.is_dir()
+    assert g1.is_dir() and variant.is_dir()
     monkeypatch.setattr(launch, "live_generations", lambda: set())
     run(cfg, repo, forge, Accept(), now=T0 + timedelta(hours=27))
-    assert not g1.exists() and not (tree.rules_root(repo) / "launch" / g1.name).exists()
+    assert not g1.exists() and not (tree.rules_root(repo) / "launch" / g1.name).exists() and not variant.exists()
     archive = config.state_dir() / "archive" / "rules" / f"app-{g1.name}.tgz"
     import tarfile
     with tarfile.open(archive) as t:
-        assert any(n.startswith("launch/") for n in t.getnames())
+        assert {f"launch/{g1.name}/settings.json", f"launch/{variant.name}/settings.json"} <= set(t.getnames())
 
 
 def test_refresh_holds_the_repo_lock(forge, checkout, write_config, monkeypatch):

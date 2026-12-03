@@ -525,19 +525,46 @@ def test_send_refuses_a_session_herdr_does_not_have(pane, fake_herdr, home):
     assert inbox.send("s9/bob", "x", queue=True)[0]["to"] == "s9/bob"
 
 
+WITH_HQ = '[features]\nhq = true\n'
+
+
 @pytest.mark.parametrize("to", ["HQ/hq", "hq/hq", "Hq/bob", "s9/hq"])
-def test_a_wrong_hq_address_is_refused_with_the_hq_of_the_senders_session(pane, fake_herdr, home, to):
+def test_a_wrong_hq_address_is_refused_with_the_hq_of_the_senders_session(pane, fake_herdr, home, write_config, to):
     pane("alice")
     fake_herdr.set(TWO)
+    write_config(WITH_HQ)
     with pytest.raises(inbox.InboxError, match=r"HQ reads s1/hq: hk inbox send s1/hq"):
         inbox.send(to, "x")
     assert mail(home) == []
 
 
-def test_outside_a_pane_the_hint_names_the_hq_of_every_running_session(home, fake_herdr):
+def test_outside_a_pane_the_hint_names_the_hq_of_every_running_session(home, fake_herdr, write_config):
     fake_herdr.set(TWO)
+    write_config(WITH_HQ)
     with pytest.raises(inbox.InboxError, match=r"HQ reads <session>/hq of a running session: default/hq, s1/hq, s3/hq"):
         inbox.send("HQ/hq", "x", sender="operator")
+
+
+def test_the_hint_names_the_coordinator_as_the_config_names_it(pane, fake_herdr, home, write_config):
+    pane("alice")
+    fake_herdr.set(TWO)
+    write_config(WITH_HQ + '[hq]\nagent_name = "Boss"\n')
+    with pytest.raises(inbox.InboxError, match=r"HQ reads s1/boss: hk inbox send s1/boss"):
+        inbox.send("HQ/hq", "x")
+    with pytest.raises(inbox.InboxError, match=r"no agent hq in Herdr session s1"):
+        inbox.send("s1/hq", "x")                                  # nobody reads that mailbox either
+    assert inbox.send("s1/boss", "x")[0]["to"] == "s1/boss"      # declared: read when it starts
+
+
+def test_without_a_coordinator_no_hq_address_is_offered(pane, fake_herdr, home):
+    pane("alice")
+    fake_herdr.set(TWO)
+    with pytest.raises(inbox.InboxError, match="no session HQ") as e:
+        inbox.send("HQ/hq", "x")
+    assert "HQ reads" not in str(e.value)
+    with pytest.raises(inbox.InboxError, match=r"no agent hq in Herdr session s1"):
+        inbox.send("s1/hq", "x")
+    assert mail(home) == []
 
 
 @pytest.mark.parametrize("to", ["HQ", "s1/HQ", "HQ/HQ", "s1/Bob"])
@@ -577,10 +604,11 @@ def test_nothing_is_refused_when_herdr_cannot_list_its_sessions(home, monkeypatc
     assert inbox.stopped("HQ", "hq") is None
 
 
-def test_cli_send_to_a_wrong_hq_address_exits_with_the_hint(pane, fake_herdr, home):
+def test_cli_send_to_a_wrong_hq_address_exits_with_the_hint(pane, fake_herdr, home, write_config):
     from herdr_kit import cli
     pane("alice")
     fake_herdr.set(TWO)
+    write_config(WITH_HQ)
     with pytest.raises(SystemExit) as e:
         cli.main(["inbox", "send", "HQ/hq", "x"])
     assert "hk inbox send s1/hq" in str(e.value.code)
@@ -879,3 +907,18 @@ def test_orphans_include_the_mailboxes_of_sessions_that_do_not_exist(pane, fake_
     drop("later", "bob", 600, "declared, not made yet")
     drop("s2", "bob", 600, "stopped")
     assert [(o["mailbox"], o["unread"]) for o in inbox.orphans()] == [("HQ/hq", 1)]
+
+
+def test_an_orphan_that_read_cannot_reach_is_named_by_its_folder(pane, fake_herdr, home, monkeypatch):
+    pane("alice")
+    fake_herdr.set(TWO)
+    drop("gone", "bob", 600, "lost")
+    here = inbox.box("gone", "bob")
+    away = inbox.root("work") / "gone" / "bob"                    # a pool the session's name no longer leads to
+    away.parent.mkdir(parents=True)
+    here.rename(away)
+    monkeypatch.setattr(inbox, "mailboxes", lambda cfg=None: [away])
+    rows = []
+    inbox.doctor_check(lambda state, what, hint="", **kw: rows.append((what, hint)))
+    assert len(rows) == 1 and "gone/bob" in rows[0][0], rows
+    assert str(away) in rows[0][1] and "hk inbox read" not in rows[0][1], rows

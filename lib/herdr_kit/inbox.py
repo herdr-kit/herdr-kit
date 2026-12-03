@@ -176,14 +176,28 @@ def configured_sessions():
     return {s.name for s in cfg.all_sessions}
 
 
+def coordinator(sname):
+    """Herdr name of the coordinator the config gives session `sname`: the one of `features.hq`, under the name it has
+    there, or a project's own agent `hq`. None when the config declares neither, or cannot be read."""
+    try:
+        cfg = config_mod.load(check_paths=False)
+    except Exception:       # noqa: BLE001 - a question asked on the way: never the caller's failure
+        return None
+    here = [p for p in cfg.projects if "*" in p.sessions or sname in p.sessions]
+    built = next((p for p in here if p.builtin and p.coordinates is not None), None)
+    if built is not None:
+        return config_mod.agent_name(built.agents[0])
+    return "hq" if any(config_mod.agent_name(a) == "hq" for p in here for a in p.agents) else None
+
+
 def hq_hint(sname, agent, known, here):
-    """HQ's address, for a refused send that has `hq` in its address, in any letter case; else nothing. `here`: the
-    sender's (session, agent) inside a Herdr pane."""
+    """HQ's address, for a refused send that has `hq` in its address, in any letter case, when the config declares a
+    coordinator; else nothing. `here`: the sender's (session, agent) inside a Herdr pane."""
     if "hq" not in (sname.lower(), agent.lower()):
         return ""
-    if here and known.get(here[0]):
-        return f"HQ reads {here[0]}/hq: hk inbox send {here[0]}/hq. Otherwise "
-    running = ", ".join(f"{n}/hq" for n, up in sorted(known.items()) if up)
+    if here and known.get(here[0]) and (own := coordinator(here[0])):
+        return f"HQ reads {here[0]}/{own}: hk inbox send {here[0]}/{own}. Otherwise "
+    running = ", ".join(f"{n}/{c}" for n, up in sorted(known.items()) if up and (c := coordinator(n)))
     return f"HQ reads <session>/hq of a running session: {running}. Otherwise " if running else ""
 
 
@@ -208,13 +222,14 @@ def stopped(sname, agent="", here=None):
 
 
 def configured_agents():
-    """Herdr names of the agents the config declares (a project's agents, and `hq`): they are not running now,
-    but they start, and a message left for them is read then. Empty when the config cannot be read."""
+    """Herdr names of the agents the config declares (a project's agents, the coordinator of `features.hq` among them):
+    they are not running now, but they start, and a message left for them is read then. Empty when the config cannot be
+    read."""
     try:
         cfg = config_mod.load(check_paths=False)
     except Exception:       # noqa: BLE001 - a question asked on the way: never the caller's failure
         return set()
-    return {config_mod.agent_name(a) for p in cfg.projects for a in p.agents} | {"hq"}
+    return {config_mod.agent_name(a) for p in cfg.projects for a in p.agents}
 
 
 def running_agents(sname, timeout=5):
@@ -321,8 +336,8 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
 
 
 def orphans():
-    """[{mailbox, unread, oldest_unread}] unread messages nobody reads (a mistyped address, an agent or a session that
-    was removed): in the mailbox of an agent that a running Herdr session does not have and the config does not
+    """[{mailbox, folder, unread, oldest_unread}] unread messages nobody reads (a mistyped address, an agent or a session
+    that was removed): in the mailbox of an agent that a running Herdr session does not have and the config does not
     declare, or in any mailbox of a session neither Herdr nor the config has."""
     known, out = herdr.session_states(), []
     if not known:
@@ -339,8 +354,20 @@ def orphans():
                 continue
         unread = scan(d)[0]
         if unread:
-            out.append({"mailbox": f"{sname}/{agent}", "unread": len(unread), "oldest_unread": unread[0][1].get("at")})
+            out.append({"mailbox": f"{sname}/{agent}", "folder": d, "unread": len(unread),
+                        "oldest_unread": unread[0][1].get("at")})
     return out
+
+
+def _how_to_read(o):
+    """`hk inbox read --as` where that reaches the orphan's folder, else the folder itself: a session that is gone no
+    longer leads to the pool its mailbox is in."""
+    sname, _, agent = o["mailbox"].partition("/")
+    try:
+        reached = box(sname, agent) == o["folder"]
+    except Exception:       # noqa: BLE001 - a hint: the folder is always right
+        reached = False
+    return f"hk inbox read --as {o['mailbox']}" if reached else f"read the files in {o['folder']}"
 
 
 def doctor_check(check, cfg=None):
@@ -354,7 +381,7 @@ def doctor_check(check, cfg=None):
     for o in found:
         check(WARN, f"inbox: {o['unread']} unread in a mailbox with no agent: {o['mailbox']} "
                     f"(oldest {o['oldest_unread']})",
-              f"hk inbox read --as {o['mailbox']}, then pass what matters to the right agent",
+              f"{_how_to_read(o)}, then pass what matters to the right agent",
               id=f"inbox_orphan:{o['mailbox']}",
               pools=pools_of(cfg, sessions=[o["mailbox"].partition("/")[0]]) if cfg is not None else None)
 
