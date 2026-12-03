@@ -136,7 +136,9 @@ with `cosign did not run` and the install stops.
   newer archive and run its `install.sh --in-place`; for the daemon, `hk compact install --release-file`
   with the newer archive. The shell hook names the folder of the herdr-kit that wrote it: from 0.66.5,
   `install.sh --in-place` asks to point it at the new folder (the default is yes, also with `--yes` or
-  without a terminal), and a new terminal then uses that folder.
+  without a terminal), and a new terminal then uses that folder. From 0.66.6 only the command of its
+  `shell-init` line changes and the other lines of the block stay; `hk doctor` warns about a hook that
+  runs another folder.
 - **Rollback**: `hk compact install --release-file` with the older archive (its folder is reused if it
   is still there), and `install.sh --in-place` from the older unpacked folder for the command. An
   `install.sh --in-place` of 0.66.4 or older does not rewrite the shell hook: first delete the lines from
