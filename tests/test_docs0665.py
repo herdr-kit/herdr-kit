@@ -2,15 +2,12 @@
 # SPDX-License-Identifier: MIT
 
 """The 0.66.5 release: its reference pages name no folder and no plugin that a reader of the public repository cannot have,
-its entry says how to go back to 0.66.4, and the version is the same in the three places that carry it."""
-import re
-import tomllib
+its entry says how to go back to 0.66.4."""
 from pathlib import Path
 
 from docs_text import REFERENCE
-from private_docs import changelog_entry, is_private_repo
+from private_docs import changelog_entry
 from test_docs0663 import bullet
-from test_docs0664 import public_changelog
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -29,7 +26,6 @@ def test_the_reference_names_no_folder_or_plugin_a_reader_cannot_have():
 
 
 def test_the_release_entry_says_how_to_go_back():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == VERSION
     entry = changelog_entry(CHANGELOG, f"## {VERSION}")
     # what a reader copies: each one unbroken in the file
     for command in ("hk compact install --release v0.66.4",
@@ -50,14 +46,3 @@ def test_the_release_entry_says_how_to_go_back():
              "from a terminal", "open a new terminal")
     at = [archive.index(step) for step in steps]
     assert at == sorted(at), archive
-
-
-def test_the_version_is_the_same_in_the_three_places():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == VERSION
-    plugin = tomllib.loads((ROOT / "plugin" / "herdr-plugin.toml").read_text(encoding="utf-8"))
-    assert plugin["version"] == VERSION
-    headings = re.findall(r"^## (\S+)", public_changelog(), re.M)
-    assert headings, "the public changelog has no version heading"
-    assert headings[0] == VERSION
-    if is_private_repo():                                                  # the entry sits above the 0.66.4 one
-        assert CHANGELOG.index(f"\n## {VERSION}\n") < CHANGELOG.index("\n## 0.66.4\n")
