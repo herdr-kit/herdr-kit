@@ -35,16 +35,20 @@ key or state file does.
 - Contributing: a pull request no longer has to say which parts were AI-assisted.
 - Class: operating-condition (the next start of a session of a managed repository, a restart by the daemon included,
   can use launch settings without a marketplace that the profile has).
-- Rollback: the release writes no new state and no new data; a shell rc file that it rewrote has a copy beside it. The
-  daemon, if you run it: `hk compact install --release v0.66.5` (an install from archives:
-  `hk compact install --release-file` with the 0.66.5 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next
-  to it). The command of an installer clone: set `auto_update = false` under `[features]` in the config, then
-  `git -C ~/.local/share/herdr-kit checkout --detach v0.66.5` (with `HERDR_KIT_DIR`, that folder). To 0.66.5 a session
-  of a managed repository that started with launch files of its own runs older guards: unless the repository sets
-  `guard_restarts = false`, it restarts that session once when it is idle. The command of an unpacked archive: take any
-  note off the marker lines of the herdr-kit block in your shell rc file (0.66.5 does not count such a line), run
-  `sh <0.66.5 folder>/install.sh --in-place` from a terminal, and open a new terminal; 0.66.5 replaces the whole block,
-  so lines you added inside it remain only in the copy.
+- Rollback: the new state of this release is the launch folders `launch/<generation>+<digest>`; it writes no new data,
+  and a shell rc file that it rewrote has a copy beside it. First, if you use repository rules, end every session that
+  this command lists, and resume it after the downgrade:
+  `ps -axww -o args= | grep '/launch/[^/ ]*+[0-9a-f]*/settings.json'`
+  0.66.5 reads such a path as another generation: once that generation is over a day old and no longer current, it can
+  archive and remove the generation under a session that still runs, whose hooks point into it, and unless the
+  repository sets `guard_restarts = false` it restarts such a session when it is idle. The daemon, if you run it:
+  `hk compact install --release v0.66.5` (an install from archives: `hk compact install --release-file` with the 0.66.5
+  archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set
+  `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.66.5` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: take any note off the marker lines of the herdr-kit block in your shell rc file (0.66.5 does not
+  count such a line), run `sh <0.66.5 folder>/install.sh --in-place` from a terminal, and open a new terminal; 0.66.5
+  replaces the whole block, so lines you added inside it remain only in the copy.
 
 ## 0.66.5
 
