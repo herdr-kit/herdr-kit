@@ -556,6 +556,23 @@ def test_the_hint_names_the_coordinator_as_the_config_names_it(pane, fake_herdr,
     assert inbox.send("s1/boss", "x")[0]["to"] == "s1/boss"      # declared: read when it starts
 
 
+def test_a_declared_hq_is_accepted_before_it_runs(pane, fake_herdr, home, write_config):
+    pane("alice")
+    fake_herdr.set(TWO)                                           # s1 runs alice and bob, no hq yet
+    write_config(WITH_HQ)
+    assert inbox.send("s1/hq", "x")[0]["to"] == "s1/hq"
+    assert len(mail(home)) == 1
+
+
+def test_a_projects_own_agent_hq_is_accepted_and_offered(pane, fake_herdr, home, write_config):
+    pane("alice")
+    fake_herdr.set(TWO)
+    write_config('[[session]]\nname = "s1"\n[[project]]\nname = "desk"\npath = "~"\nagents = ["HQ"]\n')
+    assert inbox.send("s1/hq", "x")[0]["to"] == "s1/hq"
+    with pytest.raises(inbox.InboxError, match=r"HQ reads s1/hq: hk inbox send s1/hq"):
+        inbox.send("HQ/hq", "x")
+
+
 def test_without_a_coordinator_no_hq_address_is_offered(pane, fake_herdr, home):
     pane("alice")
     fake_herdr.set(TWO)
