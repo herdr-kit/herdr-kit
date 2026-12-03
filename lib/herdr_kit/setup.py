@@ -16,13 +16,17 @@ from .reconcile import ROOT
 PLUGIN_ID = "herdr-kit"
 RC_BEGIN = "# >>> herdr-kit >>>"
 RC_END = "# <<< herdr-kit <<<"
-# The one rule for the shell hook block: a marker counts only as a whole line (blanks around it allowed), and a block runs
-# from a begin line to the next end line with no other begin line between. Anything else in an rc file is the user's own.
-_RC_BEGIN_LINE = rf"[ \t]*{re.escape(RC_BEGIN)}[ \t]*$"
-RC_BLOCK = re.compile(rf"^{_RC_BEGIN_LINE}\n(?:(?!{_RC_BEGIN_LINE})[^\n]*\n)*?[ \t]*{re.escape(RC_END)}[ \t]*(?:\n|\Z)",
+# The one rule for the shell hook block: a marker counts only at the start of a line (blanks before it allowed), followed
+# by nothing or by a blank and a note, and a block runs from a begin line to the next end line with no other begin line
+# between. Anything else in an rc file is the user's own.
+_RC_NOTE = r"(?:[ \t][^\n]*)?"
+_RC_BEGIN_LINE = rf"[ \t]*{re.escape(RC_BEGIN)}{_RC_NOTE}$"
+RC_BLOCK = re.compile(rf"^{_RC_BEGIN_LINE}\n(?:(?!{_RC_BEGIN_LINE})[^\n]*\n)*?[ \t]*{re.escape(RC_END)}{_RC_NOTE}(?:\n|\Z)",
                       re.M)
-# The command, quoted or bare, of a `$(<command> shell-init ...)` line; a commented-out line does not count.
-RC_COMMAND = re.compile(r"""^[^#\n]*\$\(\s*(?:"([^"\n]+)"|([^\s"')]+))\s+shell-init\b""", re.M)
+# The command word, double-quoted or bare, of a `$(<command> shell-init ...)` line; a commented-out line does not count.
+RC_COMMAND = re.compile(r"""^[^#\n]*\$\(\s*(?P<word>"(?:\\.|[^"\\\n])+"|[^\s"')]+)\s+shell-init\b""", re.M)
+# What a backslash keeps literal between double quotes.
+_ESCAPED = re.compile(r"""\\([\\$`"])""")
 
 
 def plugin_target():
@@ -88,9 +92,14 @@ def rc_file(shell=None):
     return Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc", "zsh"
 
 
+def _command_word():
+    """This folder's command as one double-quoted shell word."""
+    return '"' + re.sub(r"""([\\$`"])""", r"\\\1", str(ROOT / "bin" / "herdr-kit")) + '"'
+
+
 def rc_snippet(shell):
     return (f"{RC_BEGIN}\n"
-            f'eval "$("{ROOT / "bin" / "herdr-kit"}" shell-init {shell})"\n'
+            f'eval "$({_command_word()} shell-init {shell})"\n'
             f"{RC_END}\n")
 
 
@@ -99,52 +108,105 @@ def rc_installed(shell=None):
     return path.exists() and RC_BLOCK.search(path.read_text()) is not None
 
 
+def _written(word):
+    """A command word without its quotes and escapes, variables not expanded: what a message names."""
+    return _ESCAPED.sub(r"\1", word[1:-1]) if word.startswith('"') else word
+
+
+def _names_here(word):
+    """Whether the shell takes this command word for this folder's `bin/herdr-kit`."""
+    if word.startswith('"'):
+        # The split puts the characters kept literal at the odd places; `$NAME` expands only in the rest.
+        parts = _ESCAPED.split(word[1:-1])
+        read = "".join(part if i % 2 else os.path.expandvars(part) for i, part in enumerate(parts))
+    else:
+        read = os.path.expandvars(os.path.expanduser(word))     # `~` stands for the home folder in a bare word only
+    if os.sep not in read:
+        read = shutil.which(read) or ""                         # a plain name is looked up on PATH
+    # A relative path depends on the folder the shell is in: it never names this one.
+    return os.path.isabs(read) and os.path.realpath(read) == os.path.realpath(ROOT / "bin" / "herdr-kit")
+
+
+def _stale_words(block):
+    """The command words of a block that runs `shell-init` but never from this folder; else nothing. A block that runs
+    no `shell-init` was emptied by hand and is left alone."""
+    words = [m["word"] for m in RC_COMMAND.finditer(block)]
+    return [] if any(_names_here(w) for w in words) else words
+
+
+def _repoint(block):
+    """The block with the commands of another folder replaced by this folder's; every other character stays."""
+    if not _stale_words(block):
+        return block
+    word = _command_word()
+    return RC_COMMAND.sub(lambda m: m[0][:m.start("word") - m.start()] + word + m[0][m.end("word") - m.start():], block)
+
+
 def rc_stale(shell=None):
-    """The herdr-kit folder (or else the command) that the shell hook block names, when it is not this folder's
-    `bin/herdr-kit`. None when there is no rc file or block, when the block names this folder (whatever its other
-    lines say), and when it runs no `shell-init` at all: such a block was emptied by hand and is left alone."""
+    """The herdr-kit folder (or else the command) named by the last shell hook block that does not run this folder's
+    `bin/herdr-kit`. None when there is no rc file or block, and when every block either names this folder (whatever
+    its other lines say) or runs no `shell-init`."""
     path, _ = rc_file(shell)
     if not path.exists():
         return None
-    found = [pair for block in RC_BLOCK.findall(path.read_text()) for pair in RC_COMMAND.findall(block)]
-    named = [quoted or bare for quoted, bare in found]
-    # As the shell reads each command: `~` stands for the home folder in a bare word only.
-    read = [os.path.expandvars(quoted or os.path.expanduser(bare)) for quoted, bare in found]
-    here = os.path.realpath(ROOT / "bin" / "herdr-kit")
-    # A relative command is looked up on PATH by the shell, not in a folder: it never names this one.
-    if not named or any(os.path.isabs(c) and os.path.realpath(c) == here for c in read):
+    words = [w for block in RC_BLOCK.findall(path.read_text()) for w in _stale_words(block)]
+    if not words:
         return None
-    last = Path(named[-1])
-    return str(last.parent.parent) if last.parts[-2:] == ("bin", "herdr-kit") else named[-1]
+    named = _written(words[-1])
+    parts = Path(named).parts
+    return str(Path(named).parent.parent) if len(parts) > 2 and parts[-2:] == ("bin", "herdr-kit") else named
 
 
-def remove_rc():
-    """Remove the shell hook block from every rc file that has it; returns the changed paths."""
+def _rewrite(path, new):
+    """Write `new` to an rc file, keeping a copy of what was there. A write that fails and leaves the file as it was
+    leaves no copy behind."""
+    copy = None
+    if path.exists():
+        name = f"{path.name}.bak-herdr-kit-{time.strftime('%Y%m%d%H%M%S')}"
+        copy, n = path.with_name(name), 1
+        while copy.exists():                                    # an earlier write of the same second keeps its copy
+            n += 1
+            copy = path.with_name(f"{name}-{n}")
+        shutil.copy(path, copy)
+    try:
+        path.write_text(new)
+    except OSError:
+        if copy is not None and path.read_bytes() == copy.read_bytes():
+            copy.unlink()
+        raise
+
+
+def remove_rc(on_error=None):
+    """Remove the shell hook block from every rc file that has it; returns the changed paths. A file that cannot be
+    written is passed to `on_error(path, error)` and the others are still handled; without `on_error` it raises."""
     pattern = re.compile(r"\n*" + RC_BLOCK.pattern, RC_BLOCK.flags)     # with the blank lines above the block
     changed = []
     for shell in ("zsh", "bash"):
         path, _ = rc_file(shell)
         if path.exists() and RC_BLOCK.search(path.read_text()):
-            path.write_text(pattern.sub("\n", path.read_text()).rstrip("\n") + "\n")
+            try:
+                _rewrite(path, pattern.sub("\n", path.read_text()).rstrip("\n") + "\n")
+            except OSError as e:
+                if on_error is None:
+                    raise
+                on_error(path, e)
+                continue
             changed.append(path)
     return changed
 
 
 def install_rc(shell=None, dry=False):
-    """Add (or refresh) the shell hook block; returns the rc path when it changed."""
+    """Add the shell hook block, or point one that runs another folder at this one; returns the rc path when it changed."""
     path, shell = rc_file(shell)
     text = path.read_text() if path.exists() else ""
-    snippet = rc_snippet(shell)
     if RC_BLOCK.search(text):
-        new = RC_BLOCK.sub(lambda _: snippet, text)    # literally: a backslash in the folder path is not a regex escape
+        new = RC_BLOCK.sub(lambda m: _repoint(m[0]), text)
     else:
-        new = text.rstrip("\n") + ("\n\n" if text else "") + snippet
+        new = text.rstrip("\n") + ("\n\n" if text else "") + rc_snippet(shell)
     if new == text:
         return None
     if not dry:
-        if path.exists():
-            shutil.copy(path, path.with_name(f"{path.name}.bak-herdr-kit-{time.strftime('%Y%m%d%H%M%S')}"))
-        path.write_text(new)
+        _rewrite(path, new)
     return path
 
 

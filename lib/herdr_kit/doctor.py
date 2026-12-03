@@ -290,10 +290,23 @@ def collect(fix, out, who=None):
         check(OK if keybindings.present() else WARN, f"shortcuts block in {keybindings.herdr_config_path()}",
               "herdr-kit doctor --fix", id="keybindings")
     rc, _ = setup.rc_file()
-    check(OK if setup.rc_installed() else WARN, f"shell hook in {rc}", "herdr-kit doctor --fix  (or re-run install.sh)",
-          id="shell_hook")
+    unwritten = None
     if fix and not setup.rc_installed():
-        setup.install_rc()
+        try:
+            setup.install_rc()
+        except OSError as e:
+            unwritten = e
+    stale = setup.rc_stale()
+    if unwritten is not None:
+        check(WARN, f"shell hook in {rc}: could not write it ({unwritten})",
+              "make the file writable, then herdr-kit doctor --fix", id="shell_hook")
+    elif stale is not None:
+        # Not repointed by --fix: running doctor from a second copy must not move a person's `hk` there.
+        check(WARN, f"shell hook in {rc} points at {configfile_tilde(stale)}, not at this herdr-kit",
+              "herdr-kit init  (it asks before it points the hook here)", id="shell_hook")
+    else:
+        check(OK if setup.rc_installed() else WARN, f"shell hook in {rc}", "herdr-kit doctor --fix  (or re-run install.sh)",
+              id="shell_hook")
 
     if cfg:
         kinds = sorted(({p.agent for p in cfg.projects} | {cfg.agent}) - {"none"})
