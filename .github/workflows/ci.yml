@@ -19,9 +19,9 @@ permissions:
 
 jobs:
   # Every job runs on the runner label in the repository or organisation variable CI_RUNNER (a self-hosted pool),
-  # or on a hosted Ubuntu runner when the variable is not set. Branch protection requires `test (3.11)` and
-  # `test (3.13)` (3.14 and 3.15 run beside them until protection names them). There is no macOS job: macOS is tested by running the suite on a Mac before the pull request
-  # (CONTRIBUTING.md).
+  # or on a hosted Ubuntu runner when the variable is not set. Branch protection requires `test` on every Python
+  # version below, `e2e` and `dco` (dco.yml). There is no macOS job: macOS is tested by running the suite on a Mac
+  # before the pull request (CONTRIBUTING.md).
   test:
     strategy:
       matrix:

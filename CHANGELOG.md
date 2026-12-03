@@ -5,6 +5,39 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.66.6
+
+Fixes to `hk inbox send`, to the plugin marketplaces of sessions that start with a repository's rules, to the shell
+hook, to the end-to-end guard and to a contributor rule. What the compact daemon decides does not change, and no config
+key or state file does.
+
+- Inbox: a send to a session that neither Herdr nor the config has is refused; before, it was queued in a mailbox
+  nobody reads. When the address has `hq` in it the refusal names HQ's address, an agent name wrong only in its letter
+  case gets the lower-case name, and `hk doctor` reports mailboxes of sessions that do not exist.
+- Repository rules: the launch settings of a managed repository leave out every plugin marketplace that the profile
+  declares or has registered. Before, a repository that declared one without a `ref` moved the profile's pinned entry to
+  the default branch at every start, fetched the newer plugin versions and removed the entry's `autoUpdate` key. A
+  marketplace the profile does not have is still added. A running session keeps its settings until it is restarted.
+- Shell hook: pointing it at this folder replaces only the command of its `shell-init` line, and the other lines of the
+  block stay. A plain command name that `PATH` resolves to this folder is no longer taken for another folder's hook; a
+  stale block below a current one is reported; a marker line with a note after the marker still counts. A folder name
+  with a quote, a dollar sign, a backtick or a backslash is written so that the shell reads it as it is.
+- `hk doctor` warns about a hook that runs another folder and does not move it; `herdr-kit init` asks. On an rc file
+  that cannot be written, `hk doctor --fix` and `hk uninstall` say so and go on, and `uninstall` then exits 1.
+  `uninstall` keeps a copy of the rc file.
+- End-to-end scenarios: `HERDR_KIT_E2E` alone no longer runs them or stops Herdr processes; they also need the file that
+  only the image of `tests/e2e/Dockerfile` makes.
+- Contributing: a pull request no longer has to say which parts were AI-assisted.
+- Class: standard.
+- Rollback: the release writes no new state and no new data; a shell rc file that it rewrote has a copy beside it. The
+  daemon, if you run it: `hk compact install --release v0.66.5` (an install from archives:
+  `hk compact install --release-file` with the 0.66.5 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next
+  to it). The command of an installer clone: set `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.66.5` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: take any note off the marker lines of the herdr-kit block in your shell rc file (0.66.5 does not
+  count such a line), run `sh <0.66.5 folder>/install.sh --in-place` from a terminal, and open a new terminal; 0.66.5
+  replaces the whole block, so lines you added inside it remain only in the copy.
+
 ## 0.66.5
 
 Small fixes to the installer, the setup wizard, the demo script, the reference pages, the tests and the workflows. In
