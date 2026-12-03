@@ -168,10 +168,12 @@ def _cleanup(repo, now):
         with tarfile.open(archive / f"{repo.name}-{gen.name}.tgz", "w:gz") as t:
             t.add(gen, arcname=gen.name)
             t.add(man, arcname=f"{gen.name}.manifest.json")
-            if (root / "launch" / gen.name).is_dir():
-                t.add(root / "launch" / gen.name, arcname=f"launch/{gen.name}")
+            launched = launch.launch_dirs(repo, gen.name)
+            for d in launched:
+                t.add(d, arcname=f"launch/{d.name}")
         launch.remove(gen)
-        launch.remove(root / "launch" / gen.name)
+        for d in launched:
+            launch.remove(d)
         man.unlink()
     for d in root.iterdir():
         if GEN.match(d.name) and d.is_dir() and d != cur and not (root / "manifests" / f"{d.name}.json").exists():

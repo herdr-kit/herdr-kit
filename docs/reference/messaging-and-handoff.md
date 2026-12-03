@@ -32,8 +32,9 @@ own: about 8 800 UTF-16 units with its frame and the `> ` before every line; a l
 message names. A send to a Herdr session whose server is not running is refused, since nobody reads its mailboxes
 (`hk inbox list` shows where the agent's mailbox is); `--queue` leaves the message for when that session starts. A send
 to a session that neither Herdr nor the config has is a mistyped address and is refused too: the refusal lists Herdr's
-sessions and, for an address with `hq` in it, names the mailbox HQ reads (`<session>/hq`). `hk doctor` reports messages
-already waiting in such a mailbox; `hk inbox read --as <session>/<agent>` reads them. Reading moves a message to `read/`
+sessions and, for an address with `hq` in it, names the mailbox of the coordinator the config declares
+(`<session>/hq`, or its `[hq] agent_name` in lower case). `hk doctor` reports messages already waiting in such a mailbox
+and how to read them: `hk inbox read --as <session>/<agent>`, or the folder where that no longer leads to it. Reading moves a message to `read/`
 next to it, so two readers never get the same message; nothing is deleted. Inside a pane the sender is the pane's
 agent.
 
