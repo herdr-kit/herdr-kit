@@ -7,7 +7,8 @@ checkout, with
   --setting-sources user,local          the checkout's own CLAUDE.md, settings.json, skills and agents stay out
   --settings <launch>/settings.json     the tree's settings.json with hooks forced on, the variable that loads the
                                         added directory's CLAUDE.md, and $CLAUDE_PROJECT_DIR hooks pointing at the
-                                        generation (herdr agent start cannot set a variable)
+                                        generation (herdr agent start cannot set a variable); without the
+                                        marketplaces the profile already has (`profile_marketplaces`)
   --add-dir=<rules>/current             the tree's CLAUDE.md, which follows `current` at /compact and /clear
   --plugin-dir <launch>/plugin          copies of the tree's skills, agents, commands and .mcp.json (a plugin of
                                         symlinks loads nothing); called by their old names
@@ -51,11 +52,45 @@ def _log(repo, text):
         f.write(json.dumps({"at": time.time(), "repo": repo.name, "what": text}) + "\n")
 
 
-def _settings(gen):
+def profile_marketplaces(cdir=None):
+    """Names of the marketplaces the Claude profile at `cdir` (None: ~/.claude) declares in its settings or has
+    registered. A file that cannot be read names none."""
+    cdir = Path(cdir) if cdir is not None else config.home() / ".claude"
+    names = set()
+    for rel, key in (("settings.json", "extraKnownMarketplaces"), ("plugins/known_marketplaces.json", None)):
+        try:
+            data = json.loads((cdir / rel).read_text())
+            found = data if key is None else data.get(key, {})
+            names |= set(found) if isinstance(found, dict) else set()
+        except (OSError, ValueError, AttributeError):
+            continue
+    return names
+
+
+def _tree_settings(gen):
     try:
         data = json.loads((gen / ".claude" / "settings.json").read_text())
     except (OSError, ValueError):
-        data = {}
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _marketplaces(settings):
+    markets = settings.get("extraKnownMarketplaces")
+    return markets if isinstance(markets, dict) else {}
+
+
+def _settings(gen, have=()):
+    """The launch settings of a generation. A marketplace named in `have` is left out: a --settings file wins over
+    the profile's own entry, so a tree that declares one without a `ref` would move a pinned marketplace to its
+    default branch at every start. A marketplace the profile does not have stays, so it is still added."""
+    data = _tree_settings(gen)
+    markets = _marketplaces(data)
+    new = {n: m for n, m in markets.items() if n not in have}
+    if new != markets:
+        data["extraKnownMarketplaces"] = new
+    if "extraKnownMarketplaces" in data and not data["extraKnownMarketplaces"]:
+        del data["extraKnownMarketplaces"]
     return _settings_with(gen, data)
 
 
@@ -90,9 +125,9 @@ def missing_hook_targets(gen, settings):
     return out
 
 
-def _expected(repo, gen):
+def _expected(repo, gen, have=()):
     """{relative path: (bytes, executable)} of a generation's launch directory."""
-    files = {"settings.json": ((json.dumps(_settings(gen), indent=1) + "\n").encode(), False)}
+    files = {"settings.json": ((json.dumps(_settings(gen, have), indent=1) + "\n").encode(), False)}
     if not any((gen / c).exists() for c in COMPONENTS):
         return files
     files["plugin/.claude-plugin/plugin.json"] = ((json.dumps(
@@ -128,17 +163,19 @@ def remove(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
-def prepare(repo, gen):
+def prepare(repo, gen, have=()):
     """(settings file, plugin dir or None) of a generation. The launch directory is read-only and checked against
-    the generation on every start: a changed or missing file is written again."""
+    the generation on every start: a changed or missing file is written again. `have`: the profile's marketplaces."""
     out = _launch_dir(repo, gen)
-    want = _expected(repo, gen)
+    want = _expected(repo, gen, have)
     settings, plugin = out / "settings.json", out / "plugin"
     has_plugin = any(k.startswith("plugin/") for k in want)
     if out.is_dir() and _on_disk(out) == want:
         return settings, plugin if has_plugin else None
     if out.exists():
         _log(repo, f"launch files of {gen.name} differ from the generation: written again")
+    for name in sorted(set(_marketplaces(_tree_settings(gen))) & set(have)):
+        _log(repo, f"marketplace {name} left to the profile's own entry (not in the launch settings of {gen.name})")
     for path in missing_hook_targets(gen, json.loads(want["settings.json"][0])):
         _log(repo, f"a hook names {path}, which the rules tree does not hold (add it to guard_paths)")
     tmp = tree.rules_root(repo) / "launch" / f".{gen.name}.{os.getpid()}"
@@ -199,7 +236,7 @@ def flags_for(cfg, path, cdir=None):
         return []
     if cdir is not None:
         approve_imports(repo, cdir, path)
-    settings, plugin = prepare(repo, gen)
+    settings, plugin = prepare(repo, gen, profile_marketplaces(cdir))
     args = ["--setting-sources", "user,local", "--settings", str(settings),
             f"--add-dir={tree.rules_root(repo) / 'current'}"]
     return args + (["--plugin-dir", str(plugin)] if plugin else [])
