@@ -5,8 +5,8 @@
 
 Each scenario is a new computer: its own HOME (with the distribution's skeleton files), the user's login shell
 (zsh or bash) started the way a terminal starts it, real Herdr and mise. herdr-kit is installed by its installer
-from a git repository made of the tree under test, as a user would. Without HERDR_KIT_E2E every scenario here is skipped,
-also one named on the command line, which `collect_ignore` in tests/conftest.py does not cover."""
+from a git repository made of the tree under test, as a user would. Without HERDR_KIT_E2E and the mark of that image every
+scenario here is skipped, also one named on the command line, which `collect_ignore` in tests/conftest.py does not cover."""
 
 import os
 import shutil
@@ -19,11 +19,17 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSION = (ROOT / "VERSION").read_text().strip()
 USER_PATH = "/usr/local/bin:/usr/bin:/bin"
 HERE = Path(__file__).resolve().parent
+# Made only by tests/e2e/Dockerfile. HERDR_KIT_E2E alone can be left over or inherited on a host.
+CONTAINER_MARK = Path("/etc/herdr-kit-e2e-container")
+
+
+def in_container():
+    return bool(os.environ.get("HERDR_KIT_E2E")) and CONTAINER_MARK.is_file()
 
 
 def pytest_collection_modifyitems(items):
     """On a host, skip the scenarios of this folder. pytest hands this hook every collected item, so filter by path."""
-    if os.environ.get("HERDR_KIT_E2E"):
+    if in_container():
         return
     skip = pytest.mark.skip(reason="end-to-end scenarios run in a container: scripts/e2e.sh")
     for item in items:
@@ -33,7 +39,7 @@ def pytest_collection_modifyitems(items):
 
 def stop_herdr_servers():
     """Stop every Herdr process, only in the container: on a host they are the user's own."""
-    if os.environ.get("HERDR_KIT_E2E"):
+    if in_container():
         subprocess.run(["pkill", "-x", "herdr"], capture_output=True)
 
 
