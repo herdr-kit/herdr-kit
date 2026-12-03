@@ -1915,7 +1915,12 @@ def cmd_uninstall(a):
     if not a.yes and sys.stdin.isatty():
         if input("Remove herdr-kit's shell hook, Herdr shortcuts and plugin link? Your config and sessions stay. (y/N) ").strip().lower()[:1] != "y":
             return
-    for path in setup.remove_rc():
+    unwritten = []
+
+    def not_written(path, error):
+        unwritten.append(path)
+        print(f"could not remove the shell hook from {path}: {error}; delete the herdr-kit block from it by hand")
+    for path in setup.remove_rc(not_written):
         print(f"removed shell hook from {path}")
     path = keybindings.herdr_config_path()
     if path.exists() and keybindings.BEGIN in path.read_text():
@@ -1930,6 +1935,8 @@ def cmd_uninstall(a):
         print(f"removed {link}")
     print(f"left in place: your config {config_mod.config_path()} and the code in {ROOT}"
           + (" (delete that folder to finish)" if (ROOT / ".managed").exists() else ""))
+    if unwritten:
+        sys.exit(1)
 
 
 def cmd_version(_):

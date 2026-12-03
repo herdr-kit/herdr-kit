@@ -420,6 +420,7 @@ NO_BLOCK = {
     "marker in a comment": f"# see {setup.RC_BEGIN} and {setup.RC_END}\n",
     "begin line without an end line": f'{setup.RC_BEGIN}\neval "$(/old/bin/herdr-kit shell-init zsh)"\n\n\n',
     "end marker only inside a line": f"{setup.RC_BEGIN}\nexport KEEP=1 {setup.RC_END}\n\n\n",
+    "end marker with text glued to it": f"{setup.RC_BEGIN}\nexport KEEP=1\n{setup.RC_END}x\n\n\n",
 }
 
 
@@ -439,7 +440,7 @@ def test_blanks_around_a_marker_line_still_make_a_block(home, rc):
     rc.write_text(RC_ABOVE + block)                                      # and no newline at the end of the file
     assert setup.rc_installed() and setup.rc_stale() == str(other)
     assert setup.install_rc() == rc
-    assert rc.read_text() == RC_ABOVE + setup.rc_snippet("zsh")
+    assert rc.read_text() == RC_ABOVE + block.replace(f"{other}/bin/herdr-kit", str(setup.ROOT / "bin" / "herdr-kit"))
     rc.write_text("export A=1\n" + block)
     assert setup.remove_rc() == [rc] and rc.read_text() == "export A=1\n"
 
@@ -462,8 +463,7 @@ def test_a_folder_with_a_backslash_is_written_as_it_is(home, rc, monkeypatch, na
     monkeypatch.setattr(setup, "ROOT", home / name)
     assert setup.install_rc() == rc
     assert rc.read_text() == RC_ABOVE + setup.rc_snippet("zsh") + RC_BELOW
-    assert str(home / name / "bin" / "herdr-kit") in rc.read_text()
-    assert setup.install_rc() is None
+    assert setup.rc_stale() is None and setup.install_rc() is None
 
 
 @pytest.mark.parametrize("with_block", [False, True], ids=["adding", "repointing"])
