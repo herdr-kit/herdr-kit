@@ -5,6 +5,31 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.66.7
+
+Two transcript reads that looked only at the last 8 MiB of a conversation now find a record of any age, and
+`hk restart` starts the agent again when Herdr still shows the ended agent as idle. No config key, CLI option or state
+file changes.
+
+- `hk activate` (`drift`, `soak`): the last `/reload-plugins` typed in a conversation is found however
+  far back it is. Before, a reload further back than 8 MiB was not seen, so a session that had reloaded its plugins
+  was reported as running the old version and could get a needless reload or restart.
+- Background work (shells and subagents in the background, Monitors): a task started further back than 8 MiB and
+  still running counts. Before, the compact daemon, `hk restart` and `hk handoff` took such a session for one with no
+  background work. The daemon reads each transcript once and then only what was written since.
+- `hk restart`: after `/exit`, Herdr can keep the agent's name for a few seconds on the pane's record with status Idle
+  instead of Done. Such a record, of the same pane and terminal with no claude in the pane, is now waited for and then
+  cleared like a Done one. Before, the restart failed with `agent_name_taken` and left the pane at its shell.
+- Review agents (`templates/agents`): the reviewer copies every prohibition and limit of its caller word for word into
+  each review kind's brief under `limits:`, and a review kind takes a refusal by any guard, hook or permission rule as
+  the end of that check instead of reading the same data another way. Agents generated before this release keep the
+  old text until `hk agents generate` writes them again.
+- Rollback: this release writes no new state. The daemon, if you run it: `hk compact install --release v0.66.6` (an
+  install from archives: `hk compact install --release-file` with the 0.66.6 archive, and its `SHA256SUMS` and
+  `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
+  `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.66.6` (with `HERDR_KIT_DIR`,
+  that folder). The command of an unpacked archive: run `sh <0.66.6 folder>/install.sh --in-place` from a terminal.
+
 ## 0.66.6
 
 Fixes to `hk inbox send`, to the plugin marketplaces of sessions that start with a repository's rules, to the shell
