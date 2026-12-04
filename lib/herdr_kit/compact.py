@@ -52,6 +52,8 @@ WATCHDOG_LABEL = LABEL + ".watchdog"
 # Label ends in LABEL_SUFFIX (or LABEL_SUFFIX + ".watchdog") is this daemon or its watchdog under any prefix: `install`
 # moves such an agent to LABEL, doctor and the watchdog report two daemons, the status reads either.
 LABEL_SUFFIX = ".herdr-kit.compact"
+# How much of a transcript's end a reader of recent entries reads. A record that can be any age (a /reload-plugins,
+# a background task's start) is read from the whole file: `lines_from_end`, `scan_tasks`.
 TAIL_BYTES = 8 << 20
 # Named after the agent only, so an agent moved to another session (hk handoff) finds its state. Before 0.10.0 the
 # name had the session in it; state_file_latest still finds a file of that name.
@@ -727,43 +729,38 @@ def background_tasks(cdir, sid, now, max_minutes):
         return [], []
     path = paths[0]
     try:
-        st = os.stat(path)
+        scan = _tasks_cache[path] = scan_tasks(path, _tasks_cache.get(path))
     except OSError:
         return [], []
-    cached = _tasks_cache.get(path)
-    if cached and cached[0] == (st.st_size, st.st_mtime):
-        tasks = cached[1]
-    else:
-        tasks = scan_tasks(path)
-        _tasks_cache[path] = ((st.st_size, st.st_mtime), tasks)
     running, stale = [], []
-    for t in tasks.values():
+    for t in scan.tasks.values():
         if t.get("expires") and t["expires"] <= now:
             continue
         (stale if now - t["at"] > max_minutes * 60 else running).append(t)
     return sorted(running, key=lambda t: t["at"]), stale
 
 
-def scan_tasks(path):
-    tasks, by_use, uses = {}, {}, {}
-    with open(path, "rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        fh.seek(max(0, fh.tell() - TAIL_BYTES))
-        lines = fh.read().splitlines()
-    for raw in lines:
+class TaskScan:
+    """The background tasks of one transcript and how far it has been read: a transcript only grows, so the
+    next read starts where this one stopped."""
+
+    def __init__(self, ident=None):
+        self.tasks, self.by_use, self.uses, self.offset, self.ident = {}, {}, {}, 0, ident
+
+    def feed(self, raw):
         if b"tool_result" not in raw and b"task-notification" not in raw and b"tool_use" not in raw:
-            continue
+            return
         try:
             e = json.loads(raw)
         except ValueError:
-            continue
+            return
         at = ts_of(e.get("timestamp")) or 0
         content = (e.get("message") or {}).get("content")
         for c in content if isinstance(content, list) else []:
             if not isinstance(c, dict):
                 continue
             if c.get("type") == "tool_use":
-                uses[c.get("id")] = c.get("name")
+                self.uses[c.get("id")] = c.get("name")
             if c.get("type") == "tool_result":
                 text = c.get("content")
                 text = text if isinstance(text, str) else " ".join(
@@ -772,24 +769,64 @@ def scan_tasks(path):
                 # output that merely contains it, e.g. a grep, does not count).
                 m = STARTED.match(text.lstrip()[:2000])
                 kind = None if not m else "shell" if m.group(1) else "subagent" if m.group(2) else "monitor"
-                tool = uses.get(c.get("tool_use_id"))
+                tool = self.uses.get(c.get("tool_use_id"))
                 if kind and not c.get("is_error") and (tool is None or tool in STARTED_BY[kind]):
                     tid = m.group(1) or m.group(2) or m.group(3)
-                    tasks[tid] = {"id": tid, "kind": kind, "at": at,
+                    self.tasks[tid] = {"id": tid, "kind": kind, "at": at,
                                   "expires": at + int(m.group(4)) * 60 if m.group(4) else None}
-                    by_use[c.get("tool_use_id")] = tid
+                    self.by_use[c.get("tool_use_id")] = tid
             elif c.get("type") == "tool_use" and c.get("name") == "TaskStop":
                 inp = c.get("input") or {}
-                tasks.pop(inp.get("task_id") or inp.get("shell_id") or "", None)
+                self.tasks.pop(inp.get("task_id") or inp.get("shell_id") or "", None)
         for note in NOTE.findall(raw.decode("utf-8", "replace").replace("\\n", "\n")):
             status = re.search(r"<status>(\w+)</status>", note)
             if not status or status.group(1).lower() not in DONE:
                 continue
             tid = re.search(r"<task-id>(\w+)</task-id>", note)
             use = re.search(r"<tool-use-id>(\w+)</tool-use-id>", note)
-            for k in {tid.group(1) if tid else None, by_use.get(use.group(1)) if use else None} - {None}:
-                tasks.pop(k, None)
-    return tasks
+            for k in {tid.group(1) if tid else None, self.by_use.get(use.group(1)) if use else None} - {None}:
+                self.tasks.pop(k, None)
+
+
+def scan_tasks(path, scan=None):
+    """The TaskScan of the transcript at `path`, read whole: a task started long ago still runs. `scan` (an
+    earlier read of the same file) reads only what was written since; a file replaced or cut is read anew. A line
+    the writer has not finished waits for the next read."""
+    with open(path, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        ident = (st.st_dev, st.st_ino)
+        if scan is None or scan.ident != ident or st.st_size < scan.offset:
+            scan = TaskScan(ident)
+        fh.seek(scan.offset)
+        rest = b""
+        while chunk := fh.read(TAIL_BYTES):
+            data = rest + chunk
+            cut = data.rfind(b"\n") + 1
+            for raw in data[:cut].splitlines():
+                scan.feed(raw)
+            scan.offset += cut
+            rest = data[cut:]
+    return scan
+
+
+def lines_from_end(path, chunk=None):
+    """The lines of the file at `path`, last first, read in `chunk`-byte pieces (TAIL_BYTES) from its end: a
+    reader looking for the newest record of a kind stops at it, and one of any age is still found."""
+    chunk = chunk or TAIL_BYTES
+    with open(path, "rb") as fh:
+        pos = fh.seek(0, os.SEEK_END)
+        rest = b""
+        while pos > 0:
+            step = min(chunk, pos)
+            pos -= step
+            fh.seek(pos)
+            parts = (fh.read(step) + rest).split(b"\n")
+            rest = parts[0]             # the start of a line that began in an earlier piece
+            for line in reversed(parts[1:]):
+                if line:
+                    yield line
+        if rest:
+            yield rest
 
 
 def turn_end(cdir, sid):
