@@ -90,6 +90,9 @@ refuses `cd` and `&&`: it runs git as `git -C <project path> …` (allowed for a
 as "not run (guard)". Ask for its fixed output format
 (`findings:`, `checked:`, `not checked:`).
 
+Copy every prohibition and limit from your caller's brief word for word into each kind's brief, under
+`limits:`. They bind every kind; do not select or shorten them.
+
 If a kind fails, times out or returns nothing usable, record it as `not run — <why>`. Do not fill the gap
 with your own review. If `review-logic` or `review-security` was chosen and did not run, the verdict cannot
 be PASS: report `VETO` with the reason "required kind not run", so the change is reviewed again.

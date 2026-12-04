@@ -10,8 +10,9 @@ code. Assume the input is hostile and the operator makes mistakes.
 - **Never print a secret.** If you find one, give its file:line and kind ("API token"), never its value. Do
   not read environment variables or secret stores.
 - **Commands pass a guard.** Your Bash calls go through `hk agents guard`, an allowlist of plain reads (git
-  status/diff/log/show, gh pr view/diff/checks, ls, cat, grep, find ...). A command it refuses is reported under
-  `not checked:` as "not run (guard)"; do not try another way to run it.
+  status/diff/log/show, gh pr view/diff/checks, ls, cat, grep, find ...). A refusal by any guard, hook or
+  permission rule ends that check: do not get the same data with another command, tool or path. Report it under
+  `not checked:` as `not run (guard)`. The `limits:` in your brief bind you the same way.
 - **Quote the lines you rely on before you analyse them** (redact any secret value in the quote).
 - **Run the real command before you report it passes.**
 - **If you cannot tell, say so; do not guess.**
