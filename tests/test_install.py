@@ -32,7 +32,7 @@ def run_installer(tmp_path, *args, shims=None, extra_env=None, terminal=False):
     (bin_dir / "curl").chmod(0o755)
     (bin_dir / "python3").symlink_to(sys.executable)
     shims = shims or {}
-    for tool in ("sh", "git", "uname", "sed", "head", "cat", "dirname", "mkdir", "printf", "ln", "touch", "rm", "grep"):
+    for tool in ("sh", "git", "uname", "sed", "head", "cat", "dirname", "mkdir", "printf", "ln", "touch", "rm", "grep", "readlink"):
         found = shutil.which(tool)
         if found and tool not in shims:
             (bin_dir / tool).symlink_to(found)
@@ -285,6 +285,17 @@ def test_the_installer_links_hk_next_to_herdr_kit(tmp_path):
     ubin = tmp_path / "home" / ".local" / "bin"
     assert os.readlink(ubin / "hk") == os.readlink(ubin / "herdr-kit")
     assert f"command: {ubin / 'hk'}" in p.stdout, p.stdout
+
+
+def test_an_install_into_another_folder_moves_hk_with_herdr_kit(tmp_path):
+    """`hk` linked by an earlier install (to a copy that may be gone) follows `herdr-kit` to the new copy."""
+    ubin = tmp_path / "home" / ".local" / "bin"
+    ubin.mkdir(parents=True)
+    (ubin / "hk").symlink_to(tmp_path / "old" / "bin" / "herdr-kit")
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert os.readlink(ubin / "hk") == os.readlink(ubin / "herdr-kit")
+    assert f"command: {ubin / 'hk'}" in p.stdout and "stays a shell function" not in p.stdout, p.stdout
 
 
 def test_the_installer_keeps_a_file_named_hk(tmp_path):

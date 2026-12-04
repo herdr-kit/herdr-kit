@@ -1933,6 +1933,9 @@ def cmd_uninstall(a):
     if link.is_symlink():
         link.unlink()
         print(f"removed {link}")
+    if setup.is_kit_link(setup.user_bin() / "hk"):     # the installer's `hk`, never another program of that name
+        (setup.user_bin() / "hk").unlink()
+        print(f"removed {setup.user_bin() / 'hk'}")
     print(f"left in place: your config {config_mod.config_path()} and the code in {ROOT}"
           + (" (delete that folder to finish)" if (ROOT / ".managed").exists() else ""))
     if unwritten:

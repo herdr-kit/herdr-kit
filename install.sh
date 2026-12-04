@@ -151,8 +151,12 @@ fi
 mkdir -p "$BIN"
 ln -sf "$DIR/bin/herdr-kit" "$BIN/herdr-kit"
 ok "command: $BIN/herdr-kit"
-# `hk` as a command too (a shell that never read the rc file has no shell function), never over another `hk`.
-if [ -L "$BIN/hk" ] && [ "$BIN/hk" -ef "$DIR/bin/herdr-kit" ]; then
+# `hk` as a command too (a shell that never read the rc file has no shell function), never over another `hk`; a link
+# an earlier install wrote (to any copy's bin/herdr-kit, even one that is gone) follows herdr-kit here.
+hk_was=
+[ -L "$BIN/hk" ] && hk_was=$(readlink "$BIN/hk")
+if case $hk_was in */bin/herdr-kit) true ;; *) false ;; esac; then
+  ln -sf "$DIR/bin/herdr-kit" "$BIN/hk"
   ok "command: $BIN/hk"
 elif [ -e "$BIN/hk" ] || [ -L "$BIN/hk" ] || command -v hk >/dev/null 2>&1; then
   warn "another hk exists ($(command -v hk 2>/dev/null || printf '%s' "$BIN/hk")): hk stays a shell function"
