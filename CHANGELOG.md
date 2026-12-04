@@ -5,6 +5,32 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.66.8
+
+A session of a repository under `[rules]` no longer stops at Claude Code's "Adding a new directory" question when it
+starts in a profile that never answered it, and `hk` works in a shell that did not read the rc file. No config key or
+CLI option changes.
+
+- Rules start: the session gets `--add-dir` on the rules folder, and Claude Code asks about such a directory at every
+  start into a profile that does not trust it (default answer: exit; the answer holds for that session only). A
+  handoff or restart into such a profile left the agent waiting for its owner. The start now records in the profile
+  that the rules folder is trusted (`projects[<folder>].hasTrustDialogAccepted`, as written and resolved), in the same
+  locked write, with the same backup, as the answer to the external imports question. The folder holds every
+  generation, so one answer covers them all.
+- `hk` command: `hk` was only a shell function from the rc file, so a shell that never read it, such as an agent's
+  shell when Claude Code could not take its shell snapshot during a start of many sessions at once, answered
+  `command not found: hk`. The installer and `hk doctor --fix` now link `hk` next to `herdr-kit` in `~/.local/bin`,
+  with the target that command has; another program named `hk` is never replaced. `hk doctor` shows it in a new
+  `hk_command` row (none with `[shell] short_alias = false`).
+- Rollback: this release writes the trust answer into Claude profiles and the `~/.local/bin/hk` link; both may stay
+  (0.66.7 reads the answer as Claude Code does, and the link runs the same command), or remove the link with
+  `rm ~/.local/bin/hk` and the `hasTrustDialogAccepted` entry of the rules folder from a profile's `.claude.json`. The
+  daemon, if you run it: `hk compact install --release v0.66.7` (an install from archives:
+  `hk compact install --release-file` with the 0.66.7 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json`
+  next to it). The command of an installer clone: set `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.66.7` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: run `sh <0.66.7 folder>/install.sh --in-place` from a terminal.
+
 ## 0.66.7
 
 Two transcript reads that looked only at the last 8 MiB of a conversation now find a record of any age, and
