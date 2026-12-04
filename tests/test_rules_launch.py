@@ -464,6 +464,15 @@ def test_start_trusts_the_rules_folder_in_its_profile(world, tmp_path):
     assert "rules folder trusted" in (world.root / "launch.log").read_text()
 
 
+def test_only_the_rules_folder_of_the_repository_is_trusted(world, tmp_path):
+    """Not its parent (every repository's rules), not the state folder, not the checkout or another configured path."""
+    f = profile(tmp_path / "prof", {})
+    launch.flags_for(world.cfg, str(world.app), cdir=tmp_path / "prof")
+    projects = json.loads(f.read_text())["projects"]
+    assert [k for k, v in projects.items() if v.get("hasTrustDialogAccepted")] == [str(world.root)]
+    assert world.root == config.state_dir() / "rules" / world.repo.name
+
+
 def test_the_trusted_folder_covers_every_generation(world, tmp_path):
     flags = launch.flags_for(world.cfg, str(world.app), cdir=tmp_path / "prof")
     add_dir = next(a for a in flags if a.startswith("--add-dir="))[len("--add-dir="):]
