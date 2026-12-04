@@ -609,7 +609,7 @@ def relaunch(cfg, r, rule, args, cwd, values, ident, expected=None, new_conversa
 
 def start(r, args):
     """`herdr agent start` with the agent's name. After /exit, Herdr may keep the name on the pane's ended agent
-    (status Done) for a while: such a start is tried again after NAME_WAITS, then the name is taken off that
+    (status Done or Idle) for a while: such a start is tried again after NAME_WAITS, then the name is taken off that
     record (`herdr agent rename <pane> --clear`) and the start made once more. Only a record of this very pane
     and terminal, ended, with no claude in the pane: any other holder fails the restart, as before."""
     kind = providers.get(r.get("kind") or "claude").kind
@@ -631,7 +631,7 @@ def start(r, args):
 
 def own_ended_holder(r, detail):
     """True when `agent start` was refused because the name is held by exactly one record, and that record is
-    this pane's, on the pane's current terminal, ended (status Done), with no claude process in the pane."""
+    this pane's, on the pane's current terminal, not working (status Done or Idle), with no claude process in the pane."""
     if '"agent_name_taken"' not in detail:
         return False
     if detail.count("terminal_id=") != 1:
@@ -640,7 +640,7 @@ def own_ended_holder(r, detail):
     if not found:
         return False
     term, pane, status = found.groups()
-    if pane != r["pane"] or status.lower() != "done" or claude_process(r["session"], r["pane"]):
+    if pane != r["pane"] or status.lower() not in compact.IDLE or claude_process(r["session"], r["pane"]):
         return False
     try:
         info = herdr.call(r["session"], "pane", "get", r["pane"], timeout=15)
