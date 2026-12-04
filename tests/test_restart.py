@@ -912,3 +912,13 @@ def test_fresh_without_the_old_transcript_says_so(env, monkeypatch):
     (Path(env.row["cdir"]) / "projects" / "-p" / "sid1.jsonl").unlink()
     ok, calls, _, _ = flow(env, monkeypatch, fresh=True, new_argv=("claude", "-n", "Release-Bot"))
     assert ok and i18n.message("restart.no_transcript", "en") in calls[3][3]
+
+
+def test_this_panes_idle_record_counts_as_ended(monkeypatch):
+    # 2026-12-04: two seconds after /exit Herdr kept the name on the pane's record with status Idle, no claude in it
+    assert restart.own_ended_holder(holder_env(monkeypatch, PANE), taken(status="Idle"))
+
+
+def test_a_name_held_by_this_panes_idle_record_is_waited_for_then_cleared(env, monkeypatch):
+    ok, calls, actions, _ = flow(env, monkeypatch, start_errors=[taken(status="Idle")] * 20)
+    assert ok and "restart_name_cleared" in actions
