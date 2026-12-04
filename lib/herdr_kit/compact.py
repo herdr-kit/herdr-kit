@@ -769,7 +769,7 @@ class TaskScan:
                 # output that merely contains it, e.g. a grep, does not count).
                 m = STARTED.match(text.lstrip()[:2000])
                 kind = None if not m else "shell" if m.group(1) else "subagent" if m.group(2) else "monitor"
-                tool = self.uses.get(c.get("tool_use_id"))
+                tool = self.uses.pop(c.get("tool_use_id"), None)    # one result per call: kept no longer
                 if kind and not c.get("is_error") and (tool is None or tool in STARTED_BY[kind]):
                     tid = m.group(1) or m.group(2) or m.group(3)
                     self.tasks[tid] = {"id": tid, "kind": kind, "at": at,
