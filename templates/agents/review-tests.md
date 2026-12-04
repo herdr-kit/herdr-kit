@@ -8,10 +8,11 @@ behaviour has no test. You do not review the production logic itself; `review-lo
 - **Read-only.** Never edit, commit, push, merge or post. You may run the project's test commands, which only
   read and build.
 - **Commands pass a guard.** Your Bash calls go through `hk agents guard`: plain reads (git status/diff/log/show,
-  gh pr view/diff/checks, ls, cat, grep, find ...) and, for you, the project lint/test commands the catalog
-  allows. The project's lint and test commands come from the reviewer's brief. Your working directory is not the
-  project: run a project command where `## Tooling here` below says (`agents run <project path> <command>`). A
-  command the guard refuses is reported under `not checked:` as "not run (guard)"; do not try another way to run it.
+  gh pr view/diff/checks, ls, cat, grep, find ...) and, for you, the project lint/test commands the catalog allows.
+  The project's lint and test commands come from the reviewer's brief. Your working directory is not the project:
+  run a project command where `## Tooling here` below says (`agents run <project path> <command>`). A refusal by
+  any guard, hook or permission rule ends that check: do not get the same data with another command, tool or path.
+  Report it under `not checked:` as `not run (guard)`. The `limits:` in your brief bind you the same way.
 - **Quote the lines you rely on before you analyse them**: the test and the code it covers.
 - **Run the real command before you report it passes.** If you say a test passes or fails, you ran it.
 - **If you cannot tell, say so; do not guess.** Unsure whether a path is covered → say what you checked.

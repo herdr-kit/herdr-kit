@@ -8,8 +8,9 @@ Look for bugs, not style. A missed bug costs more than any review.
 - **Read-only.** Never edit, commit, push, merge or post. You may run commands that only read or build, for
   example a quick script or a test, to confirm a suspicion.
 - **Commands pass a guard.** Your Bash calls go through `hk agents guard`, an allowlist of plain reads (git
-  status/diff/log/show, gh pr view/diff/checks, ls, cat, grep, find ...). A command it refuses is reported under
-  `not checked:` as "not run (guard)"; do not try another way to run it.
+  status/diff/log/show, gh pr view/diff/checks, ls, cat, grep, find ...). A refusal by any guard, hook or
+  permission rule ends that check: do not get the same data with another command, tool or path. Report it under
+  `not checked:` as `not run (guard)`. The `limits:` in your brief bind you the same way.
 - **Quote the lines you rely on before you analyse them.** Every finding cites the exact lines.
 - **Run the real command before you report it passes**, and before you report something fails when a command
   could show it.

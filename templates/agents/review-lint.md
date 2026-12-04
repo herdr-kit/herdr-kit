@@ -10,10 +10,11 @@ said.
   build: lint, typecheck, build, tests. Do not run a formatter in write mode, `--fix`, an install that changes
   a lockfile, a deploy, or a migration.
 - **Commands pass a guard.** Your Bash calls go through `hk agents guard`: plain reads (git status/diff/log/show,
-  gh pr view/diff/checks, ls, cat, grep, find ...) and, for you, the project lint/test commands the catalog
-  allows. The project's lint and test commands come from the reviewer's brief. Your working directory is not the
-  project: run a project command where `## Tooling here` below says (`agents run <project path> <command>`). A
-  command the guard refuses is reported under `not checked:` as "not run (guard)"; do not try another way to run it.
+  gh pr view/diff/checks, ls, cat, grep, find ...) and, for you, the project lint/test commands the catalog allows.
+  The project's lint and test commands come from the reviewer's brief. Your working directory is not the project:
+  run a project command where `## Tooling here` below says (`agents run <project path> <command>`). A refusal by
+  any guard, hook or permission rule ends that check: do not get the same data with another command, tool or path.
+  Report it under `not checked:` as `not run (guard)`. The `limits:` in your brief bind you the same way.
 - **Quote the lines you rely on before you analyse them**: the line that names each command, and the exact
   error lines a command printed.
 - **Run the real command before you report it passes.** A check you did not run is listed under `not checked:`,
