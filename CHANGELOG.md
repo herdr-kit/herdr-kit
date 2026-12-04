@@ -20,10 +20,13 @@ CLI option changes.
 - `hk` command: `hk` was only a shell function from the rc file, so a shell that never read it, such as an agent's
   shell when Claude Code could not take its shell snapshot during a start of many sessions at once, answered
   `command not found: hk`. The installer and `hk doctor --fix` now link `hk` next to `herdr-kit` in `~/.local/bin`,
-  with the target that command has; another program named `hk` is never replaced. `hk doctor` shows it in a new
-  `hk_command` row (none with `[shell] short_alias = false`).
+  with the target that command has; another program named `hk` is never replaced. A link to another copy of
+  herdr-kit (an earlier install elsewhere, or a copy that is gone) follows `herdr-kit` at the next install or
+  `hk doctor --fix`, and `hk uninstall` removes it. `hk doctor` shows it in a new `hk_command` row (none with
+  `[shell] short_alias = false`).
 - Rollback: this release writes the trust answer into Claude profiles and the `~/.local/bin/hk` link; both may stay
-  (0.66.7 reads the answer as Claude Code does, and the link runs the same command), or remove the link with
+  (Claude Code reads the answer whichever version wrote it, and the link runs the `bin/herdr-kit` it points to, which
+  an install of 0.66.7 into another folder does not move), or remove the link with
   `rm ~/.local/bin/hk` and the `hasTrustDialogAccepted` entry of the rules folder from a profile's `.claude.json`. The
   daemon, if you run it: `hk compact install --release v0.66.7` (an install from archives:
   `hk compact install --release-file` with the 0.66.7 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json`

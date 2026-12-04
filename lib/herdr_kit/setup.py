@@ -279,14 +279,24 @@ def user_bin():
     return Path.home() / ".local" / "bin"
 
 
+def is_kit_link(path):
+    """Whether `path` is a link to some copy's `bin/herdr-kit`: the link the installer or doctor wrote, whichever copy it
+    runs and whether that copy still exists."""
+    return os.path.islink(path) and Path(os.readlink(path)).parts[-2:] == ("bin", "herdr-kit")
+
+
 def hk_command_state():
     """(state, path): "ours" with the `hk` on PATH when it runs the same file as the `herdr-kit` command (this copy's
-    when there is none); "other" with the `hk` on PATH that does not; "missing" with None."""
+    when there is none); "stale" with ~/.local/bin/hk when it is a link to another copy of herdr-kit, or to one that is
+    gone, and no other `hk` comes first; "other" with the `hk` on PATH that is another program; "missing" with None."""
     found = shutil.which("hk")
-    if not found:
-        return "missing", None
     kit = shutil.which("herdr-kit") or str(ROOT / "bin" / "herdr-kit")
-    return ("ours" if os.path.realpath(found) == os.path.realpath(kit) else "other"), found
+    if found and os.path.realpath(found) == os.path.realpath(kit):
+        return "ours", found
+    mine = user_bin() / "hk"
+    if is_kit_link(mine) and (not found or Path(found) == mine):
+        return "stale", str(mine)
+    return ("other", found) if found else ("missing", None)
 
 
 def hk_link_hint():
@@ -300,12 +310,16 @@ def hk_link_hint():
 
 def link_hk_command():
     """Create `hk` next to the `herdr-kit` command, with that command's target, when the command is in the user's
-    ~/.local/bin and nothing named `hk` is there or on PATH. Returns the link, or None when it is not made."""
+    ~/.local/bin and nothing named `hk` is there or on PATH but a link to another copy of herdr-kit (`is_kit_link`),
+    which is replaced. Returns the link, or None when it is not made."""
     kit = shutil.which("herdr-kit")
-    if not kit or shutil.which("hk") or Path(kit).parent != user_bin():
+    if not kit or Path(kit).parent != user_bin():
         return None
     link = Path(kit).parent / "hk"
-    if os.path.lexists(link):
+    found = shutil.which("hk")
+    if (found and Path(found) != link) or (os.path.lexists(link) and not is_kit_link(link)):
         return None
+    if os.path.lexists(link):
+        link.unlink()
     link.symlink_to(os.readlink(kit) if os.path.islink(kit) else kit)
     return link

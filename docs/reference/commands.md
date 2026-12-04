@@ -42,11 +42,12 @@ Part of the herdr-kit reference ([index](README.md)).
 | `hk doctor [--fix] [--json]` | check (and repair) the installation, show each component and your level (see Levels) |
 | `hk update [--check]` | update now (normally automatic) |
 | `hk release build vX.Y.Z [--out dist]` | maintainers: build the release archive and `SHA256SUMS` from a tag on `origin/main` |
-| `hk uninstall` | remove the shell hook, shortcuts and plugin link (keeps your config) |
+| `hk uninstall` | remove the shell hook, shortcuts, plugin link and the `herdr-kit` and `hk` links in `~/.local/bin` (keeps your config) |
 
 A session argument can be its name, its alias, or the part after the last dash (`work` for `claude-work`).
 `hk` is a shell function for `herdr-kit`, and also a command next to it (`~/.local/bin/hk`, written by the
 installer and by `hk doctor --fix`), so it works in a shell that did not read your rc file, such as an agent's.
-`hk doctor` shows it in the `hk_command` row and never replaces another program named `hk`. If `hk` clashes with
+`hk doctor` shows it in the `hk_command` row, moves a link that still runs another copy of herdr-kit with `--fix`,
+and never replaces another program named `hk`. If `hk` clashes with
 another tool, set `[shell] short_alias = false` and use `herdr-kit`.
 
