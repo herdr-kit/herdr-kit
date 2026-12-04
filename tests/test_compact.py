@@ -2249,3 +2249,15 @@ def test_lines_from_end_gives_every_line_last_first_whatever_the_piece_size(tmp_
     f = tmp_path / "t.jsonl"
     f.write_bytes(b"\n".join(lines))
     assert list(compact.lines_from_end(f, chunk)) == [x for x in reversed(lines) if x]
+
+
+def test_a_task_scan_forgets_each_call_once_its_result_is_read(tmp_path):
+    # the daemon keeps one scan per transcript for its whole life: it must not hold every call of an 80 MiB file
+    f = tmp_path / "t.jsonl"
+    calls = [json.dumps({"type": "assistant", "timestamp": iso(T0), "message": {"content": [
+        {"type": "tool_use", "id": f"toolu_{i}", "name": "Bash", "input": {}}]}}) + "\n" +
+        json.dumps({"type": "user", "timestamp": iso(T0), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"toolu_{i}", "content": "ok"}]}}) + "\n" for i in range(50)]
+    f.write_text("".join(calls) + background_line("bkeep0001", "toolu_bg"))
+    scan = compact.scan_tasks(f)
+    assert scan.uses == {} and list(scan.tasks) == ["bkeep0001"]
