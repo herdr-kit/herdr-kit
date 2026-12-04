@@ -48,6 +48,7 @@ UNLOCKS = {
     "config": "your sessions and projects (P1)",
     "herdr_plugin": "events, start prompts, shortcuts and CI status inside Herdr (P1)",
     "git": "hk update, auto-update and hk compact install --release",
+    "hk_command": "`hk` in shells that did not read the rc file, such as an agent's",
     "git_checkout": "hk update, auto-update and hk compact install --release",
     "compact": "automatic /compact and /clear of long agent sessions (P2)",
     "context_records": "context size and prompt-cache state per agent (hk context); the compact daemon sizes"
@@ -307,6 +308,21 @@ def collect(fix, out, who=None):
     else:
         check(OK if setup.rc_installed() else WARN, f"shell hook in {rc}", "herdr-kit doctor --fix  (or re-run install.sh)",
               id="shell_hook")
+    if cfg is None or cfg.shell.get("short_alias", True):
+        state, found = setup.hk_command_state()
+        if state == "missing" and fix:
+            with contextlib.suppress(OSError):
+                setup.link_hk_command()
+            state, found = setup.hk_command_state()
+        if state == "ours":
+            check(OK, f"`hk` command: {found}", id="hk_command")
+        elif state == "other":
+            check(WARN, f"`hk` on PATH is another program: {found}; `hk` is herdr-kit only in a shell that read the rc "
+                  "file", f"set [shell] short_alias = false and use herdr-kit, or remove {found}", id="hk_command")
+        else:
+            check(WARN, "no `hk` command: `hk` works only in a shell that read the rc file (not always in an agent's "
+                  "shell)", setup.hk_link_hint(),
+                  id="hk_command")
 
     if cfg:
         kinds = sorted(({p.agent for p in cfg.projects} | {cfg.agent}) - {"none"})
