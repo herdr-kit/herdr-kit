@@ -5,6 +5,22 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.66.9
+
+`hk doctor --fix` now makes the `hk` link in a shell that read the rc file. No config key, CLI option or state file
+changes.
+
+- `hk` command: the shell hook puts the copy's `bin/` first on `PATH`, so in such a shell `herdr-kit` resolved to the
+  copy, not to `~/.local/bin/herdr-kit`. `hk doctor --fix` then made no link, and its hint said to link `hk` inside
+  the copy, which works only in a shell that read the rc file, the one shell that does not need it. The link now goes
+  next to `~/.local/bin/herdr-kit` whenever that command runs, whatever comes first on `PATH`.
+- Rollback: the `~/.local/bin/hk` link made by this release may stay (0.66.8 keeps it), or remove it with
+  `rm ~/.local/bin/hk`. The daemon, if you run it: `hk compact install --release v0.66.8` (an install from archives:
+  `hk compact install --release-file` with the 0.66.8 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json`
+  next to it). The command of an installer clone: set `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.66.8` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: run `sh <0.66.8 folder>/install.sh --in-place` from a terminal.
+
 ## 0.66.8
 
 A session of a repository under `[rules]` no longer stops at Claude Code's "Adding a new directory" question when it
