@@ -78,7 +78,8 @@ What you get, step by step:
 1. The requirements are checked, one line per step with a check mark when it passed: macOS or Linux, git, Python 3.11+ (the
    installer tells you how to get it) and Herdr (with its version), which is installed for you if it is missing.
 2. herdr-kit is cloned into `~/.local/share/herdr-kit` and checked out at the latest release tag, and `herdr-kit` is linked into
-   `~/.local/bin`. `hk` is its short command; the setup adds it to your shell.
+   `~/.local/bin`. `hk` is its short command: linked next to it, unless another program named `hk` is there, and added to
+   your shell.
 3. The setup wizard asks which agent to start, which repositories to add as projects and which extras to turn on. Every question
    has a default, so pressing Enter all the way is fine.
 

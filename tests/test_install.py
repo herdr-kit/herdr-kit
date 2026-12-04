@@ -261,7 +261,7 @@ def fixture_repository(tmp_path):
     return repo
 
 
-def install_from_fixture(tmp_path, url, before="", args=("--yes",), terminal=False):
+def install_from_fixture(tmp_path, url, before="", args=("--yes",), terminal=False, extra_shims=None):
     """The installer (with --yes unless `args` says otherwise) and a git that logs, serves the clone of `url` from the
     fixture repository, fails every other clone and is the real git for everything else. `before` is shell run first on
     every logged call."""
@@ -272,9 +272,37 @@ def install_from_fixture(tmp_path, url, before="", args=("--yes",), terminal=Fal
            f'if [ "$1" = clone ]; then exit 1; fi\n'
            f'exec "{real}" "$@"')
     shims = {"herdr": "#!/bin/sh\necho 'herdr 0'\n",
-             "git": git_shim(tmp_path / "clone-calls", config=f'exec "{real}" "$@"', run=run)}
+             "git": git_shim(tmp_path / "clone-calls", config=f'exec "{real}" "$@"', run=run), **(extra_shims or {})}
     return run_installer(tmp_path, *args, shims=shims, terminal=terminal,
                          extra_env={"HERDR_KIT_REPO": CLONE_REPO, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def test_the_installer_links_hk_next_to_herdr_kit(tmp_path):
+    """`hk` as a command too: a shell that never read the rc file (an agent's shell without its snapshot) has no
+    shell function."""
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git")
+    assert p.returncode == 0, p.stdout + p.stderr
+    ubin = tmp_path / "home" / ".local" / "bin"
+    assert os.readlink(ubin / "hk") == os.readlink(ubin / "herdr-kit")
+    assert f"command: {ubin / 'hk'}" in p.stdout, p.stdout
+
+
+def test_the_installer_keeps_a_file_named_hk(tmp_path):
+    ubin = tmp_path / "home" / ".local" / "bin"
+    ubin.mkdir(parents=True)
+    (ubin / "hk").write_text("#!/bin/sh\necho git hooks\n")
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (ubin / "hk").read_text() == "#!/bin/sh\necho git hooks\n"
+    assert "hk stays a shell function" in p.stdout, p.stdout
+
+
+def test_the_installer_does_not_shadow_another_hk_on_path(tmp_path):
+    p = install_from_fixture(tmp_path, f"https://github.com/{CLONE_REPO}.git",
+                             extra_shims={"hk": "#!/bin/sh\necho git hooks\n"})
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not os.path.lexists(tmp_path / "home" / ".local" / "bin" / "hk")
+    assert "hk stays a shell function" in p.stdout, p.stdout
 
 
 def logged_clones(tmp_path):

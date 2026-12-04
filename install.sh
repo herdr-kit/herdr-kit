@@ -151,6 +151,15 @@ fi
 mkdir -p "$BIN"
 ln -sf "$DIR/bin/herdr-kit" "$BIN/herdr-kit"
 ok "command: $BIN/herdr-kit"
+# `hk` as a command too (a shell that never read the rc file has no shell function), never over another `hk`.
+if [ -L "$BIN/hk" ] && [ "$BIN/hk" -ef "$DIR/bin/herdr-kit" ]; then
+  ok "command: $BIN/hk"
+elif [ -e "$BIN/hk" ] || [ -L "$BIN/hk" ] || command -v hk >/dev/null 2>&1; then
+  warn "another hk exists ($(command -v hk 2>/dev/null || printf '%s' "$BIN/hk")): hk stays a shell function"
+else
+  ln -s "$DIR/bin/herdr-kit" "$BIN/hk"
+  ok "command: $BIN/hk"
+fi
 
 # 3. Configure --------------------------------------------------------------------------------------
 say ""
