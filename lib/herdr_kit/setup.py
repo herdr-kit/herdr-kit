@@ -267,3 +267,45 @@ def integration_targets(cfg):
         else:
             out.append((kind, {}))
     return out
+
+
+# --- the `hk` command ------------------------------------------------------------------------------------------
+# `hk` is a shell function from the rc file, and a shell that never read the rc file has none: an agent's shell whose
+# Claude Code snapshot was not taken (many sessions starting at once). A link named `hk` next to the `herdr-kit`
+# command makes it a command too. It gets the target that command has, never this copy: running doctor from a second
+# copy must not move a person's `hk` there.
+
+def user_bin():
+    return Path.home() / ".local" / "bin"
+
+
+def hk_command_state():
+    """(state, path): "ours" with the `hk` on PATH when it runs the same file as the `herdr-kit` command (this copy's
+    when there is none); "other" with the `hk` on PATH that does not; "missing" with None."""
+    found = shutil.which("hk")
+    if not found:
+        return "missing", None
+    kit = shutil.which("herdr-kit") or str(ROOT / "bin" / "herdr-kit")
+    return ("ours" if os.path.realpath(found) == os.path.realpath(kit) else "other"), found
+
+
+def hk_link_hint():
+    """How to get the `hk` command: `herdr-kit doctor --fix` where it may make the link, else the link command."""
+    kit = shutil.which("herdr-kit")
+    if not kit or Path(kit).parent == user_bin():
+        return f"herdr-kit doctor --fix  (links hk next to herdr-kit in {user_bin()})"
+    target = os.readlink(kit) if os.path.islink(kit) else kit
+    return f"ln -s {target} {Path(kit).parent / 'hk'}"
+
+
+def link_hk_command():
+    """Create `hk` next to the `herdr-kit` command, with that command's target, when the command is in the user's
+    ~/.local/bin and nothing named `hk` is there or on PATH. Returns the link, or None when it is not made."""
+    kit = shutil.which("herdr-kit")
+    if not kit or shutil.which("hk") or Path(kit).parent != user_bin():
+        return None
+    link = Path(kit).parent / "hk"
+    if os.path.lexists(link):
+        return None
+    link.symlink_to(os.readlink(kit) if os.path.islink(kit) else kit)
+    return link
