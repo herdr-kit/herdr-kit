@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -173,6 +174,77 @@ def test_doctor_fix_adds_a_missing_hook_and_reports_it_as_there(rc, capsys):
     rc.write_text(ABOVE)
     assert doctor_hook_row(capsys, fix=True)["state"] == "ok"
     assert setup.rc_installed()
+
+
+# --- the `hk` command: a shell without the rc file's functions (an agent's shell whose snapshot failed) ---------
+
+def executable(path, text="#!/bin/sh\n"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def user_bin(rc, home, monkeypatch):
+    """~/.local/bin holding the `herdr-kit` command (a link to a copy), alone on PATH with the system folders."""
+    copy = executable(home / "copy" / "bin" / "herdr-kit")
+    ubin = home / ".local" / "bin"
+    ubin.mkdir(parents=True)
+    (ubin / "herdr-kit").symlink_to(copy)
+    monkeypatch.setenv("PATH", f"{ubin}:/usr/bin:/bin")
+    return SimpleNamespace(dir=ubin, copy=copy)
+
+
+def hk_row(capsys, fix=False):
+    capsys.readouterr()
+    doctor.run(fix=fix, as_json=True)
+    return {c["id"]: c for c in json.loads(capsys.readouterr().out)["checks"]}.get("hk_command")
+
+
+def test_doctor_reports_a_missing_hk_command_and_fix_links_it(user_bin, capsys):
+    row = hk_row(capsys)
+    assert row["state"] == "warn" and "herdr-kit doctor --fix" in row["fix"], row
+    assert not (user_bin.dir / "hk").exists()
+    assert hk_row(capsys, fix=True)["state"] == "ok"
+    assert os.readlink(user_bin.dir / "hk") == str(user_bin.copy)
+
+
+def test_doctor_fix_points_hk_where_herdr_kit_points_not_here(user_bin, capsys):
+    hk_row(capsys, fix=True)
+    assert Path(os.path.realpath(user_bin.dir / "hk")) == Path(os.path.realpath(user_bin.copy))
+    assert Path(os.path.realpath(user_bin.dir / "hk")) != Path(os.path.realpath(HERE))
+
+
+def test_an_hk_command_of_herdr_kit_is_ok(user_bin, capsys):
+    (user_bin.dir / "hk").symlink_to(user_bin.copy)
+    row = hk_row(capsys)
+    assert row["state"] == "ok" and str(user_bin.dir / "hk") in row["what"], row
+
+
+def test_another_hk_is_reported_and_left(user_bin, home, monkeypatch, capsys):
+    other = executable(home / "tools" / "hk", "#!/bin/sh\necho git hooks\n")
+    monkeypatch.setenv("PATH", f"{other.parent}:{user_bin.dir}:/usr/bin:/bin")
+    for fix in (False, True):
+        row = hk_row(capsys, fix)
+        assert row["state"] == "warn" and str(other) in row["what"], row
+        assert "short_alias = false" in row["fix"], row
+    assert not (user_bin.dir / "hk").exists() and other.read_text() == "#!/bin/sh\necho git hooks\n"
+
+
+def test_no_link_outside_the_users_bin(rc, home, monkeypatch, capsys):
+    elsewhere = executable(home / "opt" / "bin" / "herdr-kit")
+    monkeypatch.setenv("PATH", f"{elsewhere.parent}:/usr/bin:/bin")
+    row = hk_row(capsys, fix=True)
+    assert row["state"] == "warn" and f"ln -s {elsewhere} {elsewhere.parent / 'hk'}" in row["fix"], row
+    assert not (elsewhere.parent / "hk").exists() and not (home / ".local" / "bin" / "hk").exists()
+
+
+def test_no_row_without_the_short_alias(user_bin, write_config, capsys):
+    write_config('version = 1\n[defaults]\nagent = "none"\n[features]\nkeybindings = false\nnotifications = false\n'
+                 'ci_status = false\n[shell]\nshort_alias = false\n')
+    assert hk_row(capsys, fix=True) is None
+    assert not (user_bin.dir / "hk").exists()
 
 
 @NOT_ROOT
