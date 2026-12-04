@@ -2202,3 +2202,50 @@ def test_an_agent_name_that_is_not_a_herdr_name_is_skipped(env):
     ag = {"name": "Bad Name", "pane_id": "w1:p1", "agent_status": "idle", "state_change_seq": 1, "focused": False}
     compact.inbox_nudge(cfg, cfg.sessions[0], ag, {"action": "none", "reason": ""}, {}, lambda: False, lambda: None, T0)
     assert nudges(env) == [] and len(list(d.glob("*.json"))) == 1
+
+
+def test_a_background_task_started_further_back_than_the_tail_window_counts(env, monkeypatch):
+    monkeypatch.setattr(compact, "TAIL_BYTES", 512)
+    cfg = env.config()
+    env.agent()
+    use_result(env, T0 - 30, "Command running in background with ID: bki52gsof. Output is being written to: /tmp/x")
+    for _ in range(40):
+        env.say(T0 - 20, "x" * 100)
+    run(cfg, T0)
+    assert run(cfg, T0 + 61)[0]["reason"] == "background: shell bki52gsof"
+
+
+def background_line(task, use="toolu_1"):
+    return json.dumps({"type": "user", "timestamp": iso(T0), "message": {"content": [
+        {"type": "tool_result", "tool_use_id": use,
+         "content": f"Command running in background with ID: {task}. Output is being written to: /tmp/x"}]}}) + "\n"
+
+
+def test_background_tasks_read_a_line_written_in_two_parts(home, monkeypatch):
+    monkeypatch.setattr(compact, "_tasks_cache", {})
+    d = home / ".claude_x" / "projects" / "-rk"
+    d.mkdir(parents=True)
+    line = background_line("bhalf0001")
+    (d / "sid-1.jsonl").write_text(line[:40])                       # the writer has not finished the line
+    assert compact.background_tasks(home / ".claude_x", "sid-1", T0, 180) == ([], [])
+    with open(d / "sid-1.jsonl", "a") as fh:
+        fh.write(line[40:])
+    assert [t["id"] for t in compact.background_tasks(home / ".claude_x", "sid-1", T0, 180)[0]] == ["bhalf0001"]
+
+
+def test_background_tasks_rescan_a_transcript_replaced_by_a_shorter_one(home, monkeypatch):
+    monkeypatch.setattr(compact, "_tasks_cache", {})
+    d = home / ".claude_x" / "projects" / "-rk"
+    d.mkdir(parents=True)
+    (d / "sid-1.jsonl").write_text(background_line("bfirst001") + background_line("bfirst002", "toolu_2"))
+    assert len(compact.background_tasks(home / ".claude_x", "sid-1", T0, 180)[0]) == 2
+    (d / "sid-1.jsonl").write_text(background_line("bother001"))
+    assert [t["id"] for t in compact.background_tasks(home / ".claude_x", "sid-1", T0, 180)[0]] == ["bother001"]
+
+
+@pytest.mark.parametrize("chunk", [1, 3, 7, 64, 1 << 20])
+def test_lines_from_end_gives_every_line_last_first_whatever_the_piece_size(tmp_path, chunk):
+    lines = [b"a", b"x" * 50, b"bc", b"", b"d" * 9, b"last-without-newline"]
+    f = tmp_path / "t.jsonl"
+    f.write_bytes(b"\n".join(lines))
+    assert list(compact.lines_from_end(f, chunk)) == [x for x in reversed(lines) if x]

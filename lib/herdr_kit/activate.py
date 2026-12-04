@@ -235,25 +235,26 @@ def restart_step(age_days, status, hold):
 
 
 def transcript_reload(cdir, sid):
-    """Epoch of the last /reload-plugins typed in a conversation (its transcript), or None."""
+    """Epoch of the last /reload-plugins typed in a conversation (its transcript), or None. Read from the end
+    back to the newest one, however far: one further back than compact.TAIL_BYTES went unseen (2026-12-03)."""
     last = None
     for path in glob.glob(str(Path(cdir) / "projects" / "*" / f"{glob.escape(sid)}.jsonl")) if sid else []:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            fh.seek(max(0, fh.tell() - compact.TAIL_BYTES))
-            tail = fh.read()
-        for raw in tail.splitlines():
-            if b"<command-name>/reload-plugins</command-name>" not in raw:
-                continue
-            try:
-                e = json.loads(raw)
-            except ValueError:
-                continue
-            content = (e.get("message") or {}).get("content")
-            # Only the command typed at the prompt (a string), not text that mentions it.
-            if e.get("type") == "user" and isinstance(content, str) and \
-                    content.lstrip().startswith("<command-name>/reload-plugins</command-name>"):
-                last = max(last or 0, compact.ts_of(e.get("timestamp")) or 0) or last
+        try:
+            for raw in compact.lines_from_end(path):
+                if b"<command-name>/reload-plugins</command-name>" not in raw:
+                    continue
+                try:
+                    e = json.loads(raw)
+                except ValueError:
+                    continue
+                content = (e.get("message") or {}).get("content")
+                # Only the command typed at the prompt (a string), not text that mentions it.
+                if e.get("type") == "user" and isinstance(content, str) and \
+                        content.lstrip().startswith("<command-name>/reload-plugins</command-name>"):
+                    last = max(last or 0, compact.ts_of(e.get("timestamp")) or 0) or last
+                    break
+        except OSError:
+            continue
     return last
 
 

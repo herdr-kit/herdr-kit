@@ -394,3 +394,31 @@ def test_rows_leave_a_session_without_claude_alone(env, home, write_config, fake
             {**agent, "name": "ghost", "pane_id": "w1:p9", "agent_session": {"value": "sid-ghost"}}]}}})
     got = activate.rows(config.load(), now=NOW)
     assert [r["session"] for r in got] == ["s1"]
+
+
+def reload_entry(at):
+    return {"type": "user", "timestamp": iso(at), "message": {"content": "<command-name>/reload-plugins</command-name>\n"}}
+
+
+def filler(env, sid, n=40):
+    for _ in range(n):
+        env.transcript(sid, {"type": "assistant", "timestamp": iso(NOW - 30),
+                             "message": {"content": [{"type": "text", "text": "x" * 100}]}})
+
+
+def test_a_reload_further_back_than_the_tail_window_counts(env, monkeypatch):
+    monkeypatch.setattr(compact, "TAIL_BYTES", 512)    # 2026-12-03: a reload 10.5 MB back went unseen (8 MiB)
+    env.plugins(NOW - 600)
+    env.agents()
+    env.transcript("sid-reviewer", reload_entry(NOW - 60))
+    filler(env, "sid-reviewer")
+    assert not {r["agent"]: r["stale"] for r in activate.rows(env.cfg)}["reviewer"]
+
+
+def test_the_newest_of_several_far_reloads_counts(env, monkeypatch, home):
+    monkeypatch.setattr(compact, "TAIL_BYTES", 512)
+    env.transcript("sid-reviewer", reload_entry(NOW - 6000))
+    filler(env, "sid-reviewer")
+    env.transcript("sid-reviewer", reload_entry(NOW - 60))
+    filler(env, "sid-reviewer")
+    assert abs(activate.transcript_reload(home / ".claude_x", "sid-reviewer") - (NOW - 60)) < 1
