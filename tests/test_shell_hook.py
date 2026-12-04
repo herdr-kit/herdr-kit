@@ -210,6 +210,18 @@ def test_doctor_reports_a_missing_hk_command_and_fix_links_it(user_bin, capsys):
     assert os.readlink(user_bin.dir / "hk") == str(user_bin.copy)
 
 
+def test_fix_links_hk_in_the_users_bin_when_the_shell_hook_put_the_copy_first(user_bin, monkeypatch, capsys):
+    """The shell hook puts the copy's bin/ first on PATH, so `herdr-kit` there resolved to the copy and doctor --fix made
+    no link; its hint named a link inside the copy, which works only in a shell that read the rc file."""
+    monkeypatch.setenv("PATH", f"{user_bin.copy.parent}:{user_bin.dir}:/usr/bin:/bin")
+    row = hk_row(capsys)
+    assert row["state"] == "warn" and "herdr-kit doctor --fix" in row["fix"], row
+    assert str(user_bin.copy.parent / "hk") not in row["fix"], row
+    assert hk_row(capsys, fix=True)["state"] == "ok"
+    assert os.readlink(user_bin.dir / "hk") == str(user_bin.copy)
+    assert not os.path.lexists(user_bin.copy.parent / "hk")
+
+
 def test_doctor_fix_points_hk_where_herdr_kit_points_not_here(user_bin, capsys):
     hk_row(capsys, fix=True)
     assert Path(os.path.realpath(user_bin.dir / "hk")) == Path(os.path.realpath(user_bin.copy))

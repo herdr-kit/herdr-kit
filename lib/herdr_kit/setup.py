@@ -285,12 +285,20 @@ def is_kit_link(path):
     return os.path.islink(path) and Path(os.readlink(path)).parts[-2:] == ("bin", "herdr-kit")
 
 
+def kit_command():
+    """The `herdr-kit` command `hk` goes next to: the user's ~/.local/bin/herdr-kit when it runs (the installer's), else
+    the first on PATH. Not simply the first on PATH: the shell hook puts the copy's bin/ before ~/.local/bin, so there
+    `herdr-kit` resolves to the copy, where an `hk` would work only in a shell that read the rc file."""
+    mine = user_bin() / "herdr-kit"
+    return str(mine) if os.path.exists(mine) else shutil.which("herdr-kit")
+
+
 def hk_command_state():
     """(state, path): "ours" with the `hk` on PATH when it runs the same file as the `herdr-kit` command (this copy's
     when there is none); "stale" with ~/.local/bin/hk when it is a link to another copy of herdr-kit, or to one that is
     gone, and no other `hk` comes first; "other" with the `hk` on PATH that is another program; "missing" with None."""
     found = shutil.which("hk")
-    kit = shutil.which("herdr-kit") or str(ROOT / "bin" / "herdr-kit")
+    kit = kit_command() or str(ROOT / "bin" / "herdr-kit")
     if found and os.path.realpath(found) == os.path.realpath(kit):
         return "ours", found
     mine = user_bin() / "hk"
@@ -301,7 +309,7 @@ def hk_command_state():
 
 def hk_link_hint():
     """How to get the `hk` command: `herdr-kit doctor --fix` where it may make the link, else the link command."""
-    kit = shutil.which("herdr-kit")
+    kit = kit_command()
     if not kit or Path(kit).parent == user_bin():
         return f"herdr-kit doctor --fix  (links hk next to herdr-kit in {user_bin()})"
     target = os.readlink(kit) if os.path.islink(kit) else kit
@@ -312,7 +320,7 @@ def link_hk_command():
     """Create `hk` next to the `herdr-kit` command, with that command's target, when the command is in the user's
     ~/.local/bin and nothing named `hk` is there or on PATH but a link to another copy of herdr-kit (`is_kit_link`),
     which is replaced. Returns the link, or None when it is not made."""
-    kit = shutil.which("herdr-kit")
+    kit = kit_command()
     if not kit or Path(kit).parent != user_bin():
         return None
     link = Path(kit).parent / "hk"
