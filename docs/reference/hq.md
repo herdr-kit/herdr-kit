@@ -136,7 +136,10 @@ path = "~/src/app"              # the main checkout; its linked worktrees count 
 - **Start.** Agents of the repository start in their checkout as before, with `--setting-sources user,local`,
   `--settings` (the tree's `settings.json` with hooks on and `$CLAUDE_PROJECT_DIR` hooks pointing at the tree),
   `--add-dir` on the tree (its `CLAUDE.md` follows `current` at `/compact` and `/clear`) and `--plugin-dir` with
-  copies of the tree's skills, agents, commands and `.mcp.json`. The `--settings` file leaves out every
+  copies of the tree's skills, agents, commands and `.mcp.json`. Before the start, the Claude profile the session
+  starts in records the two answers Claude Code would otherwise stop at: that the checkout may import files outside
+  itself, and that the rules folder is trusted (Claude Code asks about an added directory at every start into a
+  profile that does not trust it, and its default answer exits). The `--settings` file leaves out every
   marketplace the profile already declares or has registered, because it would win over the profile's entry and a
   tree that declares one without a `ref` would move a pinned marketplace to its default branch; one the profile does
   not have stays, and once the profile has it, a later change of the tree's declaration no longer reaches that profile.
