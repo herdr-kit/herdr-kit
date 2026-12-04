@@ -232,6 +232,39 @@ def test_another_hk_is_reported_and_left(user_bin, home, monkeypatch, capsys):
     assert not (user_bin.dir / "hk").exists() and other.read_text() == "#!/bin/sh\necho git hooks\n"
 
 
+@pytest.mark.parametrize("old_exists", [True, False], ids=["old-copy", "deleted-copy"])
+def test_an_hk_link_of_another_copy_is_reported_and_fix_moves_it(user_bin, home, capsys, old_exists):
+    """After an install moved `herdr-kit` to another folder, `hk` still ran the old copy, or nothing once it was gone."""
+    old = home / "old" / "bin" / "herdr-kit"
+    if old_exists:
+        executable(old)
+    (user_bin.dir / "hk").symlink_to(old)
+    row = hk_row(capsys)
+    assert row["state"] == "warn" and str(old) in row["what"] and "herdr-kit doctor --fix" in row["fix"], row
+    assert hk_row(capsys, fix=True)["state"] == "ok"
+    assert os.readlink(user_bin.dir / "hk") == str(user_bin.copy)
+    assert not old_exists or old.exists()
+
+
+def test_the_hint_for_another_hk_never_says_to_remove_it(user_bin, home, monkeypatch, capsys):
+    other = executable(home / "tools" / "hk")
+    monkeypatch.setenv("PATH", f"{other.parent}:{user_bin.dir}:/usr/bin:/bin")
+    row = hk_row(capsys)
+    assert "remove" not in row["fix"] and "rename" in row["fix"], row
+
+
+def test_uninstall_removes_the_hk_link_and_keeps_another_hk(rc, fake_herdr, home, capsys):
+    ubin = home / ".local" / "bin"
+    ubin.mkdir(parents=True)
+    (ubin / "herdr-kit").symlink_to(HERE)
+    (ubin / "hk").symlink_to(HERE)
+    cli.main(["uninstall", "--yes"])
+    assert not os.path.lexists(ubin / "hk") and f"removed {ubin / 'hk'}" in capsys.readouterr().out
+    executable(ubin / "hk", "#!/bin/sh\necho git hooks\n")
+    cli.main(["uninstall", "--yes"])
+    assert (ubin / "hk").read_text() == "#!/bin/sh\necho git hooks\n"
+
+
 def test_no_link_outside_the_users_bin(rc, home, monkeypatch, capsys):
     elsewhere = executable(home / "opt" / "bin" / "herdr-kit")
     monkeypatch.setenv("PATH", f"{elsewhere.parent}:/usr/bin:/bin")

@@ -310,7 +310,7 @@ def collect(fix, out, who=None):
               id="shell_hook")
     if cfg is None or cfg.shell.get("short_alias", True):
         state, found = setup.hk_command_state()
-        if state == "missing" and fix:
+        if state in ("missing", "stale") and fix:
             with contextlib.suppress(OSError):
                 setup.link_hk_command()
             state, found = setup.hk_command_state()
@@ -318,7 +318,10 @@ def collect(fix, out, who=None):
             check(OK, f"`hk` command: {found}", id="hk_command")
         elif state == "other":
             check(WARN, f"`hk` on PATH is another program: {found}; `hk` is herdr-kit only in a shell that read the rc "
-                  "file", f"set [shell] short_alias = false and use herdr-kit, or remove {found}", id="hk_command")
+                  "file", "set [shell] short_alias = false and use herdr-kit, or rename one of the two", id="hk_command")
+        elif state == "stale":
+            check(WARN, f"`hk` command {found} runs another copy of herdr-kit: {os.readlink(found)}",
+                  setup.hk_link_hint(), id="hk_command")
         else:
             check(WARN, "no `hk` command: `hk` works only in a shell that read the rc file (not always in an agent's "
                   "shell)", setup.hk_link_hint(),
