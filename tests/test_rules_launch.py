@@ -5,6 +5,7 @@
 agents and commands; restarts take the current generation; sessions on older guards are restarted when
 idle and told otherwise."""
 import json
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -448,16 +449,60 @@ def test_start_approves_the_trees_imports_in_its_profile(world, tmp_path):
     assert "external imports approved" in (world.root / "launch.log").read_text()
 
 
+TRUST = {"hasTrustDialogAccepted": True}
+
+
+def test_start_trusts_the_rules_folder_in_its_profile(world, tmp_path):
+    """The session gets `--add-dir` on the tree; a profile that does not trust that folder stops the agent on "Adding
+    a new directory" (default No, exit), and the answer holds for one session only: herdr and the agents of the
+    second managed repository at the handoffs of 2026-12-02 and 2026-12-04 and at a restart on 2026-12-02."""
+    cdir = tmp_path / "prof"
+    f = profile(cdir, {})
+    assert launch.flags_for(world.cfg, str(world.app), cdir=cdir)
+    assert json.loads(f.read_text())["projects"][str(world.root)] == TRUST
+    assert len(list(cdir.glob(".claude.json.bak-*"))) == 1
+    assert "rules folder trusted" in (world.root / "launch.log").read_text()
+
+
+def test_the_trusted_folder_covers_every_generation(world, tmp_path):
+    flags = launch.flags_for(world.cfg, str(world.app), cdir=tmp_path / "prof")
+    add_dir = next(a for a in flags if a.startswith("--add-dir="))[len("--add-dir="):]
+    assert Path(add_dir).parent == world.root
+
+
+def test_a_symlinked_rules_root_is_trusted_as_written_and_resolved(world, tmp_path, monkeypatch):
+    real = config.state_dir().parent
+    link = tmp_path / "statelink"
+    link.symlink_to(real)
+    monkeypatch.setenv("XDG_STATE_HOME", str(link))
+    f = profile(tmp_path / "prof", {})
+    assert launch.flags_for(world.cfg, str(world.app), cdir=tmp_path / "prof")
+    projects = json.loads(f.read_text())["projects"]
+    written = link / "herdr-kit" / "rules" / world.repo.name
+    assert projects[str(written)] == TRUST
+    assert projects[str(Path(os.path.realpath(written)))] == TRUST
+
+
+def test_only_the_missing_answer_is_written(world, tmp_path):
+    cdir = tmp_path / "prof"
+    f = profile(cdir, {str(world.root): {**TRUST, "lastCost": 3}})
+    launch.flags_for(world.cfg, str(world.app), cdir=cdir)
+    projects = json.loads(f.read_text())["projects"]
+    assert projects == {str(world.root): {**TRUST, "lastCost": 3}, str(world.app): IMPORTS}
+    assert len(list(cdir.glob(".claude.json.bak-*"))) == 1
+    assert "rules folder trusted" not in (world.root / "launch.log").read_text()
+
+
 def test_a_cwd_inside_the_checkout_is_approved_with_the_checkout(world, tmp_path):
     (world.app / "sub").mkdir()
     f = profile(tmp_path / "prof", {})
     launch.flags_for(world.cfg, str(world.app / "sub"), cdir=tmp_path / "prof")
     projects = json.loads(f.read_text())["projects"]
-    assert projects == {str(world.app): IMPORTS, str(world.app / "sub"): IMPORTS}
+    assert projects == {str(world.app): IMPORTS, str(world.app / "sub"): IMPORTS, str(world.root): TRUST}
 
 
 def test_a_profile_that_approved_them_is_left_as_it_is(world, tmp_path):
-    f = profile(tmp_path / "prof", {str(world.app): dict(IMPORTS)})
+    f = profile(tmp_path / "prof", {str(world.app): dict(IMPORTS), str(world.root): dict(TRUST)})
     before = f.read_text()
     launch.flags_for(world.cfg, str(world.app), cdir=tmp_path / "prof")
     assert f.read_text() == before and not list((tmp_path / "prof").glob(".claude.json.bak-*"))

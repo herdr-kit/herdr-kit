@@ -16,7 +16,9 @@ checkout, with
 
 The tree's CLAUDE.md imports files outside the checkout, which Claude Code asks about once per profile and project
 ("Allow external CLAUDE.md file imports?", default No): a start into a profile that never answered it would stop
-there, so the start records the answer in that profile first (`approve_imports`).
+there, so the start records the answer in that profile first (`approve_start`). It records there too that the rules
+folder is trusted: Claude Code asks about the added directory ("Adding a new directory", default No, exit) at every
+start into a profile that does not trust it or a parent of it.
 
 The settings file and the plugin belong to one generation and are read once at start, so a session's guards are
 the generation named in its `--settings`; `guard_tick` restarts an idle session on an older one and tells a busy
@@ -39,6 +41,7 @@ COMPONENTS = (".claude/skills", ".claude/agents", ".claude/commands", ".mcp.json
 PROJECT_DIR = re.compile(r"\$(?:\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR(?![A-Za-z0-9_]))")
 RULES_FLAGS = ("--settings", "--add-dir", "--plugin-dir")
 IMPORTS = {"hasClaudeMdExternalIncludesApproved": True, "hasClaudeMdExternalIncludesWarningShown": True}
+TRUST = {"hasTrustDialogAccepted": True}
 GUARD_EVERY = 300
 RESTART_COOLDOWN = 1800
 
@@ -211,34 +214,43 @@ def prepare(repo, gen, have=()):
     return settings, plugin if has_plugin else None
 
 
-def approve_imports(repo, cdir, path):
-    """Record in profile `cdir` that the checkout of `repo` (and `path`, a cwd inside it) may import files outside
-    itself: the rules tree's CLAUDE.md does, and the owner put the repository under [rules]. Only a missing answer is
-    written (handoff.update_profile: under the profile's lock, a backup first); a profile that cannot be read or stays
-    locked is logged and left alone, and the start goes on (its agent then meets the dialog, as before)."""
+def approve_start(repo, cdir, path):
+    """Record in profile `cdir` the answers a rules start would otherwise stop at, the owner having put the repository
+    under [rules]: that the checkout of `repo` (and `path`, a cwd inside it) may import files outside itself (the
+    tree's CLAUDE.md does), and that the rules folder of `repo` is trusted (the start adds `<folder>/current`, and
+    Claude Code asks "Adding a new directory", default No, exit, with an answer for that session only; a trusted
+    parent covers every generation). The folder is recorded as written and resolved. Only a missing answer is written,
+    in one update (handoff.update_profile: under the profile's lock, a backup first); a profile that cannot be read or
+    stays locked is logged and left alone, and the start goes on (its agent then meets the dialogs, as before)."""
     from .. import handoff
     f = handoff.profile_file(cdir)
+    root = tree.rules_root(repo)
+    added = {}
 
     def change(data):
         projects = data.setdefault("projects", {})
-        added = [x for x in dict.fromkeys((str(repo.path), str(path)))
-                 if any((projects.get(x) or {}).get(k) is not v for k, v in IMPORTS.items())]
-        for x in added:
-            projects.setdefault(x, {}).update(IMPORTS)
-        return added
+        for kind, keys, wanted in (("imports", (str(repo.path), str(path)), IMPORTS),
+                                   ("trust", (str(root), os.path.realpath(root)), TRUST)):
+            added[kind] = [x for x in dict.fromkeys(keys)
+                           if any((projects.get(x) or {}).get(k) is not v for k, v in wanted.items())]
+            for x in added[kind]:
+                projects.setdefault(x, {}).update(wanted)
+        return added["imports"] + added["trust"]
     try:
-        added = handoff.update_profile(f, change, time.strftime("%Y%m%dT%H%M%S"))
+        handoff.update_profile(f, change, time.strftime("%Y%m%dT%H%M%S"))
     except (OSError, ValueError) as err:
-        _log(repo, f"external imports not approved in {f}: {err}")
+        _log(repo, f"external imports not approved and rules folder not trusted in {f}: {err}")
         return
-    if added:
-        _log(repo, f"external imports approved in {f} for {', '.join(added)}")
+    if added.get("imports"):
+        _log(repo, f"external imports approved in {f} for {', '.join(added['imports'])}")
+    if added.get("trust"):
+        _log(repo, f"rules folder trusted in {f}: {', '.join(added['trust'])}")
 
 
 def flags_for(cfg, path, cdir=None):
     """Extra claude arguments for a session started in `path`: none for an unmanaged repository or a repository
     without a rules tree (that is logged, and shown by doctor and status). With `cdir` (the Claude profile it starts
-    in), the tree's imports are approved there first."""
+    in), the answers the start needs are recorded there first (approve_start)."""
     repo = repo_for(cfg, path) if cfg is not None and path else None
     if repo is None:
         return []
@@ -247,7 +259,7 @@ def flags_for(cfg, path, cdir=None):
         _log(repo, "no rules tree yet: started without the rules flags")
         return []
     if cdir is not None:
-        approve_imports(repo, cdir, path)
+        approve_start(repo, cdir, path)
     settings, plugin = prepare(repo, gen, profile_marketplaces(cdir))
     args = ["--setting-sources", "user,local", "--settings", str(settings),
             f"--add-dir={tree.rules_root(repo) / 'current'}"]
