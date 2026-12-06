@@ -134,9 +134,9 @@ agent that runs it. It works on macOS and Linux and does not depend on `[lanes] 
 lock still serialises its users and nothing is reprioritised.
 
 ```sh
-hk lanes run [--owner LABEL] [--timeout-min N] -- COMMAND…   # queue for the lane, run COMMAND while holding it
-hk lanes status                                              # the governor's table, then the holder; last line `exclusive: HELD|free; light: 0/0`
-hk lanes abort [--as LABEL]                                  # stop your own holder (the process group of its command) and free the lane
+hk lanes run [--lane heavy|light] [--owner LABEL] [--timeout-min N] -- COMMAND…   # queue for the lane, run COMMAND while holding it
+hk lanes status                                              # the governor's table, then the holder; last line `exclusive: HELD|free; light: n/N`
+hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own holder (the process group of its command) and free the lane
 ```
 
 ```toml
@@ -144,6 +144,10 @@ hk lanes abort [--as LABEL]                                  # stop your own hol
 # lock_dir = "~/.local/state/herdr-kit/lanes"   # the lock, its audit log; one directory is the whole lane
 # owner_env = ["MY_AGENT_NAME"]                  # label of a lane when --owner and HK_LANE_OWNER are not set
 # held_env = ["MY_LANE_HELD"]                    # extra variables that mean "already inside a lane"
+# priority_prefixes = ["promote:"]               # labels with one of these prefixes go first (default ["promote:"])
+# priority_yield_max_min = 45                    # minutes the other waiters stand aside for a priority waiter; 0 never
+# light_slots = 2                                # slots of the light lane
+# light_held_env = ["MY_LIGHT_HELD"]             # extra variables that mean "already inside a light slot"
 ```
 
 - **The lock** is the directory `<lock_dir>/heavy-lane.lock`, made with `mkdir` (atomic on every POSIX filesystem). The
@@ -176,7 +180,26 @@ hk lanes abort [--as LABEL]                                  # stop your own hol
 - **Several tools, one lock.** The directory layout and the `owner.json` fields are a wire format: another tool that
   uses the same names can share `lock_dir` with `hk lanes run`, and the governor protects whichever holds it. `hk
   doctor` warns about a `lock_dir` that is not writable and about a holder that is gone.
-- The light lane, the priority queue and the resource gates are not in this release; `status` prints `light: 0/0`.
+- **Priority.** A waiter for the exclusive lane whose label starts with one of `priority_prefixes` writes a marker
+  `<lock_dir>/heavy-lane.promote-waiting.json` (`pid`, `owner`, `at`) while it waits and removes it when it takes
+  the lane, gives up or is signalled. Every other waiter for the exclusive lane stands aside while a live marker
+  exists (it prints `YIELDING to …`), for at most `priority_yield_max_min` minutes, then goes on as before; `0`
+  turns standing aside off. A marker whose waiter is gone (or whose pid was reused after `at`) is ignored and
+  removed. Priority decides who tries the lock next, never who is signalled: a running holder is untouched. With
+  several priority waiters the marker is the last one's; they keep their order among themselves by polling.
+- **The light lane.** `hk lanes run --lane light -- COMMAND` takes one of `light_slots` slots, the directories
+  `<lock_dir>/heavy-lane.light/slot-0 …` (the first free one, in order), for work that may run beside other light
+  work but not beside the exclusive lane's heavy runs. A slot has the same `owner.json`, reaping and exit statuses as
+  the exclusive lock, and `abort --lane light` stops your own slots; the light lane has no priority, no marker and
+  does not set `HK_LANE_HELD`. A command inside a slot runs with `HK_LANE_LIGHT_HELD=<wrapper pid>` (and every
+  `light_held_env` name set to it); a `hk lanes run --lane light` below it runs at once. If another tool shares
+  `lock_dir`, set `light_slots` to the number of slots it uses: both count one `heavy-lane.light` directory, and
+  `hk doctor` warns when it sees a slot beyond `light_slots`.
+- **Status.** `hk lanes status` prints the holder of the exclusive lane, one line per held light slot, the live
+  priority waiter, and ends with `exclusive: HELD|free; light: n/N` (`n` slots held by a live process out of `N`).
+- The resource gates (headroom, pressure) are not in this release.
 
-To roll back: stop using `hk lanes run`; nothing else changed, and the keys above can stay or go.
-
+To roll back: stop using `hk lanes run`. The four keys of the priority queue and the light lane (`priority_prefixes`,
+`priority_yield_max_min`, `light_slots`, `light_held_env`) are unknown to a release before 0.68.0, which reports an
+unknown `[lanes]` key as a config error: set them only once every copy of `hk` that reads the config is 0.68.0, and
+remove them before going back to an earlier release.
