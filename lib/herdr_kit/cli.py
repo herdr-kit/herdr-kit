@@ -1011,7 +1011,7 @@ def cmd_lanes(a):
         print(message, file=sys.stdout if ok else sys.stderr)
         sys.exit(0 if ok else 1)
     else:
-        command = a.command[1:] if a.command[:1] == ["--"] else a.command
+        command = a.command
         problem = ("nothing to run; pass the command after `--`" if not command
                    else "--owner needs a label" if a.owner is not None and not a.owner.strip()
                    else "--timeout-min must be a positive number" if a.timeout_min <= 0 else "")
@@ -2334,7 +2334,18 @@ def main(argv=None):
 
     # Python 3.11 does not give nargs="?"/"*" positionals the words after an option ("send --wake x text", "send x
     # --wake text"); hk inbox takes them as the address, if it has none yet, and the message.
+    # The same Python 3.11 limit hits `hk lanes run --owner x -- COMMAND`: the command after `--` is cut off before
+    # argparse sees it and put back, as the words of `command`, after.
+    argv = sys.argv[1:] if argv is None else list(argv)
+    lane_command = None
+    if argv[:1] == ["lanes"] and "--" in argv:
+        cut = argv.index("--")
+        argv, lane_command = argv[:cut], argv[cut + 1:]
     a, extra = ap.parse_known_args(argv)
+    if lane_command is not None:
+        a.command = lane_command
+    elif a.cmd == "lanes" and a.command:
+        ap.error("hk lanes: put the command after `--`")
     if extra:
         if a.cmd != "inbox" or any(w.startswith("-") and w != "-" for w in extra):
             ap.error(f"unrecognized arguments: {' '.join(extra)}")
