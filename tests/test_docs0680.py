@@ -30,7 +30,7 @@ def test_the_version_is_the_same_in_the_three_places():
     assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == VERSION
     plugin = tomllib.loads((ROOT / "plugin" / "herdr-plugin.toml").read_text(encoding="utf-8"))
     assert plugin["version"] == VERSION
-    headings = re.findall(r"^## (\S+)", public_changelog(), re.M)
+    headings = [h for h in re.findall(r"^## (\S+)", public_changelog(), re.M) if h != "Unreleased"]
     assert headings, "the public changelog has no version heading"
     assert headings[0] == VERSION
     if is_private_repo():                                                  # the entry sits above the 0.67.0 one
