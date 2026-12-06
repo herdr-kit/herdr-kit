@@ -252,6 +252,19 @@ table:
 | `release` | user | never | the signature policy decides which release archives are installed and trusted |
 | `release.repository` | user | never | whose release workflow must have signed an archive before it is installed |
 | `release.require_signature` | user | never | whether an unsigned or unchecked archive may be installed |
+| `repo_hygiene` | user | never | the daemon walks the repos of your organisations and reports stale PRs and branches |
+| `repo_hygiene.bot_duplicates` | user | never | how many open PRs of one bot with the same title prefix count as duplicates |
+| `repo_hygiene.dedup_hours` | user | never | how long the same alarm is held back |
+| `repo_hygiene.enabled` | user | never | turns the repository hygiene watch on |
+| `repo_hygiene.every_minutes` | user | never | how often the repositories are checked |
+| `repo_hygiene.notify` | user | never | the agent that gets a copy of every alarm |
+| `repo_hygiene.orgs` | user | never | the GitHub organisations or users whose repositories are walked |
+| `repo_hygiene.owner` | user | never | which agent is told about which repositories |
+| `repo_hygiene.owner.agent` | user | never | the agent that owns the repositories of an owner entry |
+| `repo_hygiene.owner.repo` | user | never | the repository pattern of an owner entry |
+| `repo_hygiene.pr_open_hours` | user | never | how long a PR may stay open before it is reported |
+| `repo_hygiene.red_check_hours` | user | never | how long a required check may stay red before it is reported |
+| `repo_hygiene.skip_repos` | user | never | repositories that are not checked |
 | `switch` | user | never | hk switch: the daemon moves a session to another Claude profile at the weekly limit (an agent it cannot move stays, with an alarm) |
 | `trust` | user | never | only your own file decides what other files may set |
 | `ui` | user | never | the language of the prompts sent to running agents is your choice |

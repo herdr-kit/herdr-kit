@@ -411,6 +411,7 @@ class Config:
     msg_policy: dict = field(default_factory=lambda: msg_policy_defaults())   # [msg_policy]: which messages wake
     inbox: dict = field(default_factory=lambda: inbox_defaults())   # [inbox]: when the daemon prompts an idle recipient
     idle_watch: dict = field(default_factory=lambda: idle_watch_defaults())   # [idle_watch]: idle watchdog (idlewatch.py)
+    repo_hygiene: dict = field(default_factory=lambda: repo_hygiene_defaults())   # [repo_hygiene]: stale PRs and branches (repohygiene.py)
     switch: dict = field(default_factory=lambda: dict(SWITCH_DEFAULTS))  # [switch]: profile switch at the limit
     placement: dict = field(default_factory=lambda: dict(PLACEMENT_DEFAULTS))   # [placement]: where a new agent starts (0.63.0)
     hq: dict = field(default_factory=lambda: {"specialists": {}, "knowledge": []})   # [hq] specialists, knowledge
@@ -1367,6 +1368,84 @@ def load_idle_watch(raw, errors):
     return out
 
 
+REPO_HYGIENE_OWNER_KEYS = {"repo", "agent"}
+REPO_HYGIENE_ORG_RE = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def repo_hygiene_defaults():
+    return {"enabled": False, "every_minutes": 120, "orgs": [], "notify": "hq", "pr_open_hours": 48,
+            "red_check_hours": 24, "bot_duplicates": 2, "dedup_hours": 24, "skip_repos": [], "owners": []}
+
+
+def load_repo_hygiene(raw, errors):
+    """[repo_hygiene]: the daemon walks the non-archived repositories of `orgs` every `every_minutes` and reports stale
+    PRs, bot duplicates, red required checks, dead branches and repositories without delete-on-merge. `notify` is the agent
+    that gets a copy of every alarm ("" = nobody); `skip_repos` are fnmatch patterns on "org/repo". Each
+    `[[repo_hygiene.owner]]` has `repo` (an fnmatch pattern on "org/repo") and `agent` (who is told); the first match wins."""
+    from . import inbox          # inbox imports config
+    out = repo_hygiene_defaults()
+    st = raw.get("repo_hygiene", {})
+    if not isinstance(st, dict):
+        errors.append("[repo_hygiene]: use a table")
+        return out
+    unknown = set(st) - (set(out) - {"owners"}) - {"owner"}
+    if unknown:
+        errors.append(f"[repo_hygiene]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    if "enabled" in st:
+        if isinstance(st["enabled"], bool):
+            out["enabled"] = st["enabled"]
+        else:
+            errors.append("repo_hygiene.enabled: use true or false")
+    for key in ("every_minutes", "pr_open_hours", "red_check_hours", "bot_duplicates", "dedup_hours"):
+        if key in st:
+            v = st[key]
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
+                out[key] = v
+            else:
+                errors.append(f"repo_hygiene.{key}: use a whole number, 1 or more")
+    if "notify" in st:
+        v = st["notify"]
+        if isinstance(v, str) and (v == "" or inbox.AGENT_RE.fullmatch(v)):
+            out["notify"] = v
+        else:
+            errors.append("repo_hygiene.notify: use an agent name (no session or profile), or \"\" for nobody")
+    if "orgs" in st:
+        v = st["orgs"]
+        if isinstance(v, list) and all(isinstance(o, str) and REPO_HYGIENE_ORG_RE.fullmatch(o) for o in v):
+            out["orgs"] = list(v)
+        else:
+            errors.append("repo_hygiene.orgs: use a list of organisation or user names (letters, digits, . _ -)")
+    if "skip_repos" in st:
+        v = st["skip_repos"]
+        if isinstance(v, list) and all(isinstance(o, str) and o.strip() for o in v):
+            out["skip_repos"] = list(v)
+        else:
+            errors.append("repo_hygiene.skip_repos: use a list of \"org/repo\" patterns")
+    items = st.get("owner", [])
+    if not isinstance(items, list):
+        errors.append("repo_hygiene.owner: use [[repo_hygiene.owner]] entries")
+        return out
+    for i, o in enumerate(items):
+        where = f"repo_hygiene.owner[{i}]"
+        if not isinstance(o, dict):
+            errors.append(f"{where}: use a table")
+            continue
+        extra = set(o) - REPO_HYGIENE_OWNER_KEYS
+        if extra:
+            errors.append(f"{where}: unknown key(s) {', '.join(sorted(map(str, extra)))}")
+        repo, agent = o.get("repo"), o.get("agent")
+        ok = True
+        if not isinstance(repo, str) or not repo.strip():
+            errors.append(f"{where}.repo: use an \"org/repo\" pattern")
+            ok = False
+        if not isinstance(agent, str) or not inbox.AGENT_RE.fullmatch(agent):
+            errors.append(f"{where}.agent: use an agent name (no session or profile)")
+            ok = False
+        if ok:
+            out["owners"].append({"repo": repo.strip(), "agent": agent})
+    return out
+
+
 def msg_policy_defaults():
     return {"mode": "log", "enforce_senders": [], "kinds": {}, "unlimited": [], "ack_words": [], "rule_replies": [],
             "ack_max_chars": 80, "sample_text": False}
@@ -1751,6 +1830,7 @@ def _load(path, check_paths, project_files=True):
     msg_policy = load_msg_policy(raw, errors)
     inbox_cfg = load_inbox(raw, errors)
     idle_watch = load_idle_watch(raw, errors)
+    repo_hygiene = load_repo_hygiene(raw, errors)
     switch = load_switch(raw, errors, {s.get("name") for s in raw.get("session", []) if isinstance(s, dict)})
     placement = load_placement(raw, errors)
     release_cfg = load_release(raw, errors)
@@ -1900,7 +1980,8 @@ def _load(path, check_paths, project_files=True):
                   context=context, ci_view=ci_view,
                   compact=compact, activate=activate, restart=restart, handoff=handoff, switch=switch, placement=placement, ui=ui, priorities=priorities,
                   doctor=doctor_cfg, lanes=lanes_cfg, release=release_cfg,
-                  dialogs=dialogs, spawn_policy=spawn_policy, msg_policy=msg_policy, inbox=inbox_cfg, idle_watch=idle_watch, warnings=warnings,
+                  dialogs=dialogs, spawn_policy=spawn_policy, msg_policy=msg_policy, inbox=inbox_cfg, idle_watch=idle_watch,
+                  repo_hygiene=repo_hygiene, warnings=warnings,
                   model_default=default_models,
                   watches=watches, watch_enabled=watch_enabled, hq=hq, rules=rules,
                   rules_refresh_minutes=rules_refresh, all_sessions=every, hq_listed=hq_listed)

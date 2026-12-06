@@ -73,7 +73,7 @@ def key_names(text):
 # Names those modules read that are not config keys (data from Herdr, the catalog, or internal fields).
 INTERNAL = {"_implicit", "item", "recommended", "result", "plugin_id", "requested_ref", "kind", "rules",
             "source", "version", "id", "keys", "ref", "requires", "action", "command", "description", "key",
-            "width", "height", "sha256"}
+            "width", "height", "sha256", "owners"}
 
 
 def test_every_key_the_code_reads_is_classified():
