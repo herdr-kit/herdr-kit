@@ -227,7 +227,8 @@ ADDED_SECTIONS = {"release": lambda lang: {"repository": "", "require_signature"
                   "idle_watch": lambda lang: config.idle_watch_defaults(),                               # 0.60.0
                   "priorities": lambda lang: config.priorities_defaults(),                               # 0.25.0
                   "doctor": lambda lang: config.doctor_defaults(),                                       # 0.40.0
-                  "lanes": lambda lang: config.lanes_defaults(),                                         # 0.41.0
+                  "lanes": lambda lang: {**config.lanes_defaults(), "lock_dir": "<HOME>/.local/state/herdr-kit/lanes",
+                                         "protect": ["<HOME>/.local/state/herdr-kit/lanes/heavy-lane.lock/owner.json"]},   # 0.41.0
                   "switch": lambda lang: dict(config.SWITCH_DEFAULTS),                                   # 0.13.0
                   "placement": lambda lang: dict(config.PLACEMENT_DEFAULTS),                             # 0.63.0
                   "ci_view": lambda lang: dict(config.CI_VIEW_DEFAULTS)}                                 # 0.57.0
@@ -602,7 +603,8 @@ SCHEMA = (
     + [("project[].priorities", {"command": "make card", "timeout": 5}), ("project[].roles", {"E": ["builder"]}),
        ("priorities.full_view_roles", ["hq"])]
     + [("doctor.min_free_gib", 50)]
-    + [("lanes.enabled", True), ("lanes.dry_run", False), ("lanes.patterns", ["x"]), ("lanes.protect", ["~/x"])]
+    + [("lanes.enabled", True), ("lanes.dry_run", False), ("lanes.patterns", ["x"]), ("lanes.protect", ["~/x"]),
+                                  ("lanes.lock_dir", "~/x"), ("lanes.held_env", ["X"]), ("lanes.owner_env", ["X"])]
     + [("watches.enabled", True), ("watch[].name", "ci"), ("watch[].agent", "a/b"), ("watch[].command", ["x"]),
        ("watch[].every", "5m"), ("watch[].timeout", "1m"), ("watch[].heartbeat", "1h"), ("watch[].cwd", "~"),
        ("watch[].ignore", ["x"])]

@@ -761,10 +761,19 @@ def load_doctor(raw, errors):
 
 
 # [lanes] (since 0.41.0): the lane governor (lanes.py). A user key: what this machine's daemon reprioritises.
+def lanes_protect_default(lock_dir):
+    """The owner.json of the exclusive lock in `lock_dir`: what the governor protects unless [lanes] protect says."""
+    return [os.path.join(lock_dir, "heavy-lane.lock", "owner.json")]
+
+
 def lanes_defaults():
-    from .lanes import DEFAULT_PATTERNS, DEFAULT_PROTECT
+    from .lanes import DEFAULT_PATTERNS
+    lock_dir = str(state_dir() / "lanes")
     return {"enabled": False, "dry_run": True, "patterns": list(DEFAULT_PATTERNS),
-            "protect": [os.path.expanduser(p) for p in DEFAULT_PROTECT]}
+            "protect": lanes_protect_default(lock_dir), "lock_dir": lock_dir, "held_env": [], "owner_env": []}
+
+
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def load_lanes(raw, errors):
@@ -797,6 +806,19 @@ def load_lanes(raw, errors):
                 errors.append(f"lanes.patterns: not a regular expression: {', '.join(bad)}")
             else:
                 out["patterns"] = list(pats)
+    if "lock_dir" in st:
+        if isinstance(st["lock_dir"], str) and st["lock_dir"]:
+            out["lock_dir"] = os.path.expanduser(st["lock_dir"])
+            out["protect"] = lanes_protect_default(out["lock_dir"])
+        else:
+            errors.append("lanes.lock_dir: use a directory path")
+    for key in ("held_env", "owner_env"):
+        if key in st:
+            names = st[key]
+            if isinstance(names, list) and all(isinstance(x, str) and ENV_NAME_RE.fullmatch(x) for x in names):
+                out[key] = list(names)
+            else:
+                errors.append(f"lanes.{key}: use a list of environment variable names")
     if "protect" in st:
         paths = st["protect"]
         if isinstance(paths, list) and all(isinstance(x, str) and x for x in paths):

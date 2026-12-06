@@ -554,9 +554,12 @@ def test_doctor_names_the_lane_governor_and_a_lock_it_cannot_see(env, capsys, tm
     env.config(f'[lanes]\nenabled = true\nprotect = ["{tmp_path}/nodir/x.lock/owner.json"]\n')
     code, out = env.run(capsys)
     assert f"  ! lanes: lock directory {tmp_path}/nodir does not exist, nothing is protected" in out
-    env.config("[lanes]\nenabled = true\n")
+    env.config("[lanes]\nenabled = true\nprotect = []\n")
     code, out = env.run(capsys)
     assert "  ! lanes: no [lanes] protect file, nothing is protected" in out
+    env.config("[lanes]\nenabled = true\n")
+    code, out = env.run(capsys)
+    assert "  ✓ lanes: governor on (dry run), 1 lock watched" in out
     env.config(f'[lanes]\nenabled = true\nprotect = ["{tmp_path}/x.lock/owner.json"]\n')
     code, out = env.run(capsys)
     assert "  ✓ lanes: governor on (dry run), 1 lock watched" in out

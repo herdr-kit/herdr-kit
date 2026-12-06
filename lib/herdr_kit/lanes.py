@@ -22,7 +22,6 @@ Proc = namedtuple("Proc", "pid ppid pgid uid pri start command")
 
 DEFAULT_PATTERNS = ("vitest", "turbo run test", "mise run (ci|test)", "ci-local", "ci-job-runner", "scan-trace/regen",
                     "claude plugin validate", r"validate-all\.js", "pytest", "promtool test")
-DEFAULT_PROTECT = ()     # the lock is the machine's: its owner.json path goes in [lanes] protect
 BACKGROUND_PRI = 4
 PRIO_DARWIN_PROCESS = 4
 PRIO_DARWIN_BG = 0x1000
@@ -336,7 +335,10 @@ def doctor_check(cfg, check):
         check(WARN, "lanes: no [lanes] protect file, nothing is protected",
               "set [lanes] protect to the heavy-lane lock's owner.json", id="lanes", unlocks="")
         return
-    missing = [d for d in (os.path.dirname(os.path.dirname(p)) for p in st["protect"]) if not os.path.isdir(d)]
+    from .config import lanes_protect_default
+    own = lanes_protect_default(st["lock_dir"])      # `hk lanes run` makes this directory at its first run
+    missing = [d for d in (os.path.dirname(os.path.dirname(p)) for p in st["protect"] if p not in own)
+               if not os.path.isdir(d)]
     if missing:
         check(WARN, f"lanes: lock directory {missing[0]} does not exist, nothing is protected",
               "fix [lanes] protect", id="lanes", unlocks="")

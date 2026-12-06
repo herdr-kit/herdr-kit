@@ -70,14 +70,16 @@ def test_lanes_config_defaults_values_and_errors():
     import os
 
     from herdr_kit import config
+    lock_dir = str(config.state_dir() / "lanes")
     assert config.load_lanes({}, []) == config.lanes_defaults() == {
         "enabled": False, "dry_run": True, "patterns": list(lanes.DEFAULT_PATTERNS),
-        "protect": []}
+        "protect": [f"{lock_dir}/heavy-lane.lock/owner.json"], "lock_dir": lock_dir, "held_env": [], "owner_env": []}
     errors = []
     got = config.load_lanes({"lanes": {"enabled": True, "dry_run": False, "patterns": ["x"], "protect": ["~/a"]}},
                             errors)
     assert not errors
-    assert got == {"enabled": True, "dry_run": False, "patterns": ["x"], "protect": [os.path.expanduser("~/a")]}
+    assert got == {"enabled": True, "dry_run": False, "patterns": ["x"], "protect": [os.path.expanduser("~/a")],
+                   "lock_dir": lock_dir, "held_env": [], "owner_env": []}
     for raw, want in (({"patterns": "x"}, "lanes.patterns: use a list of regular expressions"),
                       ({"patterns": ["("]}, "lanes.patterns: not a regular expression: ("),
                       ({"protect": "x"}, "lanes.protect: use a list of paths to owner.json files"),
