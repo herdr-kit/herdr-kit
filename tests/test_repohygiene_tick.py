@@ -1,0 +1,251 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+"""repo-hygiene tick: interval, batching, dedup, sending and the blind line (no real gh, no real inbox)."""
+import json
+
+import pytest
+
+from herdr_kit import compact, config, repohygiene as rh
+
+NOW = 1_800_000_000.0
+H = 3600.0
+
+
+def make_cfg(**kw):
+    cfg = config.Config.__new__(config.Config)
+    cfg.repo_hygiene = {**config.repo_hygiene_defaults(), "enabled": True, "orgs": ["acme"],
+                        "owners": [{"repo": "acme/*", "agent": "agent-a"}], "notify": "agent-hq", **kw}
+    cfg.projects = []
+    cfg.sessions = []
+    cfg.pools = []
+    cfg.profiles = []
+    return cfg
+
+
+def stale(n, age=100):
+    return rh.Pr(n, "work", "alice", False, NOW - age * H, False, f"b{n}")
+
+
+class World:
+    """repos: {"acme/widgets": [Pr, ...] | GhError}; runner and collector are fakes, send records."""
+
+    def __init__(self, tmp_path, monkeypatch, repos, agents=("agent-a", "agent-hq")):
+        self.repos, self.sent, self.runs, self.fail_to = dict(repos), [], [], set()
+        self.path = tmp_path / "repo-hygiene.json"
+        self.present = set(agents)
+        monkeypatch.setattr(rh, "collect", self.collect)
+        monkeypatch.setattr(rh, "list_repos", lambda run, org, skip: [
+            {"name": f.split("/")[1], "defaultBranchRef": {"name": "main"}, "deleteBranchOnMerge": True}
+            for f in self.repos if f.startswith(org + "/")])
+        monkeypatch.setattr(compact, "log", lambda entry: None)
+        monkeypatch.setattr(rh, "log", lambda entry: None)
+
+    def collect(self, run, full, default, dom, now):
+        got = self.repos[full]
+        if isinstance(got, Exception):
+            raise got
+        return rh.Repo(full, "main", True, open_prs=list(got), branches=[rh.Branch("main", False, now)])
+
+    def run(self, args):
+        self.runs.append(args)
+        return []
+
+    def send(self, to, body, wake):
+        if to in self.fail_to:
+            raise RuntimeError("down")
+        self.sent.append((to, body, wake))
+
+    def agents(self):
+        return {n: ("sess", {"name": n}) for n in self.present}
+
+    def tick(self, cfg, now=NOW, **kw):
+        return rh.tick(cfg, now, run=self.run, send=self.send, agents=self.agents, path=self.path, **kw)
+
+    def state(self):
+        return json.loads(self.path.read_text())
+
+
+def test_disabled_or_empty_orgs_makes_no_gh_call(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    calls = []
+    monkeypatch.setattr(rh, "list_repos", lambda *a: calls.append(a) or [])
+    assert w.tick(make_cfg(enabled=False))["repos"] == 0
+    assert w.tick(make_cfg(orgs=[]))["repos"] == 0
+    assert calls == [] and w.runs == [] and w.sent == [] and not w.path.exists()
+
+
+def test_the_interval_gate(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    cfg = make_cfg(every_minutes=60, dedup_hours=1)
+    assert w.tick(cfg)["repos"] == 1
+    assert w.tick(cfg, NOW + 59 * 60)["repos"] == 0           # gated: nothing is read
+    assert w.tick(cfg, NOW + 60 * 60)["repos"] == 1
+
+
+def test_one_owner_with_two_repos_gets_one_message_with_two_blocks_and_hq_gets_a_copy(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)], "acme/gadgets": [stale(2)]})
+    res = w.tick(make_cfg())
+    assert len(w.sent) == 2
+    (to_owner, body, wake), (to_hq, copy, hq_wake) = w.sent
+    assert (to_owner, wake) == ("sess/agent-a", True) and (to_hq, hq_wake) == ("sess/agent-hq", False)
+    assert body.startswith("[wake:ALARM] repo-hygiene:")
+    assert "acme/widgets" in body and "acme/gadgets" in body and "#1" in body and "#2" in body
+    assert copy == body.replace("[wake:ALARM] ", "", 1) and copy.startswith("repo-hygiene:")
+    assert res["sent"][0]["to"] == "sess/agent-a" and res["sent"][0]["kinds"] == ["stale-pr"] and res["sent"][0]["items"] == 2
+
+
+def test_more_than_ten_items_are_cut_with_n_more(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(n) for n in range(1, 16)]})
+    w.tick(make_cfg())
+    body = w.sent[0][1]
+    assert "#10" in body and "#11" not in body and "+5 more" in body
+
+
+def test_dedup(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    assert len(w.sent) == 2
+    w.tick(cfg, NOW + 23 * H)
+    assert len(w.sent) == 2                                    # inside 24 h: nothing
+    w.tick(cfg, NOW + 25 * H)
+    assert len(w.sent) == 4                                    # after 24 h: again
+    assert "stale-pr|acme/widgets" in w.state()["sent"]
+
+
+def test_a_cleared_condition_is_dropped_and_alarms_again_when_it_returns(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    w.repos["acme/widgets"] = []
+    w.tick(cfg, NOW + 2 * 60)
+    assert w.state()["sent"] == {}
+    w.repos["acme/widgets"] = [stale(1)]
+    w.tick(cfg, NOW + 4 * 60)
+    assert len(w.sent) == 4
+
+
+def test_a_repo_that_cannot_be_read_keeps_its_dedup_keys(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    w.repos["acme/widgets"] = rh.GhError("404")
+    w.tick(cfg, NOW + 2 * 60)
+    assert "stale-pr|acme/widgets" in w.state()["sent"]
+
+
+def test_a_send_that_raises_is_not_recorded(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.fail_to = {"sess/agent-a"}
+    cfg = make_cfg(every_minutes=1)
+    res = w.tick(cfg)
+    assert res["sent"] == [] and w.state()["sent"] == {} and w.sent == []
+    w.fail_to = set()
+    w.tick(cfg, NOW + 2 * 60)
+    assert len(w.sent) == 2
+
+
+def test_a_failing_hq_copy_does_not_undo_the_alarm(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.fail_to = {"sess/agent-hq"}
+    w.tick(make_cfg())
+    assert [s[0] for s in w.sent] == ["sess/agent-a"] and "stale-pr|acme/widgets" in w.state()["sent"]
+
+
+def test_an_owner_that_is_not_running_sends_to_hq_alone_and_is_recorded(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    res = w.tick(make_cfg())
+    (to, body, wake), = w.sent
+    assert to == "sess/agent-hq" and "owner not running" in body and "agent-a" in body
+    assert res["sent"][0]["to"] == "sess/agent-hq" and "stale-pr|acme/widgets" in w.state()["sent"]
+
+
+def test_no_owner_sends_to_hq_alone(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.tick(make_cfg(owners=[]))
+    (to, body, wake), = w.sent
+    assert to == "sess/agent-hq" and "no owner" in body
+
+
+def test_hq_as_owner_gets_one_message_not_two(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.tick(make_cfg(owners=[{"repo": "acme/*", "agent": "agent-hq"}]))
+    assert [s[0] for s in w.sent] == ["sess/agent-hq"]
+
+
+def test_an_empty_notify_sends_no_copy(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.tick(make_cfg(notify=""))
+    assert [s[0] for s in w.sent] == ["sess/agent-a"]
+
+
+def test_a_failed_repo_is_counted_and_the_others_go_on(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": rh.GhError("404"), "acme/gadgets": [stale(2)], "acme/gizmos": []})
+    res = w.tick(make_cfg())
+    assert (res["repos"], res["failed"]) == (3, 1) and res["skipped"] == ["acme/widgets"]
+    assert any("acme/gadgets" in s[1] for s in w.sent) and not any("blind" in s[1] for s in w.sent)
+    assert w.state()["failed"] == 1
+
+
+def test_more_than_half_failed_sends_one_blind_line_per_dedup_period(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/a": rh.GhError("x"), "acme/b": rh.GhError("x"), "acme/c": []})
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    (to, body, wake), = w.sent
+    assert to == "sess/agent-hq" and body.startswith("repo-hygiene: blind") and "2 of 3" in body and wake is False
+    w.tick(cfg, NOW + 2 * 60)
+    assert len(w.sent) == 1
+    w.tick(cfg, NOW + 25 * H)
+    assert len(w.sent) == 2
+    assert w.state()["last_ok"] is None               # never a good run
+
+
+def test_an_org_that_cannot_be_listed_counts_as_a_failure(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {})
+    def boom(run, org, skip):
+        raise rh.GhError("no access")
+    monkeypatch.setattr(rh, "list_repos", boom)
+    res = w.tick(make_cfg())
+    assert (res["repos"], res["failed"]) == (1, 1) and res["skipped"] == ["acme"]
+
+
+def test_dry_run_returns_the_would_send_list_and_writes_nothing(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    res = w.tick(make_cfg(enabled=False), dry_run=True)
+    assert w.sent == [] and not w.path.exists()
+    assert res["sent"][0]["to"] == "sess/agent-a" and "#1" in res["sent"][0]["text"]
+
+
+def test_dry_run_ignores_the_interval_gate(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    cfg = make_cfg()
+    w.tick(cfg)
+    assert w.tick(cfg, NOW + 60, dry_run=True)["repos"] == 1
+
+
+def test_the_state_keeps_the_orphan_count_per_repo(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": []})
+    monkeypatch.setattr(rh, "collect", lambda run, full, d, o, now: rh.Repo(full, "main", True, branches=[
+        rh.Branch("main", False, now), rh.Branch("old", False, now - 40 * 24 * H)]))
+    w.tick(make_cfg())
+    assert w.state()["orphans"] == {"acme/widgets": 1}
+
+
+def test_the_default_state_path_is_next_to_the_compact_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert rh.state_path() == compact.root() / "repo-hygiene.json"
+
+
+def test_the_daemon_runs_the_tick_and_logs_its_failure():
+    assert "repo_hygiene_error" in compact.TICK_ERRORS
+    text = open(compact.__file__, encoding="utf-8").read()
+    assert "repohygiene.tick(cfg, now)" in text
+
+
+@pytest.mark.parametrize("bad", [None, "x"])
+def test_load_state_ignores_garbage(tmp_path, bad):
+    p = tmp_path / "s.json"
+    if bad:
+        p.write_text(bad)
+    assert rh.load_state(p) == {}

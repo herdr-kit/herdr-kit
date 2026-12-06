@@ -105,7 +105,7 @@ DAEMON_WIDE = frozenset({"halted", "resumed", "watchdog_alarm", "watchdog_ok", "
 # Error lines of a tick step: with a subject key they name a watch, a rules repository or an agent (and carry the pool
 # since 0.62.2); without one the whole step failed and the line is the daemon's own.
 SUBJECT_KEYS = ("watch", "repo", "agent")
-TICK_ERRORS = frozenset({"watch_error", "rules_error", "idle_watch_error"})
+TICK_ERRORS = frozenset({"watch_error", "rules_error", "idle_watch_error", "repo_hygiene_error"})
 
 
 # The reasons of an old watchdog line (0.62.1 and earlier wrote no `pool` on them) that quote a project name, a path or
@@ -661,6 +661,11 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
             idlewatch.tick(cfg, now)
         except Exception as e:    # noqa: BLE001 - the idle watchdog must never stop the compact tick
             log({"at": iso(now), "action": "idle_watch_error", "error": str(e)[:300]})
+        try:     # the repository hygiene watch: stale PRs and branches of the configured organisations (every_minutes)
+            from . import repohygiene
+            repohygiene.tick(cfg, now)
+        except Exception as e:    # noqa: BLE001 - the hygiene watch must never stop the compact tick
+            log({"at": iso(now), "action": "repo_hygiene_error", "error": str(e)[:300]})
     if managed and rules_live and now - _rules_guards_at[0] >= 300:
         _rules_guards_at[0] = now
         try:     # sessions on older guards: restarted when idle, told when busy

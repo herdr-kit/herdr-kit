@@ -22,15 +22,18 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from . import config as config_mod, idlewatch
+from . import config as config_mod, idlewatch, inbox, pools as pools_mod
+from .compact import iso, log, root, write_atomic
 
 DAY_H = 24.0
 DEAD_BRANCH_HOURS = 24.0
 MAX_NAMES = 10          # names listed in one alarm line, then "+N more"
+SENDER = "herdr-kit repo hygiene"
 GH_TIMEOUT = 30         # seconds per gh call
 CLOSED_LIMIT = 200      # closed and merged PRs read per repository
 CHECK_BATCH = 20        # open PRs whose checks are asked in one GraphQL request
@@ -387,3 +390,156 @@ def owner_of(cfg, full, origins):
         if fnmatch.fnmatchcase(full, o["repo"]):
             return o["agent"]
     return origins.get(full)
+
+
+# --- the tick ---------------------------------------------------------------------------------------------------------
+
+def state_path():
+    return root() / "repo-hygiene.json"
+
+
+def load_state(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def mail(to, body, wake):
+    inbox.send(to, body, sender=SENDER, wake=wake, system=True, lang=inbox.language())
+
+
+def _walled(cfg, session, hq, now, owner):
+    """True when the copy to `hq` would cross a pool wall from the owner's session: one `repo_hygiene_wall` line is logged."""
+    why = pools_mod.crossing(cfg, session, hq[0], "repo hygiene notify")
+    if why:
+        log({"at": iso(now), "session": session, "agent": owner, "to": f"{hq[0]}/{hq[1]['name']}",
+             "action": "repo_hygiene_wall", "reason": why})
+    return bool(why)
+
+
+def _read_repos(cfg, st, run, now, out):
+    """([(repo, Repo)] of the repositories that could be read, set of org names that could not be listed, set of repos
+    that could not be read). Fills the counters of `out`."""
+    facts, bad_orgs, bad_repos = [], set(), set()
+    for org in st["orgs"]:
+        try:
+            listed = list_repos(run, org, st["skip_repos"])
+        except GhError as err:
+            out["repos"] += 1
+            out["failed"] += 1
+            out["skipped"].append(org)
+            bad_orgs.add(org)
+            log({"at": iso(now), "action": "repo_hygiene_unreadable", "repo": org, "error": str(err)[:300]})
+            continue
+        for r in listed:
+            full = f"{org}/{r['name']}"
+            out["repos"] += 1
+            try:
+                facts.append(collect(run, full, (r.get("defaultBranchRef") or {}).get("name") or "main",
+                                     r.get("deleteBranchOnMerge"), now))
+            except Exception as err:     # noqa: BLE001 - one repository's problem never stops the others
+                out["failed"] += 1
+                out["skipped"].append(full)
+                bad_repos.add(full)
+                log({"at": iso(now), "action": "repo_hygiene_unreadable", "repo": full, "error": str(err)[:300]})
+    return facts, bad_orgs, bad_repos
+
+
+def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, force=False):
+    """One pass over the repositories of `[repo_hygiene] orgs`. Returns {"repos", "failed", "sent": [{"to", "kinds",
+    "items", "text", ...}], "skipped": [repositories or organisations gh could not read]}. It runs only when
+    `every_minutes` have passed since the last run, and sends nothing while `enabled` is false. With `dry_run` it
+    ignores both, sends nothing and writes no state: `sent` lists what would go out. `force` (a person's `hk
+    repo-hygiene run`) ignores the interval only."""
+    st = cfg.repo_hygiene
+    out = {"repos": 0, "failed": 0, "sent": [], "skipped": []}
+    if not st["orgs"] or not (st["enabled"] or dry_run):
+        return out
+    now = time.time() if now is None else now
+    path = path or state_path()
+    state = load_state(path)
+    last = state.get("last_run")
+    if not (dry_run or force) and isinstance(last, (int, float)) and now - last < st["every_minutes"] * 60:
+        return out
+    run = run or default_runner()
+    send = send or mail
+    facts, bad_orgs, bad_repos = _read_repos(cfg, st, run, now, out)
+
+    def unread(full):
+        return full in bad_repos or full.split("/")[0] in bad_orgs
+
+    current, orphans = {}, {k: v for k, v in (state.get("orphans") or {}).items() if unread(k)}
+    for repo in facts:
+        orphans[repo.full] = len(orphan_branches(repo, now))
+        for item in evaluate(repo, now, st):
+            current[f"{item.kind}|{item.repo}"] = item
+    old = {k: v for k, v in (state.get("sent") or {}).items() if isinstance(v, (int, float))}
+    new_sent = {k: v for k, v in old.items() if k in current or unread(k.split("|", 1)[-1])}
+    due = [i for k, i in sorted(current.items()) if not (k in old and now - old[k] < st["dedup_hours"] * 3600)]
+    blind = out["repos"] > 0 and out["failed"] * 2 > out["repos"]
+    blind_at = state.get("blind") if blind else None
+    blind_due = blind and not (isinstance(blind_at, (int, float)) and now - blind_at < st["dedup_hours"] * 3600)
+    found = {}
+    if due or blind_due:
+        found = (agents or (lambda: idlewatch.running_agents(cfg)))()
+    hq = found.get(st["notify"]) if st["notify"] else None
+    if due:
+        origins = project_origins(cfg)
+        groups = {}
+        for item in due:
+            groups.setdefault(owner_of(cfg, item.repo, origins), []).append(item)
+        for owner in sorted(groups, key=lambda o: (o is None, o or "")):
+            _deliver(cfg, st, owner, groups[owner], found, hq, now, send, dry_run, out, new_sent)
+    if blind:
+        if blind_due:
+            text = (f"repo-hygiene: blind, {out['failed']} of {out['repos']} repos could not be read "
+                    "(gh missing, no access or a timeout): nothing is being checked")
+            if hq:
+                to = f"{hq[0]}/{hq[1]['name']}"
+                try:
+                    if not dry_run:
+                        send(to, text, False)
+                    out["sent"].append({"to": to, "kinds": ["blind"], "items": out["failed"], "text": text})
+                    blind_at = now
+                except Exception as err:     # noqa: BLE001 - tried again at the next tick
+                    log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": to, "error": str(err)[:300]})
+    if dry_run:
+        return out
+    prev_ok = state.get("last_ok")
+    write_atomic(path, json.dumps({
+        "last_run": now, "last_ok": now if not blind else prev_ok, "repos": out["repos"], "failed": out["failed"],
+        "sent": new_sent, "orphans": orphans, **({"blind": blind_at} if blind and blind_at is not None else {})}))
+    return out
+
+
+def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent):
+    """One message for one owner: to the owner when it runs, else to `notify` alone; a copy to `notify` otherwise."""
+    here = found.get(owner) if owner else None
+    note = "" if here else (f" (owner not running: {owner})" if owner else " (no owner)")
+    head = f"repo-hygiene: {len(items)} alarm line(s) for {owner or 'nobody'}{note}"
+    body = "\n".join([head, *[f"- {i.text}" for i in items]])
+    target = here or hq
+    if target is None:
+        out.setdefault("undelivered", []).append(owner)
+        return
+    to = f"{target[0]}/{target[1]['name']}"
+    try:
+        if not dry_run:
+            send(to, f"[wake:ALARM] {body}", True)
+    except Exception as err:     # noqa: BLE001 - not recorded, so the next tick sends it again
+        log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": to, "error": str(err)[:300]})
+        return
+    kinds = sorted({i.kind for i in items})
+    out["sent"].append({"to": to, "owner": owner, "kinds": kinds, "items": len(items), "text": f"[wake:ALARM] {body}"})
+    log({"at": iso(now), "action": "repo_hygiene_sent" if not dry_run else "repo_hygiene_dry_run", "to": to,
+         "kinds": kinds, "items": len(items)})
+    for i in items:
+        new_sent[f"{i.kind}|{i.repo}"] = now
+    if here and hq and hq != here and not dry_run and not _walled(cfg, here[0], hq, now, owner):
+        try:
+            send(f"{hq[0]}/{hq[1]['name']}", body, False)
+        except Exception:     # noqa: BLE001, S110 - the copy is a courtesy
+            pass
+
