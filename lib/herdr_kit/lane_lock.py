@@ -260,7 +260,11 @@ def kill_group_or_pid(pid, pgid, sig, kill=os.kill, err=None):
 
 
 def _take_reclaim_mutex(path, clock):
-    """The reclaim mutex is a directory; one older than the grace is a crashed reclaimer's and is removed."""
+    """The reclaim mutex is a directory; one older than the grace is a crashed reclaimer's and is removed.
+
+    Removing a stale mutex is a stat followed by an rmdir, so it can remove a mutex that another process has just
+    re-made. That is harmless: the grace (30 s) is far longer than the time anyone keeps the mutex (a few
+    milliseconds), so only a mutex whose owner crashed is ever old enough to be judged stale."""
     for _ in range(2):
         try:
             os.mkdir(path)
@@ -678,7 +682,7 @@ def _queue_line(lock_dir, lane, light_slots):
 
 def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=None, poll_s=POLL_S, report_s=REPORT_S,
         sleep=time.sleep, clock=time.time, kill_grace_s=KILL_GRACE_S, lane="heavy", light_slots=2, light_held_env=(),
-        priority_prefixes=("promote:",), yield_max_min=45):
+        priority_prefixes=("promote:",), yield_max_min=45, release_wait_s=RECLAIM_WAIT_S):
     """Run `argv` while holding the heavy lane (`lane="light"`: one of `light_slots` light slots); returns the exit
     status of `hk lanes run`: the command's, 2 when the lane did not run (timeout, unusable lock_dir), 127 when the
     command did not start, 130 on a signal. A heavy waiter whose label starts with a priority prefix registers a
@@ -744,7 +748,13 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
                         _say(err, f"previous holder pid {last_owner.get('pid')} owner "
                                   f"'{last_owner.get('owner') or 'unknown'}' is no longer holding the lock")
                     last_owner = current
-                acquired = attempt()
+                if old:      # a signal that arrives while the lock is being taken waits until `acquired` is set
+                    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+                try:
+                    acquired = attempt()
+                finally:
+                    if old:
+                        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
                 if acquired:
                     break
             now = clock()
@@ -804,8 +814,11 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
             signal.signal(s, h)
         if marker_ours:
             clear_marker(lock_dir, pid)
-        if acquired:
-            release(acquired, pid)
+        if acquired and not release(acquired, pid, wait_s=release_wait_s):
+            holder = read_owner(acquired)
+            if holder and holder.get("pid") == pid:
+                _say(err, "could not remove the lock directory (the reclaim mutex stayed busy); the next waiter "
+                          "takes it")
     run_ms = (clock() - started) * 1000
     stall_ms = (started - queued_at) * 1000
     logged = append_audit(lock_dir, format_stall_record(at=iso_now(clock), owner=label, stall_ms=stall_ms,
