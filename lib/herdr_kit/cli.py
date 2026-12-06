@@ -1001,13 +1001,16 @@ def cmd_lanes(a):
     lock_dir = cfg.lanes["lock_dir"]
     if a.action == "status":
         print(lanes.status(cfg, run_ps=lanes.run_ps))
-        print("\n".join(lane_lock.status_lines(lock_dir)))
+        print("\n".join(lane_lock.status_lines(lock_dir, cfg.lanes["light_slots"])))
     elif a.action == "release":
         n = lanes.release_all(cfg, run_ps=lanes.run_ps, setprio=lanes.os.setpriority)
         print(f"released {n} lane process(es) from background")
     elif a.action == "abort":
         label = a.as_label or lane_lock.owner_label(os.getpid(), os.environ, cfg.lanes["owner_env"])
-        ok, message = lane_lock.abort(lock_dir, label)
+        if a.lane == "light":
+            ok, message = lane_lock.abort_light(lock_dir, label, cfg.lanes["light_slots"])
+        else:
+            ok, message = lane_lock.abort(lock_dir, label)
         print(message, file=sys.stdout if ok else sys.stderr)
         sys.exit(0 if ok else 1)
     else:
@@ -1023,7 +1026,10 @@ def cmd_lanes(a):
             env[lane_lock.OWNER_ENV] = a.owner
         label = lane_lock.owner_label(os.getpid(), env, cfg.lanes["owner_env"])
         sys.exit(lane_lock.run(command, lock_dir=lock_dir, label=label, timeout_min=a.timeout_min,
-                               held_env=cfg.lanes["held_env"], env=env))
+                               held_env=cfg.lanes["held_env"], env=env, lane=a.lane,
+                               light_slots=cfg.lanes["light_slots"], light_held_env=cfg.lanes["light_held_env"],
+                               priority_prefixes=cfg.lanes["priority_prefixes"],
+                               yield_max_min=cfg.lanes["priority_yield_max_min"]))
 
 
 def cmd_watch(a):
@@ -2160,6 +2166,8 @@ def build_parser():
     p.add_argument("--owner", help="run: the label of this lane (default $HK_LANE_OWNER, or unknown-<pid>)")
     p.add_argument("--timeout-min", type=float, default=120.0, help="run: give up queueing after N minutes (exit 2)")
     p.add_argument("--as", dest="as_label", help="abort: the label of the holder to stop (default: your own label)")
+    p.add_argument("--lane", choices=["heavy", "light"], default="heavy",
+                   help="run, abort: the exclusive lane (default) or one slot of the light lane")
     p = sub.add_parser("improve", help="HQ's ledger of improvements: `add` one with its evidence, `close` it as done or "
                                        "dropped, `list` the open ones and this week's")
     p.add_argument("action", choices=["add", "list", "close"])

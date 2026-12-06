@@ -304,10 +304,63 @@ def test_stall_record_format():
 
 def test_status_lines_free_and_held(lock_dir, tmp_path):
     free = ll.status_lines(lock_dir)
-    assert free[0] == f"heavy lane: free ({lock_dir})" and free[-1] == "exclusive: free; light: 0/0"
+    assert free[0] == f"heavy lane: free ({lock_dir})" and free[-1] == "exclusive: free; light: 0/2"
     hold(lock_dir, os.getpid(), tmp_path / "gone", label="alice", childPid=900, pgid=900)
     held = ll.status_lines(lock_dir)
     text = "\n".join(held)
-    assert held[-1] == "exclusive: HELD; light: 0/0"
+    assert held[-1] == "exclusive: HELD; light: 0/2"
     assert "held by 'alice'" in text and f"pid {os.getpid()}" in text and "MISSING (was:" in text and "sleep 9" in text
     assert json.dumps(held)      # plain strings
+
+
+# --- stage 2: abort of light slots, status of slots and the priority marker -----------------------------------------
+
+def light_hold(lock_dir, label, pid=None, child=None):
+    pid = os.getpid() if pid is None else pid
+    slot = ll.try_acquire_light(lock_dir, 2, pid=pid, cwd="/", argv=["work", label], owner=label, err=io.StringIO())
+    if child:
+        assert ll.attach_child(ll.light_lane(lock_dir, slot), pid, child, child)
+    return slot
+
+
+def test_abort_light_kills_only_own_slots(lock_dir):
+    light_hold(lock_dir, "a", child=111)
+    light_hold(lock_dir, "b", child=222)
+    calls = []
+    ok, message = ll.abort_light(lock_dir, "a", 2, kill=lambda pid, sig: calls.append((pid, sig)),
+                                 caller=lambda: {"pid": 1, "ppid": 1, "ppid_cmd": "x", "cwd": "/", "argv": ["x"]})
+    assert ok and "ABORTED" in message and "light slot 0" in message
+    assert (-111, signal.SIGKILL) in calls and all(abs(p) != 222 for p, _ in calls)
+    assert not os.path.exists(ll.light_lane(lock_dir, 0).lock) and os.path.isdir(ll.light_lane(lock_dir, 1).lock)
+    log = open(ll.audit_path(lock_dir)).read()
+    assert "event=ABORTED" in log and "lane=light" in log
+
+
+def test_abort_light_refuses_another_label(lock_dir):
+    light_hold(lock_dir, "a")
+    calls = []
+    ok, message = ll.abort_light(lock_dir, "z", 2, kill=lambda pid, sig: calls.append(pid))
+    assert not ok and "ABORT REFUSED" in message and "'a'" in message and "light slot 0" in message
+    assert calls == [] and os.path.isdir(ll.light_lane(lock_dir, 0).lock)
+
+
+def test_abort_light_nothing_held(lock_dir):
+    ok, message = ll.abort_light(lock_dir, "a", 2)
+    assert ok and "nothing to abort" in message
+
+
+def test_status_lists_slots_and_marker_and_ends_with_counts(lock_dir):
+    light_hold(lock_dir, "a")
+    ll.register_marker(lock_dir, os.getpid(), "promote:q")
+    lines = ll.status_lines(lock_dir)
+    text = "\n".join(lines)
+    assert "light slot 0: held by pid" in text and "owner 'a'" in text and "priority waiter: 'promote:q'" in text
+    assert lines[0] == f"heavy lane: free ({lock_dir})" and lines[-1] == "exclusive: free; light: 1/2"
+    assert ll.status_lines(lock_dir, 3)[-1] == "exclusive: free; light: 1/3"
+
+
+def test_status_dead_slot_and_dead_marker_do_not_count(lock_dir):
+    light_hold(lock_dir, "a", pid=dead_pid())
+    ll.register_marker(lock_dir, dead_pid(), "promote:q")
+    lines = ll.status_lines(lock_dir)
+    assert lines[-1] == "exclusive: free; light: 0/2" and "priority waiter" not in "\n".join(lines)
