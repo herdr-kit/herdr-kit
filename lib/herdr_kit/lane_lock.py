@@ -21,9 +21,12 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 LOCK_NAME = "heavy-lane.lock"
+LIGHT_DIR = "heavy-lane.light"
+LIGHT_HELD_ENV = "HK_LANE_LIGHT_HELD"
 RECLAIM_NAME = "heavy-lane.reclaim"
 RECLAIM_WAIT_S = 3.0
 OWNER_FILE = "owner.json"
@@ -39,12 +42,38 @@ KILL_GRACE_S = 10.0       # a forwarded signal gets this long before the group i
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
+@dataclass(frozen=True)
+class Lane:
+    """One lock directory and what belongs to it: `lock` is the directory made with `mkdir`, `mutex` its reclaim
+    mutex, `root` the lock_dir (where the audit log lives). `kind` is "heavy" (the exclusive lock) or "light" (one
+    slot of the light lane, `slot` its number)."""
+    lock: str
+    mutex: str
+    root: str
+    kind: str = "heavy"
+    slot: "int | None" = None
+
+
+def heavy_lane(lock_dir):
+    return Lane(os.path.join(lock_dir, LOCK_NAME), os.path.join(lock_dir, RECLAIM_NAME), lock_dir)
+
+
+def light_lane(lock_dir, slot):
+    base = os.path.join(lock_dir, LIGHT_DIR)
+    return Lane(os.path.join(base, f"slot-{slot}"), os.path.join(base, f"slot-{slot}.reclaim"), lock_dir, "light", slot)
+
+
+def _lane(lane_or_dir):
+    """Every primitive takes a lock_dir (the exclusive lane, as in stage 1) or a Lane."""
+    return lane_or_dir if isinstance(lane_or_dir, Lane) else heavy_lane(lane_or_dir)
+
+
 def lock_path(lock_dir):
     return os.path.join(lock_dir, LOCK_NAME)
 
 
 def audit_path(lock_dir):
-    return os.path.join(lock_dir, AUDIT_FILE)
+    return os.path.join(_lane(lock_dir).root, AUDIT_FILE)
 
 
 def iso_now(clock=time.time):
@@ -54,7 +83,7 @@ def iso_now(clock=time.time):
 def read_owner(lock_dir):
     """The holder's owner.json as a dict; None when it is missing, half-written or not an object."""
     try:
-        with open(os.path.join(lock_path(lock_dir), OWNER_FILE), encoding="utf-8") as f:
+        with open(os.path.join(_lane(lock_dir).lock, OWNER_FILE), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return None
@@ -63,7 +92,10 @@ def read_owner(lock_dir):
 
 def write_owner(lock_dir, owner):
     """Atomic: a reader sees the old bytes or the new ones, never a prefix."""
-    target = os.path.join(lock_path(lock_dir), OWNER_FILE)
+    lane = _lane(lock_dir)
+    if lane.slot is not None:
+        owner = {**owner, "slot": lane.slot}
+    target = os.path.join(lane.lock, OWNER_FILE)
     tmp = f"{target}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(owner, f)
@@ -166,7 +198,7 @@ def _q(value):
 def append_audit(lock_dir, line):
     """One line to the audit log; False (never raises) when it cannot be written."""
     try:
-        os.makedirs(lock_dir, exist_ok=True)
+        os.makedirs(_lane(lock_dir).root, exist_ok=True)
         with open(audit_path(lock_dir), "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except OSError:
@@ -174,11 +206,11 @@ def append_audit(lock_dir, line):
     return True
 
 
-def format_kill_record(*, at, event, signal_name, reason, caller, target):
+def format_kill_record(*, at, event, signal_name, reason, caller, target, lane="heavy"):
     parts = [f"{at} event={event} signal={signal_name}"]
     if reason:
         parts.append(f"reason={reason}")
-    parts.append("lane=heavy")
+    parts.append(f"lane={lane}")
     if caller:
         parts += [f"caller_pid={caller['pid']} caller_ppid={caller['ppid']} caller_ppid_cmd={_q(caller['ppid_cmd'])}",
                   f"caller_cwd={_q(caller['cwd'])} caller_argv={_q(caller['argv'])}"]
@@ -197,7 +229,8 @@ def audit_kill(lock_dir, *, event, signal_name, reason, target, caller=caller_id
     err = err or sys.stderr
     try:
         line = format_kill_record(at=iso_now(clock), event=event, signal_name=signal_name, reason=reason,
-                                  caller=caller() if with_caller else None, target=target)
+                                  caller=caller() if with_caller else None, target=target,
+                                  lane=_lane(lock_dir).kind)
     except Exception as e:    # noqa: BLE001 - the audit must never be the reason a kill does not happen
         _say(err, f"{event} audit line could not be built ({e}) — proceeding")
         return False
@@ -247,7 +280,7 @@ def _verdict(lock_dir, *, cwd_missing, holder_alive, clock):
     existing = read_owner(lock_dir)
     if existing is None:
         try:
-            age = clock() - os.stat(lock_path(lock_dir)).st_mtime
+            age = clock() - os.stat(_lane(lock_dir).lock).st_mtime
         except FileNotFoundError:
             return "gone", None
         except OSError:
@@ -269,8 +302,8 @@ def try_acquire(lock_dir, *, pid, cwd, argv, owner, cwd_missing=cwd_missing, kil
     crash between mkdir and the owner write. Reclaiming runs under its own mutex and judges the holder again under
     it, so a reclaimer that looked at the old holder never removes the fresh lock another waiter made since."""
     err = err or sys.stderr
-    os.makedirs(lock_dir, exist_ok=True)
-    lock = lock_path(lock_dir)
+    lock = _lane(lock_dir).lock
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
     try:
         os.mkdir(lock)
     except FileExistsError:
@@ -287,7 +320,7 @@ def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before
     if _verdict(lock_dir, **judge) is None:
         return False
     before_reclaim()
-    mutex = os.path.join(lock_dir, RECLAIM_NAME)
+    mutex = _lane(lock_dir).mutex
     if not _take_reclaim_mutex(mutex, clock):
         return False
     try:
@@ -297,9 +330,10 @@ def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before
         reason, existing = verdict
         if existing is not None:
             _reap(lock_dir, reason, existing, kill=kill, caller=caller, clock=clock, err=err)
-        shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+        lock = _lane(lock_dir).lock
+        shutil.rmtree(lock, ignore_errors=True)
         try:
-            os.mkdir(lock_path(lock_dir))
+            os.mkdir(lock)
         except FileExistsError:
             return False
         return True
@@ -324,6 +358,24 @@ def _reap(lock_dir, reason, existing, *, kill, caller, clock, err):
                    clock=clock, err=err)
 
 
+def try_acquire_light(lock_dir, slots, *, pid, cwd, argv, owner, **kw):
+    """One attempt over the light lane: the first of the slots `0..slots-1` that could be taken (its number), None when
+    every slot has a live holder. Each slot is its own lock, reclaimed by the rules of `try_acquire`."""
+    for slot in range(slots):
+        if try_acquire(light_lane(lock_dir, slot), pid=pid, cwd=cwd, argv=argv, owner=owner, **kw):
+            return slot
+    return None
+
+
+def light_owners(lock_dir, slots, *, alive=holder_alive):
+    """Per slot its owner.json, None where the slot is free or its holder is gone (the next waiter reaps it)."""
+    owners = []
+    for slot in range(slots):
+        owner = read_owner(light_lane(lock_dir, slot))
+        owners.append(owner if owner and alive(owner) else None)
+    return owners
+
+
 def attach_child(lock_dir, pid, child_pid, pgid):
     """Record the command's pid and process group, so the governor and `abort` reach the whole tree. False when the
     lock no longer names `pid` (it was reaped): a stale owner file is never resurrected."""
@@ -338,9 +390,10 @@ def _remove_if_still(lock_dir, same, *, clock=time.time, wait_s=RECLAIM_WAIT_S):
     """Remove the lock directory under the reclaim mutex, and only while `same(owner)` holds for the owner read under
     it (no owner file counts as not the caller's). False when the mutex stayed busy or the lock is not the caller's
     any more: a dead holder's lock is then reaped by the next waiter, which is safe; a live one is never removed."""
-    if not os.path.isdir(lock_path(lock_dir)):
+    lane = _lane(lock_dir)
+    if not os.path.isdir(lane.lock):
         return True
-    mutex = os.path.join(lock_dir, RECLAIM_NAME)
+    mutex = lane.mutex
     deadline = time.monotonic() + wait_s
     while not _take_reclaim_mutex(mutex, clock):
         if time.monotonic() >= deadline:
@@ -350,7 +403,7 @@ def _remove_if_still(lock_dir, same, *, clock=time.time, wait_s=RECLAIM_WAIT_S):
         owner = read_owner(lock_dir)
         if not owner or not same(owner):
             return False
-        shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+        shutil.rmtree(lane.lock, ignore_errors=True)
         return True
     finally:
         try:

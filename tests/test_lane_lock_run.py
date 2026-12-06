@@ -142,7 +142,7 @@ def test_reentrant_run_does_not_queue(lock_dir, tmp_path):
 def test_stale_inherited_held_env_still_queues(lock_dir, tmp_path):
     holder = live_holder(lock_dir, tmp_path)
     try:
-        rc, err = run(lock_dir, [PY, "-c", "pass"], env={ll.HELD_ENV: "999999"}, timeout_min=0.002)
+        rc, err = run(lock_dir, [PY, "-c", "pass"], env={ll.HELD_ENV: "999999"}, timeout_min=0.03)
         assert rc == 2 and "QUEUED" in err
     finally:
         holder.kill()
