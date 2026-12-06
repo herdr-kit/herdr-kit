@@ -62,6 +62,11 @@ def test_run_without_command_exits_2(hk):
     assert "nothing to run" in got.stderr and "Traceback" not in got.stderr
 
 
+def test_words_before_the_double_dash_are_not_a_command(hk):
+    got = hk("lanes", "run", "echo", "hi")
+    assert got.returncode == 2 and "after `--`" in got.stderr
+
+
 def test_run_rejects_a_bad_timeout_and_owner(hk):
     assert "--timeout-min must be" in hk("lanes", "run", "--timeout-min", "0", "--", "true").stderr
     assert "--owner needs a label" in hk("lanes", "run", "--owner", " ", "--", "true").stderr
