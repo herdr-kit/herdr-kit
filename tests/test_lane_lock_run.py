@@ -28,6 +28,8 @@ def lock_dir(tmp_path):
 def run(lock_dir, argv, label="t", **kw):
     err = io.StringIO()
     kw.setdefault("poll_s", 0.05)
+    if "env" in kw:                  # the command inherits it whole: keep PATH and the loader's variables of the runner
+        kw["env"] = {**os.environ, **kw["env"]}
     rc = ll.run(argv, lock_dir=lock_dir, label=label, err=err, **kw)
     return rc, err.getvalue()
 
@@ -202,8 +204,7 @@ def test_sigterm_while_queued_leaves_the_other_holder_alone(lock_dir, tmp_path):
     holder = live_holder(lock_dir, tmp_path)
     try:
         drv = driver(tmp_path, lock_dir, [PY, "-c", "pass"])
-        assert wait_for(lambda: Path(ll.audit_path(lock_dir)).exists() or drv.poll() is None)
-        time.sleep(0.5)
+        assert "QUEUED" in drv.stderr.readline()      # the handlers are installed before the queue line is printed
         drv.send_signal(signal.SIGTERM)
         assert drv.wait(timeout=15) == 130
         assert "WITHOUT touching" in drv.stderr.read()
