@@ -5,6 +5,32 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.67.0
+
+`hk lanes run` holds the machine's exclusive heavy lane while a command runs, so any project can reserve it. Additive:
+a new command, three new `[lanes]` keys and a new default for one.
+
+- Lock: `hk lanes run [--owner LABEL] [--timeout-min N] -- COMMAND` queues behind the current holder, runs COMMAND in
+  a process group of its own while it holds the lane, and releases it when the command ends; `hk lanes abort [--as
+  LABEL]` stops your own holder; `hk lanes status` now shows the holder below the governor's table and ends with
+  `exclusive: HELD|free; light: 0/0`. The lock works on macOS and Linux and whether or not `[lanes] enabled` is on.
+  A holder whose process is gone, or whose working directory was removed, is reaped by the next waiter; every abort,
+  reap and signal is written to `<lock_dir>/lane-audit.log` before the first signal is sent. See "Heavy-lane lock" in
+  `docs/reference/watches-and-watchdogs.md`.
+- Config: `[lanes] lock_dir` (default `~/.local/state/herdr-kit/lanes`), `held_env` and `owner_env` (names of
+  environment variables). `[lanes] protect` now defaults to the lock's `owner.json` in `lock_dir` instead of nothing,
+  so a governor that is on protects the holder of `hk lanes run` without a second setting; an explicit `protect`,
+  including an empty one, keeps its meaning.
+- Doctor: a `lane_lock` row appears once `lock_dir` exists, and warns about a directory that is not writable or a
+  holder that is gone.
+- Not in this release: the light lane, the priority queue and the resource gates.
+- Rollback: stop using `hk lanes run`; the new keys may stay. The daemon, if you run it: `hk compact install --release
+  v0.66.9` (an install from archives: `hk compact install --release-file` with the 0.66.9 archive, and its
+  `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false`
+  under `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.66.9` (with
+  `HERDR_KIT_DIR`, that folder). The command of an unpacked archive: run `sh <0.66.9 folder>/install.sh --in-place`
+  from a terminal.
+
 ## 0.66.9
 
 `hk doctor --fix` now makes the `hk` link in a shell that read the rc file. No config key, CLI option or state file
