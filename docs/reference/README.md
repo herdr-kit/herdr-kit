@@ -92,6 +92,7 @@ These pages hold the manual that used to be the README: every command, setting a
 
 - [Watches](watches-and-watchdogs.md#watches)
 - [Idle watchdog](watches-and-watchdogs.md#idle-watchdog)
+- [Repo hygiene](watches-and-watchdogs.md#repo-hygiene)
 - [Session crons after a compact](watches-and-watchdogs.md#session-crons-after-a-compact)
 - [Lane governor](watches-and-watchdogs.md#lane-governor)
 - [Heavy-lane lock](watches-and-watchdogs.md#heavy-lane-lock)

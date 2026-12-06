@@ -89,6 +89,61 @@ wakes without a PR or a long stretch of work in between, `notify` gets the ALARM
 it works for `idle_minutes` or opens a PR. A wake that cannot be sent counts as a failed wake. `hk doctor` warns about a
 configured agent that is not running. With several pools, `notify = "hq"` means the coordinator of the idle agent's own pool (`hq-<pool>`); a pool without a running coordinator gets no copy and the log has `idle_watch_wall`. Every wake and alarm is in `hk compact log`.
 
+## Repo hygiene
+
+Pull requests and branches pile up unnoticed, and a cron inside an agent session dies with the session. `[repo_hygiene]`
+runs in the compact daemon instead: every `every_minutes` it walks the non-archived repositories of the configured
+organisations and tells the agent that owns each repository, with a copy to `notify`. It only reads GitHub (`gh repo
+list`, `gh pr list`, `gh api` queries): it never closes, deletes or merges anything, the owner decides.
+
+```toml
+[repo_hygiene]
+enabled = false           # default false; nothing is checked while it is off or `orgs` is empty
+every_minutes = 120
+orgs = ["acme"]           # GitHub organisations or users to walk
+notify = "hq"             # gets a copy of every alarm, without a wake; "" = nobody
+pr_open_hours = 48        # a PR open this long is reported
+red_check_hours = 24      # a required check red this long is reported
+bot_duplicates = 2        # open PRs of one bot with the same title prefix that count as duplicates
+dedup_hours = 24          # the same alarm is held back this long
+skip_repos = ["acme/archive-*"]   # "org/repo" patterns that are not checked
+
+[[repo_hygiene.owner]]    # the first match wins; patterns are fnmatch on "org/repo"
+repo = "acme/widgets"
+agent = "agent-a"
+[[repo_hygiene.owner]]
+repo = "acme/*"
+agent = "agent-b"
+```
+
+The alarms, each line ending with what to do about it:
+
+| Kind | When |
+| --- | --- |
+| `stale-pr` | an open PR older than `pr_open_hours` |
+| `stale-draft` | the same for a draft PR, counted apart and marked `draft`, never skipped |
+| `bot-duplicates` | at least `bot_duplicates` open PRs of one bot login whose titles share a prefix (commit hashes and version numbers removed) |
+| `red-check` | a required check on an open PR red for more than `red_check_hours`; when the repository cannot say which checks are required, every failing check counts and the line says `(required unknown)` |
+| `dead-branch` | a branch whose PR closed at least 24 h ago and that has no open PR; never the default or a protected branch |
+| `no-delete-on-merge` | the repository has no `delete_branch_on_merge` (automatic branch deletion) |
+
+The owner of a repository is the first `[[repo_hygiene.owner]]` that matches, else the first agent of the project whose
+folder's `origin` is that repository. Alarms are batched: one message per owner per tick, one block per repository and
+kind, at most 10 names in a block and then `+N more`. The first line is `[wake:ALARM] repo-hygiene: ...`; the copy to
+`notify` is the same text without the wake. A repository nobody owns, or whose owner is not running, goes to `notify`
+alone, marked `no owner` or `owner not running`. The same `kind|repository` alarm is sent at most once per `dedup_hours`;
+when its condition clears it is forgotten and alarms again if it returns, and a message that could not be sent is not
+recorded. A repository `gh` cannot read (no access, a timeout) is skipped and counted; when more than half of them fail,
+`notify` gets one `repo-hygiene: blind` line per `dedup_hours`. State: `repo-hygiene.json` next to the compact log.
+
+- `hk repo-hygiene run --dry-run`: one pass now, prints the alarms, sends nothing, writes no state; it works while
+  `enabled = false`, so look at the first list before switching the watch on (the first real run alarms for everything
+  that exists today). `hk repo-hygiene run` makes a real pass (exit 2 while `enabled = false`).
+- `hk repo-hygiene status [--json]`: last run, repositories seen and failed, alarms of the last 24 h, and per repository
+  the count of branches that have no PR and whose last commit is older than 30 days (no alarm, it only makes them visible).
+- `hk doctor` has a `repo_hygiene` row once it is on: it warns when `orgs` is empty, when there was no successful run
+  in three intervals, and for an `owner` agent that is not a known agent.
+
 ## Session crons after a compact
 
 Claude Code keeps session crons in the process, so a compact, a restart or a profile change leaves an agent without any
