@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+# Pre-push hook: refuses a push that would publish an address other than a GitHub noreply address
+# (scripts/check-identity.sh). Enable it once per clone: git config core.hooksPath scripts/githooks
+exec sh "$(dirname "$0")/../check-identity.sh" pre-push "$@"

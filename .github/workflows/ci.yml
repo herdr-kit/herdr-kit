@@ -20,7 +20,7 @@ permissions:
 jobs:
   # Every job runs on the runner label in the repository or organisation variable CI_RUNNER (a self-hosted pool),
   # or on a hosted Ubuntu runner when the variable is not set. Branch protection requires `test` on every Python
-  # version below, `e2e` and `dco` (dco.yml). There is no macOS job: macOS is tested by running the suite on a Mac
+  # version below, `e2e`, `dco` (dco.yml) and `identity`. There is no macOS job: macOS is tested by running the suite on a Mac
   # before the pull request (CONTRIBUTING.md).
   test:
     strategy:
@@ -64,7 +64,7 @@ jobs:
           add_shims_to_path: false
           export_path: false
       - name: shellcheck
-        run: mise exec shellcheck -- shellcheck install.sh bin/herdr-kit plugin/hook.sh docs/demo/demo.sh scripts/e2e.sh
+        run: mise exec shellcheck -- shellcheck install.sh bin/herdr-kit plugin/hook.sh docs/demo/demo.sh scripts/e2e.sh scripts/check-identity.sh scripts/githooks/pre-push
       - name: gitleaks
         run: mise exec gitleaks -- gitleaks dir . --no-banner --redact
       - run: python -m pytest -q
@@ -86,3 +86,27 @@ jobs:
       - name: Remove the image of this run
         if: always()
         run: docker image rm --force "$HERDR_KIT_E2E_IMAGE" >/dev/null 2>&1 || true
+
+  # Every address in the pushed history is a GitHub noreply address (scripts/check-identity.sh): the commits of the
+  # pull request or of the push, and the tagger of every tag. The same script runs as a pre-push hook.
+  identity:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            sh scripts/check-identity.sh range HEAD
+          else
+            sh scripts/check-identity.sh range "$BASE..HEAD"
+          fi
+      - name: Tags
+        run: sh scripts/check-identity.sh tags

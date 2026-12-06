@@ -5,6 +5,12 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## Unreleased
+
+- Identity check: `scripts/check-identity.sh` refuses an address that is not a GitHub noreply address in the author,
+  committer, `Signed-off-by` and `Co-authored-by` of a commit, and in the tagger of a tag. It runs in CI as the
+  `identity` job and as a pre-push hook (`git config core.hooksPath scripts/githooks`). See CONTRIBUTING.md.
+
 ## 0.68.0
 
 `hk lanes run` gains a priority queue and a light lane. Additive: one new option, four new `[lanes]` keys.
