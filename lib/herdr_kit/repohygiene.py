@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from . import idlewatch
+from . import config as config_mod, idlewatch
 
 DAY_H = 24.0
 DEAD_BRANCH_HOURS = 24.0
@@ -348,3 +348,42 @@ def collect(run, full, default_branch, delete_on_merge, now):
                     branches=[Branch(b["name"], bool(b.get("protected")), dates.get(b["name"], now)) for b in branches])
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise GhError(f"{full}: unexpected gh answer ({type(err).__name__}: {err})") from err
+
+
+# --- owners ---------------------------------------------------------------------------------------------------------
+
+GIT_TIMEOUT = 10
+_REMOTE = re.compile(r"^(?:git@github\.com:|(?:https?|ssh|git)://(?:[^@/]+@)?github\.com[:/])([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+
+
+def git_origin(path):
+    """The `origin` URL of the repository in `path`, or None."""
+    try:
+        r = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True,
+                           timeout=GIT_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def project_origins(cfg, remote=None):
+    """{"org/repo": agent}: the first agent of the first project whose folder's origin is that GitHub repository."""
+    remote = remote or git_origin
+    out = {}
+    for proj in cfg.projects:
+        if not proj.agents:
+            continue
+        url = remote(proj.path)
+        m = _REMOTE.match(url.strip()) if url else None
+        if m:
+            out.setdefault(m.group(1), config_mod.agent_name(proj.agents[0]))
+    return out
+
+
+def owner_of(cfg, full, origins):
+    """The agent that is told about `full` ("org/repo"): the first `[[repo_hygiene.owner]]` match, else the project
+    whose origin is that repository, else None."""
+    for o in cfg.repo_hygiene["owners"]:
+        if fnmatch.fnmatchcase(full, o["repo"]):
+            return o["agent"]
+    return origins.get(full)
