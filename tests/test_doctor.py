@@ -5,6 +5,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 
 import pytest
@@ -563,6 +564,33 @@ def test_doctor_names_the_lane_governor_and_a_lock_it_cannot_see(env, capsys, tm
     env.config(f'[lanes]\nenabled = true\nprotect = ["{tmp_path}/x.lock/owner.json"]\n')
     code, out = env.run(capsys)
     assert "  ✓ lanes: governor on (dry run), 1 lock watched" in out
+
+
+def test_doctor_names_the_heavy_lane_lock_only_once_it_exists(env, capsys, tmp_path):
+    """No lock directory: no line. A writable one: OK. A holder that is gone: a warning naming it. Not writable: a
+    warning that `hk lanes run` would refuse."""
+    from herdr_kit import lane_lock
+    lock_dir = tmp_path / "lanes"
+    env.config(f'[lanes]\nlock_dir = "{lock_dir}"\n')
+    code, out = env.run(capsys)
+    assert "lane_lock:" not in out
+    lock_dir.mkdir()
+    code, out = env.run(capsys)
+    assert f"  ✓ lane_lock: {lock_dir} writable, lane free" in out
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    (lock_dir / "heavy-lane.lock").mkdir()
+    lane_lock.write_owner(str(lock_dir), {"pid": dead.pid, "cwd": str(tmp_path), "argv": ["x"], "owner": "ghost",
+                                          "childPid": None, "pgid": None, "since": lane_lock.iso_now()})
+    code, out = env.run(capsys)
+    assert "  ! lane_lock: the holder of the heavy lane, 'ghost'" in out and "the next waiter reaps it" in out
+    if os.getuid() != 0:
+        lock_dir.chmod(0o500)
+        try:
+            code, out = env.run(capsys)
+            assert f"  ! lane_lock: lock directory {lock_dir} is not writable" in out
+        finally:
+            lock_dir.chmod(0o700)
 
 
 def server_env(env, monkeypatch, reading):

@@ -346,3 +346,25 @@ def doctor_check(cfg, check):
     n = len(st["protect"])
     check(OK, f"lanes: governor on{' (dry run)' if st['dry_run'] else ''}, {n} lock{'s' if n != 1 else ''} watched",
           id="lanes")
+
+
+def lock_doctor_check(cfg, check):
+    """The heavy-lane lock (`hk lanes run`): nothing to say until its directory exists; then a warning when it cannot
+    be written (a run would refuse) or when its holder is gone (the next waiter reaps it)."""
+    from . import lane_lock
+    from .doctor import OK, WARN
+    lock_dir = cfg.lanes["lock_dir"]
+    if not os.path.isdir(lock_dir):
+        return
+    if not os.access(lock_dir, os.W_OK | os.X_OK):
+        check(WARN, f"lane_lock: lock directory {lock_dir} is not writable, `hk lanes run` would refuse",
+              "make it writable, or set [lanes] lock_dir", id="lane_lock", unlocks="")
+        return
+    owner = lane_lock.read_owner(lock_dir)
+    if owner and not lane_lock.holder_alive(owner):
+        check(WARN, f"lane_lock: the holder of the heavy lane, '{owner.get('owner') or 'unknown'}' (pid "
+                    f"{owner.get('pid')}), is not running; the next waiter reaps it",
+              "`hk lanes status`; `hk lanes abort --as <label>` clears it now", id="lane_lock", unlocks="")
+        return
+    check(OK, f"lane_lock: {lock_dir} writable, " + (f"lane held by '{owner.get('owner')}'" if owner else "lane free"),
+          id="lane_lock")

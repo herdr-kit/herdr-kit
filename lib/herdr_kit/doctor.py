@@ -421,6 +421,7 @@ def collect(fix, out, who=None):
         disk_check(cfg, check)
         from . import lanes
         lanes.doctor_check(cfg, check)
+        lanes.lock_doctor_check(cfg, check)
         try:
             from .rules import daemon as rules_daemon
             rules_daemon.doctor_check(cfg, check)
