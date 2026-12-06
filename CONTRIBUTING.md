@@ -150,7 +150,10 @@ Signed-off-by: Jane Doe <jane@example.com>
 ```
 
 Your name and e-mail in Signed-off-by become part of the public git history and cannot be removed
-later; you may use a GitHub noreply address.
+later, so use your GitHub noreply address (`git config user.email <id>+<login>@users.noreply.github.com`; the
+number and login are on github.com/settings/emails). The `identity` check of CI rejects a pull request whose commits
+carry any other address (author, committer, `Signed-off-by` or `Co-authored-by`). To enable the same check before
+every push in your clone: `git config core.hooksPath scripts/githooks`.
 
 To add a missing sign-off: `git commit --amend -s` for the last commit, or
 `git rebase --signoff <base>` for several, then force-push your branch.
