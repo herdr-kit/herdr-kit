@@ -5,6 +5,30 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.68.0
+
+`hk lanes run` gains a priority queue and a light lane. Additive: one new option, four new `[lanes]` keys.
+
+- Priority: a waiter for the exclusive lane whose label starts with one of `[lanes] priority_prefixes` (default
+  `["promote:"]`) writes a marker `heavy-lane.promote-waiting.json` in `lock_dir`; the other waiters stand aside while
+  it lives, for at most `[lanes] priority_yield_max_min` minutes (default 45, `0` never). A dead waiter's marker is
+  ignored; a running holder is never signalled.
+- Light lane: `hk lanes run --lane light` takes one of `[lanes] light_slots` slots (default 2) in
+  `<lock_dir>/heavy-lane.light/`, beside other light work; `hk lanes abort --lane light` stops your own slots; a
+  command inside a slot gets `HK_LANE_LIGHT_HELD` (and every name in `[lanes] light_held_env`). `hk lanes status` lists
+  the held slots and the priority waiter and ends with `exclusive: HELD|free; light: n/N`.
+- Doctor: the `lane_lock` row warns about a light-slot holder that is gone and about a slot beyond `light_slots`.
+- Fixes: a signal that arrives right after the lock is taken still releases it; a release that timed out on the
+  reclaim mutex is reported; the reclaim helper's comment states its contract.
+- Not in this release: the resource gates.
+- Rollout: install the release, then every copy of `hk` that reads the config, and only then set the four keys; a
+  release before 0.68.0 reports them as an unknown `[lanes]` key.
+- Rollback: remove the four keys, then `hk compact install --release v0.67.0` (an install from archives: `hk compact
+  install --release-file` with the 0.67.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it).
+  The command of an installer clone: set `auto_update = false` under `[features]` in the config, then `git -C
+  ~/.local/share/herdr-kit checkout --detach v0.67.0` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked
+  archive: run `sh <0.67.0 folder>/install.sh --in-place` from a terminal.
+
 ## 0.67.0
 
 `hk lanes run` holds the machine's exclusive heavy lane while a command runs, so any project can reserve it. Additive:
