@@ -118,7 +118,7 @@ reused pid is never released. Nothing is stopped, killed or reniced, and only pr
 [lanes]
 enabled = true
 dry_run = true      # log what it would do (lane_background / lane_release in the compact log), change nothing
-protect = ["~/.cache/example/heavy-lane.lock/owner.json"]
+# protect = ["~/.cache/example/heavy-lane.lock/owner.json"]   # default: the owner.json of the lock in lock_dir (below)
 # patterns = ["vitest", "pytest"]   # regular expressions naming heavy commands; replaces the defaults
 ```
 
@@ -126,4 +126,57 @@ A lane is a process whose command line matches a pattern, with all its descendan
 what the next tick does; `hk lanes release` takes every lane out of background at once, whoever put it there (to roll back: run it, then
 `enabled = false`; the first tick after turning it off releases what the governor backgrounded). `hk doctor` warns when the governor is on
 and nothing would be protected. macOS only (Darwin background); elsewhere the calls fail and nothing changes.
+
+## Heavy-lane lock
+
+`hk lanes run` is the lock the governor protects: one exclusive heavy lane per machine, shared by every project and
+agent that runs it. It works on macOS and Linux and does not depend on `[lanes] enabled`: with the governor off the
+lock still serialises its users and nothing is reprioritised.
+
+```sh
+hk lanes run [--owner LABEL] [--timeout-min N] -- COMMAND…   # queue for the lane, run COMMAND while holding it
+hk lanes status                                              # the governor's table, then the holder; last line `exclusive: HELD|free; light: 0/0`
+hk lanes abort [--as LABEL]                                  # stop your own holder (the process group of its command) and free the lane
+```
+
+```toml
+[lanes]
+# lock_dir = "~/.local/state/herdr-kit/lanes"   # the lock, its audit log; one directory is the whole lane
+# owner_env = ["MY_AGENT_NAME"]                  # label of a lane when --owner and HK_LANE_OWNER are not set
+# held_env = ["MY_LANE_HELD"]                    # extra variables that mean "already inside a lane"
+```
+
+- **The lock** is the directory `<lock_dir>/heavy-lane.lock`, made with `mkdir` (atomic on every POSIX filesystem). The
+  holder writes `owner.json` in it: `pid` (the wrapper), `cwd`, `argv`, `owner` (the label), `childPid` and `pgid` (the
+  command, which runs in a process group of its own, so `abort` and the governor reach the whole tree) and `since`.
+  `[lanes] protect` defaults to that file. A waiter polls every 2 s, prints the holder when it enters the queue and
+  one line every 120 s, and gives up after `--timeout-min` (default 120) with exit status 2 without having touched
+  the lock. There is no preemption and no daemon: a running holder is never signalled by a waiter.
+- **The label** is `--owner`, else `HK_LANE_OWNER`, else the first set variable of `owner_env`, else `unknown-<pid>`.
+  `abort` stops the holder only when its label is yours (`--as` names another one) and refuses, printing the real
+  holder, otherwise. Never kill the wrapper by process name.
+- **Nesting.** The command runs with `HK_LANE_HELD=<wrapper pid>` (and every `held_env` name set to it) and with
+  `MISE_TASK_PGID_MANAGED=1`, so a `mise run` below it stays in the group `abort` kills. A `hk lanes run` below a
+  holder runs at once, in the holder's process group, instead of queueing behind its own ancestor. A variable
+  inherited from a lane that has finished does not skip the queue: a numeric value must name the live holder.
+- **Reaping.** A holder whose pid is gone, or was reused by a process that started after the holder's `since`, is
+  reclaimed by the next waiter. So is a holder that is alive but whose recorded working directory no longer exists
+  (an agent was stopped and its worktree removed, the command kept running): its process group is killed. Only a
+  missing directory counts, not one that cannot be read. A lock directory without `owner.json` is reclaimed after
+  30 s. Reclaiming takes a mutex of its own (`<lock_dir>/heavy-lane.reclaim`) and judges the holder again under it.
+- **Exit status** is the command's; 2 when the lane did not run (timeout, `lock_dir` not writable), so a command that
+  itself exits 2 cannot be told apart from that; 127 when the command did not start; 128+N when it was killed by
+  signal N; 130 when the wrapper itself got SIGINT, SIGTERM or SIGHUP. A signal while queued leaves the lock alone;
+  while holding it is forwarded to the command's group (SIGKILL after 10 s), the lane is released and the exit status
+  is 130.
+- **Audit log** `<lock_dir>/lane-audit.log`: one `key=value` line per release (`owner= stall_ms= run_ms= rc= cmd=
+  lane=heavy`) and one per `ABORTED`, `REAPED` and `SIGNALED` event, with the caller (pid, parent and its command,
+  cwd, argv) and the target; written before the first signal is sent, never with the environment. A line that cannot
+  be written is printed and never blocks the kill.
+- **Several tools, one lock.** The directory layout and the `owner.json` fields are a wire format: another tool that
+  uses the same names can share `lock_dir` with `hk lanes run`, and the governor protects whichever holds it. `hk
+  doctor` warns about a `lock_dir` that is not writable and about a holder that is gone.
+- The light lane, the priority queue and the resource gates are not in this release; `status` prints `light: 0/0`.
+
+To roll back: stop using `hk lanes run`; nothing else changed, and the keys above can stay or go.
 

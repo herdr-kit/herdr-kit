@@ -234,6 +234,9 @@ table:
 | `lanes` | user | never | which processes this machine's daemon moves to background is your choice |
 | `lanes.dry_run` | user | never | log what the lane governor would do, change nothing |
 | `lanes.enabled` | user | never | the daemon backgrounds heavy lanes while a heavy-lane lock is held |
+| `lanes.held_env` | user | never | environment variable names that mark a command as already running inside the heavy lane |
+| `lanes.lock_dir` | user | never | the directory of the heavy-lane lock and its audit log |
+| `lanes.owner_env` | user | never | environment variable names that carry the label of a lane's owner |
 | `lanes.patterns` | user | never | regular expressions naming heavy-lane commands |
 | `lanes.protect` | user | never | owner.json files of the locks whose holder is protected |
 | `machine` | user | never | machine-scoped: set it in machine.toml |
