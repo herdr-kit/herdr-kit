@@ -185,11 +185,14 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
   the lane, gives up or is signalled. Every other waiter for the exclusive lane stands aside while a live marker
   exists (it prints `YIELDING to …`), for at most `priority_yield_max_min` minutes, then goes on as before; `0`
   turns standing aside off. A marker whose waiter is gone (or whose pid was reused after `at`) is ignored and
-  removed. Priority decides who tries the lock next, never who is signalled: a running holder is untouched. With
+  removed. Priority decides who tries the lock next, never who is signalled: a running holder is untouched. When `lock_dir` is
+  shared with another implementation of the lock that has its own priority prefixes, set `priority_prefixes` to the same
+  list on both sides: the default is one prefix, `promote:`. With
   several priority waiters the marker is the last one's; they keep their order among themselves by polling.
 - **The light lane.** `hk lanes run --lane light -- COMMAND` takes one of `light_slots` slots, the directories
   `<lock_dir>/heavy-lane.light/slot-0 …` (the first free one, in order), for work that may run beside other light
-  work but not beside the exclusive lane's heavy runs. A slot has the same `owner.json`, reaping and exit statuses as
+  work. The lane is independent of the exclusive lock: a slot can be held while the exclusive lock is, and neither
+  waits for the other. A slot has the same `owner.json`, reaping and exit statuses as
   the exclusive lock, and `abort --lane light` stops your own slots; the light lane has no priority, no marker and
   does not set `HK_LANE_HELD`. A command inside a slot runs with `HK_LANE_LIGHT_HELD=<wrapper pid>` (and every
   `light_held_env` name set to it); a `hk lanes run --lane light` below it runs at once. If another tool shares

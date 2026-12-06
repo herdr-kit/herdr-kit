@@ -220,6 +220,6 @@ measured yet)"); a migration already made stays made.
 
 Deferred: Codex compact, the run of `hk restart`, the state-file move, rollout reads, the effort key, the threshold clamp and
 the daemon pass of `hk switch` per provider (each needs a measurement on a logged-in Codex (not available)); Gemini tier 2 (`-i`, the generic state-file move, the
-wizard) (0.67.0); `[[pool]] cross_provider` and `--to-provider` (0.68.0); `hk profile add --providers` (the key is written in
+wizard) (0.67.0); `[[pool]] cross_provider` and `--to-provider` (a later release than 0.68.0, which went to the lane lock); `hk profile add --providers` (the key is written in
 the file; the flag is additive later).
 
