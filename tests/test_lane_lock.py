@@ -226,7 +226,7 @@ def test_abort_does_not_remove_a_lock_another_waiter_took_meanwhile(lock_dir, tm
     def handover(pid, sig):                         # a reclaim hands the lane over while abort is killing
         ll.write_owner(lock_dir, {**ll.read_owner(lock_dir), "pid": 5555, "owner": "bob"})
 
-    ok, message = ll.abort(lock_dir, "alice", kill=handover, err=io.StringIO())
+    ok, message = ll.abort(lock_dir, "alice", kill=handover, err=io.StringIO(), alive=lambda o: True)
     assert ok and "not removed" in message
     assert ll.read_owner(lock_dir)["pid"] == 5555
 
@@ -257,7 +257,7 @@ def test_abort_matching_label_kills_group_then_wrapper_and_releases(lock_dir, tm
     hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
     kills = []
     ok, message = ll.abort(lock_dir, "alice", kill=lambda p, s: kills.append((p, s, len(audit(lock_dir)))),
-                           err=io.StringIO())
+                           err=io.StringIO(), alive=lambda o: True)
     assert ok and "ABORTED" in message and "'alice'" in message
     assert [(p, s) for p, s, _ in kills] == [(-900, signal.SIGKILL), (4242, signal.SIGKILL)]
     assert all(n == 1 for _, _, n in kills)
@@ -283,7 +283,7 @@ def test_failed_audit_append_does_not_block_the_kill(lock_dir, tmp_path):
     hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
     os.mkdir(ll.audit_path(lock_dir))               # a directory where the log file should be: the append fails
     kills, err = [], io.StringIO()
-    ok, _ = ll.abort(lock_dir, "alice", kill=lambda p, s: kills.append(p), err=err)
+    ok, _ = ll.abort(lock_dir, "alice", kill=lambda p, s: kills.append(p), err=err, alive=lambda o: True)
     assert ok and kills == [-900, 4242]
     assert "audit line NOT written" in err.getvalue() and "event=ABORTED" in err.getvalue()
 
@@ -328,7 +328,8 @@ def test_abort_light_kills_only_own_slots(lock_dir):
     light_hold(lock_dir, "b", child=222)
     calls = []
     ok, message = ll.abort_light(lock_dir, "a", 2, kill=lambda pid, sig: calls.append((pid, sig)),
-                                 caller=lambda: {"pid": 1, "ppid": 1, "ppid_cmd": "x", "cwd": "/", "argv": ["x"]})
+                                 caller=lambda: {"pid": 1, "ppid": 1, "ppid_cmd": "x", "cwd": "/", "argv": ["x"]},
+                                 alive=lambda o: True)
     assert ok and "ABORTED" in message and "light slot 0" in message
     assert (-111, signal.SIGKILL) in calls and all(abs(p) != 222 for p, _ in calls)
     assert not os.path.exists(ll.light_lane(lock_dir, 0).lock) and os.path.isdir(ll.light_lane(lock_dir, 1).lock)
@@ -364,3 +365,44 @@ def test_status_dead_slot_and_dead_marker_do_not_count(lock_dir):
     ll.register_marker(lock_dir, dead_pid(), "promote:q")
     lines = ll.status_lines(lock_dir)
     assert lines[-1] == "exclusive: free; light: 0/2" and "priority waiter" not in "\n".join(lines)
+
+
+def test_abort_does_not_signal_a_holder_whose_pid_is_gone_or_reused(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
+    ok, message = ll.abort(lock_dir, "alice", kill=lambda p, s: pytest.fail("signalled"), err=io.StringIO(),
+                           alive=lambda o: False)
+    assert ok and "lock released" in message
+    assert not os.path.isdir(ll.lock_path(lock_dir))
+    assert "reason=label-match-holder-gone" in audit(lock_dir)[0] and "signal=none" in audit(lock_dir)[0]
+
+
+def test_a_pid_beyond_pid_t_is_not_a_pid_and_never_raises(lock_dir, tmp_path):
+    for huge in (2 ** 31, 10 ** 30):
+        assert ll.pid_alive(huge) is False
+        assert ll.holder_alive({"pid": huge}) is False
+    ll.register_marker(lock_dir, 4242, "promote:x")
+    path = ll.marker_path(lock_dir)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write('{"pid": 1000000000000000000000, "owner": "x", "at": "2026-12-06T00:00:00Z"}')
+    assert ll.read_marker(lock_dir) is None
+
+
+def test_owner_and_marker_files_are_private_and_the_tmp_name_is_not_guessable(lock_dir, tmp_path, monkeypatch):
+    hold(lock_dir, 4242, tmp_path, label="alice")
+    assert ll.register_marker(lock_dir, 4242, "promote:x")
+    for path in (os.path.join(ll.lock_path(lock_dir), ll.OWNER_FILE), ll.marker_path(lock_dir)):
+        assert os.stat(path).st_mode & 0o777 == 0o600, path
+    monkeypatch.setattr(ll.secrets, "token_hex", lambda n: "fixed")      # a planted link at the temporary name
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    os.symlink(victim, ll.marker_path(lock_dir) + ".fixed.tmp")
+    assert ll.register_marker(lock_dir, 4242, "promote:x") is False
+    assert victim.read_text() == "keep"
+
+
+def test_abort_light_does_not_signal_a_holder_that_is_gone(lock_dir):
+    light_hold(lock_dir, "a", child=111)
+    ok, message = ll.abort_light(lock_dir, "a", 2, kill=lambda pid, sig: pytest.fail("signalled"), alive=lambda o: False,
+                                 caller=lambda: {"pid": 1, "ppid": 1, "ppid_cmd": "x", "cwd": "/", "argv": ["x"]})
+    assert ok and "lock released" in message and not os.path.exists(ll.light_lane(lock_dir, 0).lock)
+    assert "reason=label-match-holder-gone" in open(ll.audit_path(lock_dir)).read()

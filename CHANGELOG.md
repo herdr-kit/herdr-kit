@@ -17,8 +17,12 @@ SPDX-License-Identifier: MIT
   `<lock_dir>/heavy-lane.light/`, beside other light work; `hk lanes abort --lane light` stops your own slots; a
   command inside a slot gets `HK_LANE_LIGHT_HELD` (and every name in `[lanes] light_held_env`). `hk lanes status` lists
   the held slots and the priority waiter and ends with `exclusive: HELD|free; light: n/N`.
+- Shared lock directory: when another tool uses the same `lock_dir`, set `[lanes] priority_prefixes` and `light_slots` to
+  what it uses; the defaults are `["promote:"]` and 2.
 - Doctor: the `lane_lock` row warns about a light-slot holder that is gone and about a slot beyond `light_slots`.
-- Fixes: a signal that arrives right after the lock is taken still releases it; a release that timed out on the
+- Fixes: `abort` never signals a holder whose pid is gone or was reused (it only releases the lane); a pid beyond
+  pid_t in a lock file is not a pid; `owner.json` and the priority marker are written privately (mode 0600, random
+  temporary name, exclusive create); a signal that arrives right after the lock is taken still releases it; a release that timed out on the
   reclaim mutex is reported; the reclaim helper's comment states its contract.
 - Not in this release: the resource gates.
 - Rollout: install the release, then every copy of `hk` that reads the config, and only then set the four keys; a

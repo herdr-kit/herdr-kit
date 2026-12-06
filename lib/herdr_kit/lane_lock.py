@@ -16,6 +16,7 @@ of them can work on one lock directory.
 """
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -90,21 +91,37 @@ def read_owner(lock_dir):
     return data if isinstance(data, dict) else None
 
 
+def write_json_atomic(target, data):
+    """Atomic and private: a reader sees the old bytes or the new ones, never a prefix. The temporary file has a random
+    name, is created exclusively (never through a link planted at that name) and is readable by its owner only."""
+    tmp = f"{target}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def write_owner(lock_dir, owner):
     """Atomic: a reader sees the old bytes or the new ones, never a prefix."""
     lane = _lane(lock_dir)
     if lane.slot is not None:
         owner = {**owner, "slot": lane.slot}
-    target = os.path.join(lane.lock, OWNER_FILE)
-    tmp = f"{target}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(owner, f)
-    os.replace(tmp, target)
+    write_json_atomic(os.path.join(lane.lock, OWNER_FILE), owner)
+
+
+PID_MAX = 2 ** 31 - 1      # pid_t is a signed 32-bit integer: a larger number in a file is not a pid
 
 
 def _pid(value):
-    """A usable pid: an int above 1 (not a bool, not init or a process group)."""
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 1 else None
+    """A usable pid: an int above 1 that fits pid_t (not a bool, not init or a process group)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 < value <= PID_MAX else None
 
 
 def pid_alive(pid):
@@ -116,7 +133,7 @@ def pid_alive(pid):
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 
@@ -400,7 +417,7 @@ def read_marker(lock_dir):
     except (OSError, ValueError):
         return None
     pid = data.get("pid") if isinstance(data, dict) else None
-    return data if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+    return data if _pid(pid) is not None else None
 
 
 def register_marker(lock_dir, pid, owner, *, clock=time.time):
@@ -408,12 +425,9 @@ def register_marker(lock_dir, pid, owner, *, clock=time.time):
     never sees a prefix; overwrites an earlier marker (as the other implementation of the lock does). False, never an
     exception, when it cannot be written: the waiter then queues like everyone else."""
     path = marker_path(lock_dir)
-    tmp = f"{path}.{pid}.tmp"
     try:
         os.makedirs(lock_dir, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"pid": pid, "owner": owner, "at": iso_now(clock)}, f)
-        os.replace(tmp, path)
+        write_json_atomic(path, {"pid": pid, "owner": owner, "at": iso_now(clock)})
     except OSError:
         return False
     return True
@@ -505,7 +519,7 @@ def release(lock_dir, pid, *, wait_s=RECLAIM_WAIT_S):
 
 
 def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None,
-          wait_s=RECLAIM_WAIT_S):
+          wait_s=RECLAIM_WAIT_S, alive=holder_alive):
     """Kill the holder's command (its process group) and wrapper and release the lane, only when the holder's label
     is the caller's. Returns (ok, message); a refusal signals nothing and leaves the lock. Never by process name."""
     owner = read_owner(lock_dir)
@@ -518,11 +532,14 @@ def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock
                        f"{owner.get('cwd')}, since {owner.get('since')}), not '{caller_label}'. Only the owner of a "
                        f"lane may abort it: pass --as <label> or set {OWNER_ENV} to the label the holder used, or ask "
                        "its owner. Never kill the wrapper by process name.")
-    audit_kill(lock_dir, event="ABORTED", signal_name="SIGKILL", reason="label-match", target=owner, caller=caller,
-               clock=clock, err=err)
-    if owner.get("childPid"):
-        kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
-    kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
+    live = alive(owner)
+    audit_kill(lock_dir, event="ABORTED", signal_name="SIGKILL" if live else "none",
+               reason="label-match" if live else "label-match-holder-gone", target=owner, caller=caller, clock=clock,
+               err=err)
+    if live:     # a pid that is gone, or was reused by another process, is never signalled
+        if owner.get("childPid"):
+            kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
+        kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
     child = f" (child {owner['childPid']}, process group {owner.get('pgid')})" if owner.get("childPid") else ""
     if not _remove_if_still(lock_dir, lambda now: now.get("pid") == owner.get("pid") and now.get("since") == owner.get("since"),
                             clock=clock, wait_s=wait_s):
@@ -532,7 +549,7 @@ def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock
 
 
 def abort_light(lock_dir, caller_label, slots, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None,
-                wait_s=RECLAIM_WAIT_S):
+                wait_s=RECLAIM_WAIT_S, alive=holder_alive):
     """`abort --lane light`: kill the command (process group) and wrapper of every light slot whose label is the
     caller's and release those slots. Returns (ok, message); a refusal (slots held, none the caller's) signals nothing."""
     held = [(n, o) for n, o in ((n, read_owner(light_lane(lock_dir, n))) for n in range(slots)) if o]
@@ -551,11 +568,14 @@ def abort_light(lock_dir, caller_label, slots, *, kill=os.kill, caller=caller_id
     messages = []
     for n, owner in mine:
         lane = light_lane(lock_dir, n)
-        audit_kill(lane, event="ABORTED", signal_name="SIGKILL", reason="label-match", target=owner, caller=caller,
+        live = alive(owner)
+        audit_kill(lane, event="ABORTED", signal_name="SIGKILL" if live else "none",
+                   reason="label-match" if live else "label-match-holder-gone", target=owner, caller=caller,
                    clock=clock, err=err)
-        if owner.get("childPid"):
-            kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
-        kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
+        if live:     # a pid that is gone, or was reused by another process, is never signalled
+            if owner.get("childPid"):
+                kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
+            kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
         removed = _remove_if_still(lane, lambda now, o=owner: now.get("pid") == o.get("pid")
                                    and now.get("since") == o.get("since"), clock=clock, wait_s=wait_s)
         tail = "lock released" if removed else ("the slot directory was not removed (a reclaim is in progress or the "
