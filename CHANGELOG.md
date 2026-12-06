@@ -11,6 +11,20 @@ SPDX-License-Identifier: MIT
   committer, `Signed-off-by` and `Co-authored-by` of a commit, and in the tagger of a tag. It runs in CI as the
   `identity` job and as a pre-push hook (`git config core.hooksPath scripts/githooks`). See CONTRIBUTING.md.
 
+A standing watch over stale PRs and branches. Additive: a new `[repo_hygiene]` table (off by default), a new command
+and a doctor row.
+
+- Watch: with `[repo_hygiene] enabled = true`, the daemon walks the non-archived repositories of `orgs` every
+  `every_minutes` and reports stale PRs and drafts, duplicate bot PRs, required checks that stay red, dead branches
+  and repositories without automatic branch deletion to the agent that owns the repository, with a copy to `notify`.
+  It only reads GitHub. See "Repo hygiene" in `docs/reference/watches-and-watchdogs.md`.
+- Command: `hk repo-hygiene run [--dry-run] [--json]` and `hk repo-hygiene status [--json]`; `hk doctor` gets a
+  `repo_hygiene` row.
+- Config: `[repo_hygiene]` with `enabled`, `every_minutes`, `orgs`, `notify`, `pr_open_hours`, `red_check_hours`,
+  `bot_duplicates`, `dedup_hours`, `skip_repos` and `[[repo_hygiene.owner]]` entries; every key is `user` class.
+- Rollout: release, every copy of `hk`, then the keys; look at `hk repo-hygiene run --dry-run` before `enabled = true`.
+- Rollback: remove the `[repo_hygiene]` table, then install the previous tag the way its entry says.
+
 ## 0.68.0
 
 `hk lanes run` gains a priority queue and a light lane. Additive: one new option, four new `[lanes]` keys.
