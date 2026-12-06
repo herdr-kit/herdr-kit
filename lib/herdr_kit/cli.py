@@ -996,13 +996,34 @@ def cmd_audit(a):
 
 
 def cmd_lanes(a):
-    from . import lanes
+    from . import lane_lock, lanes
     cfg = config_mod.load(check_paths=False)
+    lock_dir = cfg.lanes["lock_dir"]
     if a.action == "status":
         print(lanes.status(cfg, run_ps=lanes.run_ps))
-    else:
+        print("\n".join(lane_lock.status_lines(lock_dir)))
+    elif a.action == "release":
         n = lanes.release_all(cfg, run_ps=lanes.run_ps, setprio=lanes.os.setpriority)
         print(f"released {n} lane process(es) from background")
+    elif a.action == "abort":
+        label = a.as_label or lane_lock.owner_label(os.getpid(), os.environ, cfg.lanes["owner_env"])
+        ok, message = lane_lock.abort(lock_dir, label)
+        print(message, file=sys.stdout if ok else sys.stderr)
+        sys.exit(0 if ok else 1)
+    else:
+        command = a.command[1:] if a.command[:1] == ["--"] else a.command
+        problem = ("nothing to run; pass the command after `--`" if not command
+                   else "--owner needs a label" if a.owner is not None and not a.owner.strip()
+                   else "--timeout-min must be a positive number" if a.timeout_min <= 0 else "")
+        if problem:
+            print(f"hk lanes run: {problem}", file=sys.stderr)
+            sys.exit(2)
+        env = dict(os.environ)
+        if a.owner:
+            env[lane_lock.OWNER_ENV] = a.owner
+        label = lane_lock.owner_label(os.getpid(), env, cfg.lanes["owner_env"])
+        sys.exit(lane_lock.run(command, lock_dir=lock_dir, label=label, timeout_min=a.timeout_min,
+                               held_env=cfg.lanes["held_env"], env=env))
 
 
 def cmd_watch(a):
@@ -2131,9 +2152,14 @@ def build_parser():
     p.add_argument("action", choices=["run", "status"])
     p.add_argument("name", nargs="?", help="run: the [[watch]] name")
     p.add_argument("--json", action="store_true", help="status: machine-readable")
-    p = sub.add_parser("lanes", help="the lane governor ([lanes]): `status` lists heavy lanes and what the next tick "
-                                     "does; `release` takes every lane out of background now")
-    p.add_argument("action", choices=["status", "release"])
+    p = sub.add_parser("lanes", help="the heavy lane ([lanes]): `run -- COMMAND` holds the machine's exclusive lane "
+                                     "while it runs, `abort` stops your own holder, `status` shows the holder and what "
+                                     "the governor does, `release` takes every lane out of background now")
+    p.add_argument("action", choices=["status", "release", "run", "abort"])
+    p.add_argument("command", nargs="*", help="run: the command, after `--`")
+    p.add_argument("--owner", help="run: the label of this lane (default $HK_LANE_OWNER, or unknown-<pid>)")
+    p.add_argument("--timeout-min", type=float, default=120.0, help="run: give up queueing after N minutes (exit 2)")
+    p.add_argument("--as", dest="as_label", help="abort: the label of the holder to stop (default: your own label)")
     p = sub.add_parser("improve", help="HQ's ledger of improvements: `add` one with its evidence, `close` it as done or "
                                        "dropped, `list` the open ones and this week's")
     p.add_argument("action", choices=["add", "list", "close"])
