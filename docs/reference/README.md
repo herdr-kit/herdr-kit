@@ -88,12 +88,13 @@ These pages hold the manual that used to be the README: every command, setting a
   - [Priorities card (`hk priorities`)](priorities-and-approver.md#priorities-card-hk-priorities)
   - [Approver interface (signed orders)](priorities-and-approver.md#approver-interface-signed-orders)
 
-## [Watches, idle watchdog, session crons and lane governor](watches-and-watchdogs.md)
+## [Watches, idle watchdog, session crons, lane governor and heavy-lane lock](watches-and-watchdogs.md)
 
 - [Watches](watches-and-watchdogs.md#watches)
 - [Idle watchdog](watches-and-watchdogs.md#idle-watchdog)
 - [Session crons after a compact](watches-and-watchdogs.md#session-crons-after-a-compact)
 - [Lane governor](watches-and-watchdogs.md#lane-governor)
+- [Heavy-lane lock](watches-and-watchdogs.md#heavy-lane-lock)
 
 ## [Subagent model policy and message policy](subagent-and-message-policy.md)
 

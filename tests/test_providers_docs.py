@@ -215,7 +215,8 @@ def test_this_release_adds_no_command_and_no_other_key():
     assert sorted(sub.choices) == sorted(COMMANDS_0_64_0)
     old = set(json.loads(KEYS_0_64_0.read_text(encoding="utf-8")))
     now = {k.pattern for k in keys.REGISTRY}
-    assert old <= now and now - old == {"profile.providers", "features.migrate_same_profile"}   # the second: 0.66.2
+    assert old <= now and now - old == {"profile.providers", "features.migrate_same_profile",    # the second: 0.66.2
+                                        "lanes.lock_dir", "lanes.held_env", "lanes.owner_env"}      # these: 0.67.0
     assert len(old) > 100                                                 # positive control: the fixture is the registry
 
 

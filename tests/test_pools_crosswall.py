@@ -265,6 +265,8 @@ ACTION_NOT_READ_ONLY = {
     "crons hook": "a SessionStart hook, reads stdin",
     "improve add": "writes a record into the caller's pool folder (store_cfg)",
     "improve close": "writes a record in the caller's pool folder (store_cfg)",
+    "lanes run": "an act on this machine's one heavy lane, no per-pool data: it runs the caller's own command (lane_lock.py)",
+    "lanes abort": "an act on the caller's own lane only: refused unless the holder's label is the caller's (lane_lock.abort)",
     "inbox send": "an act; refused across pools (pools.crossing)",
     "inbox read": "an act on one mailbox; refused across pools (pools.crossing)",
     "inbox hook": "a hook, reads stdin",
