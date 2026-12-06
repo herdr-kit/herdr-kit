@@ -314,7 +314,7 @@ def test_the_machine_file_may_not_set_providers(cfgdir, write_config):
 CONFIG_FIELDS = ["path", "exists", "tab_label", "agent", "agent_args", "features", "notifications", "update", "shell",
                  "hq_dir", "sessions", "projects", "profiles", "pools", "plugins", "custom_plugins", "warnings", "context",
                  "ci_view", "compact", "activate", "restart", "handoff", "ui", "priorities", "doctor", "lanes", "release",
-                 "dialogs", "spawn_policy", "msg_policy", "inbox", "idle_watch", "switch", "placement", "hq",
+                 "dialogs", "spawn_policy", "msg_policy", "inbox", "idle_watch", "repo_hygiene", "switch", "placement", "hq",
                  "model_default", "watches", "watch_enabled", "rules", "rules_refresh_minutes", "all_sessions", "hq_listed"]
 PROJECT_FIELDS = ["name", "path", "agents", "agent", "agent_args", "layout", "tabs", "builtin", "start_prompts",
                   "priorities", "roles", "sessions", "models", "model_default", "coordinates", "profile", "placement_pool"]
