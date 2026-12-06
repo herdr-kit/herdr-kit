@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 LOCK_NAME = "heavy-lane.lock"
 RECLAIM_NAME = "heavy-lane.reclaim"
+RECLAIM_WAIT_S = 3.0
 OWNER_FILE = "owner.json"
 AUDIT_FILE = "lane-audit.log"
 HELD_ENV = "HK_LANE_HELD"
@@ -333,16 +334,38 @@ def attach_child(lock_dir, pid, child_pid, pgid):
     return True
 
 
-def release(lock_dir, pid):
-    """Release the lock when it is still this process's; never someone else's."""
-    owner = read_owner(lock_dir)
-    if owner and owner.get("pid") != pid:
-        return False
-    shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
-    return True
+def _remove_if_still(lock_dir, same, *, clock=time.time, wait_s=RECLAIM_WAIT_S):
+    """Remove the lock directory under the reclaim mutex, and only while `same(owner)` holds for the owner read under
+    it (no owner file counts as not the caller's). False when the mutex stayed busy or the lock is not the caller's
+    any more: a dead holder's lock is then reaped by the next waiter, which is safe; a live one is never removed."""
+    if not os.path.isdir(lock_path(lock_dir)):
+        return True
+    mutex = os.path.join(lock_dir, RECLAIM_NAME)
+    deadline = time.monotonic() + wait_s
+    while not _take_reclaim_mutex(mutex, clock):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    try:
+        owner = read_owner(lock_dir)
+        if not owner or not same(owner):
+            return False
+        shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+        return True
+    finally:
+        try:
+            os.rmdir(mutex)
+        except OSError:
+            pass
 
 
-def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None):
+def release(lock_dir, pid, *, wait_s=RECLAIM_WAIT_S):
+    """Release the lock when it is still this process's; never someone else's, never one without an owner file."""
+    return _remove_if_still(lock_dir, lambda owner: owner.get("pid") == pid, wait_s=wait_s)
+
+
+def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None,
+          wait_s=RECLAIM_WAIT_S):
     """Kill the holder's command (its process group) and wrapper and release the lane, only when the holder's label
     is the caller's. Returns (ok, message); a refusal signals nothing and leaves the lock. Never by process name."""
     owner = read_owner(lock_dir)
@@ -360,8 +383,11 @@ def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock
     if owner.get("childPid"):
         kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
     kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
-    shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
     child = f" (child {owner['childPid']}, process group {owner.get('pgid')})" if owner.get("childPid") else ""
+    if not _remove_if_still(lock_dir, lambda now: now.get("pid") == owner.get("pid") and now.get("since") == owner.get("since"),
+                            clock=clock, wait_s=wait_s):
+        return True, (f"lane: ABORTED — killed pid {owner.get('pid')}{child} owned by '{label}'; the lock directory "
+                      "was not removed (a reclaim is in progress or the lane changed hands) — the next waiter takes it")
     return True, f"lane: ABORTED — killed pid {owner.get('pid')}{child} owned by '{label}', lock released"
 
 
