@@ -416,6 +416,8 @@ def collect(fix, out, who=None):
         priorities.doctor_check(cfg, check)
         watch.doctor_check(cfg, check)
         idlewatch.doctor_check(cfg, check)
+        from . import repohygiene
+        repohygiene.doctor_check(cfg, check)
         from . import cronwarn
         cronwarn.doctor_check(cfg, check)
         disk_check(cfg, check)

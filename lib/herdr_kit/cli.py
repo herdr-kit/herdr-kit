@@ -1064,6 +1064,34 @@ def cmd_watch(a):
     return 0
 
 
+def cmd_repo_hygiene(a):
+    from . import repohygiene
+    cfg = load_unwalled(f"hk repo-hygiene {a.action}")
+    who = pools_mod.caller(cfg)
+    why = pools_mod.unknown_refusal(cfg, who, f"hk repo-hygiene {a.action}")
+    if why:
+        refuse(why)
+    if a.action == "status":
+        doc = repohygiene.status(cfg)
+        print(json.dumps(doc, indent=2) if a.json else repohygiene.render_status(doc))
+        return 0
+    if not (a.dry_run or cfg.repo_hygiene["enabled"]):
+        print("repo_hygiene is off: set enabled = true in [repo_hygiene], or look first with --dry-run")
+        sys.exit(2)
+    if not cfg.repo_hygiene["orgs"]:
+        print("repo_hygiene.orgs is empty: nothing to check")
+        sys.exit(2)
+    res = repohygiene.tick(cfg, dry_run=a.dry_run, force=True)
+    if a.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    for msg in res["sent"]:
+        print(f"{'would send' if a.dry_run else 'sent'} to {msg['to']}:\n{msg['text']}\n")
+    print(f"{res['repos']} repos, {res['failed']} failed" + (f" ({', '.join(res['skipped'])})" if res["skipped"] else "")
+          + f", {len(res['sent'])} message(s)" + (" (dry run: nothing sent, no state written)" if a.dry_run else ""))
+    return 0
+
+
 def cmd_crons(a):
     from . import cronwarn
     return cronwarn.hook()
@@ -2158,6 +2186,12 @@ def build_parser():
     p.add_argument("action", choices=["run", "status"])
     p.add_argument("name", nargs="?", help="run: the [[watch]] name")
     p.add_argument("--json", action="store_true", help="status: machine-readable")
+    p = sub.add_parser("repo-hygiene", help="stale PRs and branches of your organisations ([repo_hygiene]): `run` makes "
+                                            "one pass now (`--dry-run` sends nothing and writes no state), `status` shows "
+                                            "the last run")
+    p.add_argument("action", choices=["run", "status"])
+    p.add_argument("--dry-run", action="store_true", help="run: print the alarms, send nothing, write no state")
+    p.add_argument("--json", action="store_true", help="machine-readable")
     p = sub.add_parser("lanes", help="the heavy lane ([lanes]): `run -- COMMAND` holds the machine's exclusive lane "
                                      "while it runs, `abort` stops your own holder, `status` shows the holder and what "
                                      "the governor does, `release` takes every lane out of background now")
@@ -2402,7 +2436,7 @@ def main(argv=None):
          "status": cmd_status, "models": cmd_models, "context": cmd_context, "ci": cmd_ci, "compact": cmd_compact, "activate": cmd_activate,
          "restart": cmd_restart, "restart-precheck": cmd_restart_precheck, "handoff": cmd_handoff, "migrate": cmd_migrate, "inbox": cmd_inbox,
          "priorities": cmd_priorities, "crons": cmd_crons, "watch": cmd_watch, "lanes": cmd_lanes, "usage": cmd_usage, "switch": cmd_switch,
-         "placement": cmd_placement, "spawn-policy": cmd_spawn_policy, "improve": cmd_improve, "map": cmd_map,
+         "repo-hygiene": cmd_repo_hygiene, "placement": cmd_placement, "spawn-policy": cmd_spawn_policy, "improve": cmd_improve, "map": cmd_map,
          "process": cmd_process, "quality": cmd_quality, "audit": cmd_audit,
          "agents": cmd_agents, "review": cmd_review, "rules": cmd_rules, "msg-policy": cmd_msg_policy,
          "projects": cmd_projects, "config": cmd_config, "trust": cmd_trust, "untrust": cmd_untrust,
