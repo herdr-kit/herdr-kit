@@ -376,6 +376,89 @@ def light_owners(lock_dir, slots, *, alive=holder_alive):
     return owners
 
 
+MARKER_FILE = "heavy-lane.promote-waiting.json"
+
+
+def marker_path(lock_dir):
+    return os.path.join(lock_dir, MARKER_FILE)
+
+
+def is_priority(label, prefixes):
+    """The label starts with one of the (non-empty) priority prefixes."""
+    return any(p and label.startswith(p) for p in prefixes)
+
+
+def read_marker(lock_dir):
+    """The priority marker `{pid, owner, at}`; None when it is missing, unreadable or names no usable pid."""
+    try:
+        with open(marker_path(lock_dir), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    pid = data.get("pid") if isinstance(data, dict) else None
+    return data if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+
+
+def register_marker(lock_dir, pid, owner, *, clock=time.time):
+    """Announce a priority waiter: other waiters stand aside while it lives. Temporary file and rename, so a reader
+    never sees a prefix; overwrites an earlier marker (as the other implementation of the lock does). False, never an
+    exception, when it cannot be written: the waiter then queues like everyone else."""
+    path = marker_path(lock_dir)
+    tmp = f"{path}.{pid}.tmp"
+    try:
+        os.makedirs(lock_dir, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"pid": pid, "owner": owner, "at": iso_now(clock)}, f)
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
+
+
+def clear_marker(lock_dir, pid):
+    """Remove the marker when it is `pid`'s or none is left; another waiter's marker stays (False)."""
+    marker = read_marker(lock_dir)
+    if marker and marker["pid"] != pid:
+        return False
+    try:
+        os.remove(marker_path(lock_dir))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
+def live_marker(lock_dir, *, alive=holder_alive):
+    """The marker while its waiter is alive (a pid reused after `at` is not the waiter); a dead one is ignored and
+    removed, best effort."""
+    marker = read_marker(lock_dir)
+    if marker is None:
+        return None
+    if alive({"pid": marker["pid"], "since": marker.get("at")}):
+        return marker
+    try:
+        os.remove(marker_path(lock_dir))
+    except OSError:
+        pass
+    return None
+
+
+def decide_yield(label, marker, yielding_since, now, *, prefixes, max_min):
+    """("go", "") to try the lock now, ("yield", text) to stand aside this poll, ("bound", text) when the waiter has
+    stood aside for `max_min` minutes and proceeds. A priority waiter never stands aside; `max_min` 0 never yields.
+    `marker` is None when there is none or it is the caller's own; `yielding_since` is None on the first look."""
+    if marker is None or max_min <= 0 or is_priority(label, prefixes):
+        return "go", ""
+    who = f"'{marker.get('owner') or '?'}' (pid {marker['pid']})"
+    waited = 0.0 if yielding_since is None else max(0.0, now - yielding_since)
+    if waited >= max_min * 60:
+        return "bound", (f"lane: YIELD BOUND REACHED after {waited / 60:.1f} min — proceeding although {who} is "
+                         "still waiting")
+    return "yield", (f"lane: YIELDING to {who} — waiting… (a priority waiter goes first; this lane stands aside for "
+                     f"at most {max_min:g} min)")
+
+
 def attach_child(lock_dir, pid, child_pid, pgid):
     """Record the command's pid and process group, so the governor and `abort` reach the whole tree. False when the
     lock no longer names `pid` (it was reaped): a stale owner file is never resurrected."""
