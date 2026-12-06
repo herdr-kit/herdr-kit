@@ -321,3 +321,26 @@ def test_priority_waiter_timeout_clears_its_marker(lock_dir, tmp_path):
     finally:
         holder.kill()
         holder.wait()
+
+
+# --- the LOW findings of the 0.67.0 review ------------------------------------------------------------------------
+
+def test_signal_between_acquire_and_flag_still_releases(lock_dir, monkeypatch):
+    real = ll.try_acquire
+
+    def acquire_then_signal(*a, **kw):
+        got = real(*a, **kw)
+        os.kill(os.getpid(), signal.SIGTERM)       # lands right after the lock was taken
+        return got
+    monkeypatch.setattr(ll, "try_acquire", acquire_then_signal)
+    rc, err = run(lock_dir, [PY, "-c", "pass"])
+    assert rc == 130
+    assert not os.path.exists(ll.lock_path(lock_dir))
+
+
+def test_release_timeout_is_reported(lock_dir):
+    mutex = ll.heavy_lane(lock_dir).mutex
+    rc, err = run(lock_dir, [PY, "-c", f"import os; os.mkdir({mutex!r})"], release_wait_s=0.2)
+    assert rc == 0
+    assert "could not remove the lock directory" in err and "the next waiter takes it" in err
+    assert os.path.isdir(ll.lock_path(lock_dir))        # left for the next waiter, as the message says
