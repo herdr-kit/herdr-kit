@@ -212,7 +212,7 @@ def test_the_example_holds_no_secret_and_no_credential_key():
 def test_this_release_adds_no_command_and_no_other_key():
     parser = cli.build_parser()
     sub = next(a for a in parser._actions if a.__class__.__name__ == "_SubParsersAction")
-    assert sorted(sub.choices) == sorted(COMMANDS_0_64_0)
+    assert sorted(sub.choices) == sorted([*COMMANDS_0_64_0, "repo-hygiene"])         # the second: repo hygiene
     old = set(json.loads(KEYS_0_64_0.read_text(encoding="utf-8")))
     now = {k.pattern for k in keys.REGISTRY}
     assert old <= now and now - old == {"profile.providers", "features.migrate_same_profile",    # the second: 0.66.2

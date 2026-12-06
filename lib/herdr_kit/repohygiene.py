@@ -543,3 +543,67 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
         except Exception:     # noqa: BLE001, S110 - the copy is a courtesy
             pass
 
+
+# --- status and doctor ------------------------------------------------------------------------------------------------
+
+def status(cfg, now=None, path=None):
+    """What `hk repo-hygiene status` shows, from the state file."""
+    now = time.time() if now is None else now
+    state = load_state(path or state_path())
+    sent = state.get("sent") if isinstance(state.get("sent"), dict) else {}
+    orphans = state.get("orphans") if isinstance(state.get("orphans"), dict) else {}
+    return {"enabled": cfg.repo_hygiene["enabled"], "every_minutes": cfg.repo_hygiene["every_minutes"],
+            "orgs": cfg.repo_hygiene["orgs"], "last_run": state.get("last_run"), "last_ok": state.get("last_ok"),
+            "repos": state.get("repos", 0), "failed": state.get("failed", 0),
+            "alarms_24h": sum(1 for v in sent.values() if isinstance(v, (int, float)) and now - v < DAY_H * 3600),
+            "orphans": dict(sorted(orphans.items())), "orphans_total": sum(v for v in orphans.values() if isinstance(v, int))}
+
+
+def _ago(now, ts):
+    if not isinstance(ts, (int, float)):
+        return "never"
+    minutes = int((now - ts) // 60)
+    return f"{minutes} min ago" if minutes < 120 else f"{minutes // 60} h ago"
+
+
+def render_status(doc, now=None):
+    now = time.time() if now is None else now
+    lines = [f"repo_hygiene: {'on' if doc['enabled'] else 'off'}, every {doc['every_minutes']} min, "
+             f"orgs: {', '.join(doc['orgs']) or '(none)'}",
+             f"last run: {_ago(now, doc['last_run'])}; last good run: {_ago(now, doc['last_ok'])}",
+             f"repos seen: {doc['repos']}, failed: {doc['failed']}",
+             f"alarms in the last 24 h: {doc['alarms_24h']}",
+             f"branches without a PR, last commit older than 30 days: total {doc['orphans_total']}"]
+    lines += [f"  {repo}  {n}" for repo, n in doc["orphans"].items() if n]
+    return "\n".join(lines)
+
+
+def doctor_check(cfg, check):
+    """Rows `repo_hygiene` when it is on: no orgs, no good run in three intervals, an owner that is not a known agent.
+    Never raises."""
+    from .doctor import OK, WARN
+    st = cfg.repo_hygiene
+    if not st["enabled"]:
+        return
+    try:
+        if not st["orgs"]:
+            check(WARN, "repo_hygiene: orgs is empty, nothing is checked", "set repo_hygiene.orgs in config.toml",
+                  id="repo_hygiene")
+            return
+        state = load_state(state_path())
+        now = time.time()
+        wait = 3 * st["every_minutes"] * 60
+        ok = state.get("last_ok")
+        if state and (not isinstance(ok, (int, float)) or now - ok > wait):
+            check(WARN, f"repo_hygiene: no successful run in the last {3 * st['every_minutes']} min",
+                  "hk repo-hygiene run --dry-run; hk compact status", id="repo_hygiene")
+        else:
+            check(OK, f"repo_hygiene: {len(st['orgs'])} org(s), {state.get('repos', 0)} repos, "
+                  f"last good run {_ago(now, ok)}", id="repo_hygiene")
+        known = {name for proj in cfg.projects for name, _ in config_mod.pane_agents(proj, max(proj.pane_count, len(proj.agents)))}
+        for agent in dict.fromkeys(o["agent"] for o in st["owners"]):
+            if agent not in known:
+                check(WARN, f"repo_hygiene: owner {agent} is not a known agent", "fix repo_hygiene.owner in config.toml",
+                      id=f"repo_hygiene:owner:{agent}")
+    except Exception as err:    # noqa: BLE001 - doctor must go on with its other checks
+        check(WARN, f"repo_hygiene: check failed ({err or type(err).__name__})", "hk compact status", id="repo_hygiene")
