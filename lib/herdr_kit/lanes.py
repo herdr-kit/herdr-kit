@@ -366,5 +366,22 @@ def lock_doctor_check(cfg, check):
                     f"{owner.get('pid')}), is not running; the next waiter reaps it",
               "`hk lanes status`; `hk lanes abort --as <label>` clears it now", id="lane_lock", unlocks="")
         return
+    slots = cfg.lanes["light_slots"]
+    light_dir = os.path.join(lock_dir, lane_lock.LIGHT_DIR)
+    beyond = sorted(int(name[5:]) for name in (os.listdir(light_dir) if os.path.isdir(light_dir) else [])
+                    if name.startswith("slot-") and name[5:].isdigit() and int(name[5:]) >= slots)
+    if beyond:
+        check(WARN, f"lane_lock: {light_dir} has slot-{beyond[0]}, beyond [lanes] light_slots = {slots}: another "
+                    "implementation of the lock uses more slots than this configuration counts",
+              "set [lanes] light_slots to the number of slots the other implementation uses", id="lane_lock",
+              unlocks="")
+        return
+    for slot, held in enumerate(lane_lock.read_owner(lane_lock.light_lane(lock_dir, n)) for n in range(slots)):
+        if held and not lane_lock.holder_alive(held):
+            check(WARN, f"lane_lock: the holder of light slot {slot}, '{held.get('owner') or 'unknown'}' (pid "
+                        f"{held.get('pid')}), is not running; the next light waiter reaps it",
+                  "`hk lanes status`; `hk lanes abort --lane light --as <label>` clears it now", id="lane_lock",
+                  unlocks="")
+            return
     check(OK, f"lane_lock: {lock_dir} writable, " + (f"lane held by '{owner.get('owner')}'" if owner else "lane free"),
           id="lane_lock")

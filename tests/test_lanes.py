@@ -193,7 +193,7 @@ def test_cli_lanes_status_and_release(write_config, monkeypatch, capsys):
     cli.main(["lanes", "status"])
     lines = capsys.readouterr().out.splitlines()
     assert "next tick: 0 background, 0 release (dry run)" in lines
-    assert lines[-1] == "exclusive: free; light: 0/0"          # then the lock's own part (lane_lock.status_lines)
+    assert lines[-1] == "exclusive: free; light: 0/2"          # then the lock's own part (lane_lock.status_lines)
     cli.main(["lanes", "release"])
     assert capsys.readouterr().out.strip() == "released 1 lane process(es) from background"
     assert prio.calls == [(4, 20, 0)]

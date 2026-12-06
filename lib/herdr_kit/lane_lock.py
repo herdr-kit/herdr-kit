@@ -527,6 +527,40 @@ def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock
     return True, f"lane: ABORTED — killed pid {owner.get('pid')}{child} owned by '{label}', lock released"
 
 
+def abort_light(lock_dir, caller_label, slots, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None,
+                wait_s=RECLAIM_WAIT_S):
+    """`abort --lane light`: kill the command (process group) and wrapper of every light slot whose label is the
+    caller's and release those slots. Returns (ok, message); a refusal (slots held, none the caller's) signals nothing."""
+    held = [(n, o) for n, o in ((n, read_owner(light_lane(lock_dir, n))) for n in range(slots)) if o]
+    if not held:
+        return True, f"lane: free ({lock_dir}) — no light slot held, nothing to abort"
+    def label_of(o):
+        return o.get("owner") or f"unknown-{o.get('pid')}"
+
+    mine = [(n, o) for n, o in held if label_of(o) == caller_label]
+    if not mine:
+        who = "; ".join(f"light slot {n}: '{label_of(o)}' (pid {o.get('pid')}, cwd {o.get('cwd')}, since "
+                        f"{o.get('since')})" for n, o in held)
+        return False, (f"lane: ABORT REFUSED — no light slot is held by '{caller_label}': {who}. Only the owner of a "
+                       f"lane may abort it: pass --as <label> or set {OWNER_ENV} to the label the holder used, or ask "
+                       "its owner. Never kill the wrapper by process name.")
+    messages = []
+    for n, owner in mine:
+        lane = light_lane(lock_dir, n)
+        audit_kill(lane, event="ABORTED", signal_name="SIGKILL", reason="label-match", target=owner, caller=caller,
+                   clock=clock, err=err)
+        if owner.get("childPid"):
+            kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
+        kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
+        removed = _remove_if_still(lane, lambda now, o=owner: now.get("pid") == o.get("pid")
+                                   and now.get("since") == o.get("since"), clock=clock, wait_s=wait_s)
+        tail = "lock released" if removed else ("the slot directory was not removed (a reclaim is in progress or the "
+                                                "slot changed hands) — the next waiter takes it")
+        messages.append(f"lane: ABORTED — killed pid {owner.get('pid')} owned by '{caller_label}' (light slot {n}), "
+                        f"{tail}")
+    return True, "\n".join(messages)
+
+
 def format_stall_record(*, at, owner, stall_ms, run_ms, rc, cmd, lane="heavy"):
     text = " ".join(" ".join(cmd).split())
     return (f"{at} owner={owner} stall_ms={max(0, round(stall_ms))} run_ms={max(0, round(run_ms))} rc={rc} "
@@ -540,19 +574,32 @@ def _holder_line(owner):
     return f"pid {owner.get('pid')} owner '{label}' since {owner.get('since', '?')} ({' '.join(owner.get('argv') or ['?'])})"
 
 
-def status_lines(lock_dir, *, alive=holder_alive, cwd_missing=cwd_missing):
-    """The lock's part of `hk lanes status`; the last line is `exclusive: HELD|free; light: 0/0`."""
+def status_lines(lock_dir, slots=2, *, alive=holder_alive, cwd_missing=cwd_missing):
+    """The lock's part of `hk lanes status`: the exclusive lock, each held light slot, the live priority marker; the
+    last line is `exclusive: HELD|free; light: n/N` (n live-held slots of N)."""
     owner = read_owner(lock_dir)
     if not owner:
-        return [f"heavy lane: free ({lock_dir})", "exclusive: free; light: 0/0"]
-    label = owner.get("owner") or f"unknown-{owner.get('pid')}"
-    live = "alive" if alive(owner) else "DEAD — will be reaped by the next waiter"
-    cwd = owner.get("cwd")
-    where = f"MISSING (was: {cwd})" if isinstance(cwd, str) and cwd and cwd_missing(cwd) else cwd
-    child = f", child pid {owner['childPid']}" if owner.get("childPid") else ""
-    group = f", pgid {owner['pgid']}" if owner.get("pgid") else ""
-    return [f"heavy lane: held by '{label}' (pid {owner.get('pid')}, {live}{child}{group}, since {owner.get('since')})",
-            f"  cwd: {where}", f"  cmd: {' '.join(owner.get('argv') or ['?'])}", "exclusive: HELD; light: 0/0"]
+        lines = [f"heavy lane: free ({lock_dir})"]
+    else:
+        label = owner.get("owner") or f"unknown-{owner.get('pid')}"
+        live = "alive" if alive(owner) else "DEAD — will be reaped by the next waiter"
+        cwd = owner.get("cwd")
+        where = f"MISSING (was: {cwd})" if isinstance(cwd, str) and cwd and cwd_missing(cwd) else cwd
+        child = f", child pid {owner['childPid']}" if owner.get("childPid") else ""
+        group = f", pgid {owner['pgid']}" if owner.get("pgid") else ""
+        lines = [f"heavy lane: held by '{label}' (pid {owner.get('pid')}, {live}{child}{group}, "
+                 f"since {owner.get('since')})", f"  cwd: {where}", f"  cmd: {' '.join(owner.get('argv') or ['?'])}"]
+    live_slots = 0
+    for slot, held in enumerate(light_owners(lock_dir, slots, alive=alive)):
+        if held:
+            live_slots += 1
+            lines.append(f"light slot {slot}: held by {_holder_line(held)}")
+    marker = live_marker(lock_dir, alive=alive)
+    if marker:
+        lines.append(f"priority waiter: '{marker.get('owner') or '?'}' (pid {marker['pid']}, since "
+                     f"{marker.get('at', '?')}) goes first; other waiters stand aside for it")
+    lines.append(f"exclusive: {'HELD' if owner else 'free'}; light: {live_slots}/{slots}")
+    return lines
 
 
 class _Signalled(Exception):

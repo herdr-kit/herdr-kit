@@ -1309,3 +1309,26 @@ def test_state_legacy_rows_are_the_default_pools_and_hidden_from_an_agent_of_ano
     as_caller(monkeypatch, "sess-d")
     code, out, err = cli_doctor(capsys)
     assert "sess-d-agentdd" in out
+
+
+def test_doctor_warns_about_a_slot_beyond_light_slots(env, capsys, tmp_path):
+    """Another implementation of the lock may use more light slots than [lanes] light_slots counts."""
+    lock_dir = tmp_path / "lanes"
+    (lock_dir / "heavy-lane.light" / "slot-2").mkdir(parents=True)
+    env.config(f'[lanes]\nlock_dir = "{lock_dir}"\nlight_slots = 2\n')
+    code, out = env.run(capsys)
+    assert "  ! lane_lock:" in out and "slot-2" in out and "light_slots = 2" in out
+    env.config(f'[lanes]\nlock_dir = "{lock_dir}"\nlight_slots = 3\n')
+    code, out = env.run(capsys)
+    assert f"  ✓ lane_lock: {lock_dir} writable, lane free" in out
+
+
+def test_doctor_warns_about_a_dead_light_slot_holder(env, capsys, tmp_path):
+    from herdr_kit import lane_lock
+    lock_dir = tmp_path / "lanes"
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    lane_lock.try_acquire_light(str(lock_dir), 2, pid=dead.pid, cwd=str(tmp_path), argv=["x"], owner="ghost")
+    env.config(f'[lanes]\nlock_dir = "{lock_dir}"\n')
+    code, out = env.run(capsys)
+    assert "  ! lane_lock: the holder of light slot 0, 'ghost'" in out and "abort --lane light" in out

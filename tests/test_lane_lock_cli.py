@@ -97,12 +97,12 @@ def test_owner_flag_labels_the_holder_and_abort_matches(hk, lock_dir):
 
 def test_status_free_and_held_last_line(hk, lock_dir):
     free = hk("lanes", "status")
-    assert free.returncode == 0 and free.stdout.splitlines()[-1] == "exclusive: free; light: 0/0"
+    assert free.returncode == 0 and free.stdout.splitlines()[-1] == "exclusive: free; light: 0/2"
     holder = hk("lanes", "run", "--owner", "agent:x", "--", "sleep", "30", wait=False)
     try:
         assert wait_for(lambda: (ll.read_owner(lock_dir) or {}).get("childPid"))
         held = hk("lanes", "status")
-        assert held.stdout.splitlines()[-1] == "exclusive: HELD; light: 0/0"
+        assert held.stdout.splitlines()[-1] == "exclusive: HELD; light: 0/2"
         assert "held by 'agent:x'" in held.stdout and "sleep 30" in held.stdout
     finally:
         holder.send_signal(signal.SIGTERM)
@@ -135,3 +135,27 @@ def test_owner_env_and_held_env_from_config(hk, lock_dir):
 def test_lock_commands_work_with_governor_disabled(hk):
     got = hk("lanes", "run", "--", PY, "-c", "pass")
     assert got.returncode == 0 and "ACQUIRED" in got.stderr
+
+
+def test_run_lane_light_and_status_counts(hk, lock_dir):
+    got = hk("lanes", "run", "--lane", "light", "--", PY, "-c", "pass")
+    assert got.returncode == 0 and "ACQUIRED light slot 0" in got.stderr
+    assert open(ll.audit_path(lock_dir)).read().splitlines()[-1].endswith("lane=light")
+    holder = hk("lanes", "run", "--lane", "light", "--owner", "lw", "--", "sleep", "30", wait=False)
+    try:
+        assert wait_for(lambda: (ll.read_owner(ll.light_lane(lock_dir, 0)) or {}).get("childPid"), 30.0)
+        status = hk("lanes", "status", extra_config="light_slots = 3\n")
+        assert "light slot 0: held by pid" in status.stdout and status.stdout.splitlines()[-1] == (
+            "exclusive: free; light: 1/3")
+        refused = hk("lanes", "abort", "--lane", "light", "--as", "someone-else")
+        assert refused.returncode == 1 and "ABORT REFUSED" in refused.stderr
+        aborted = hk("lanes", "abort", "--lane", "light", "--as", "lw")
+        assert aborted.returncode == 0 and "ABORTED" in aborted.stdout and "light slot 0" in aborted.stdout
+    finally:
+        holder.send_signal(signal.SIGTERM)
+        holder.communicate(timeout=30)
+
+
+def test_run_lane_bogus_is_a_usage_error(hk):
+    got = hk("lanes", "run", "--lane", "bogus", "--", PY, "-c", "pass")
+    assert got.returncode == 2 and "invalid choice" in got.stderr
