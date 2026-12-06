@@ -770,7 +770,8 @@ def lanes_defaults():
     from .lanes import DEFAULT_PATTERNS
     lock_dir = str(state_dir() / "lanes")
     return {"enabled": False, "dry_run": True, "patterns": list(DEFAULT_PATTERNS),
-            "protect": lanes_protect_default(lock_dir), "lock_dir": lock_dir, "held_env": [], "owner_env": []}
+            "protect": lanes_protect_default(lock_dir), "lock_dir": lock_dir, "held_env": [], "owner_env": [],
+            "priority_prefixes": ["promote:"], "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": []}
 
 
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -812,13 +813,27 @@ def load_lanes(raw, errors):
             out["protect"] = lanes_protect_default(out["lock_dir"])
         else:
             errors.append("lanes.lock_dir: use a directory path")
-    for key in ("held_env", "owner_env"):
+    for key in ("held_env", "owner_env", "light_held_env"):
         if key in st:
             names = st[key]
             if isinstance(names, list) and all(isinstance(x, str) and ENV_NAME_RE.fullmatch(x) for x in names):
                 out[key] = list(names)
             else:
                 errors.append(f"lanes.{key}: use a list of environment variable names")
+    if "priority_prefixes" in st:
+        prefixes = st["priority_prefixes"]
+        if isinstance(prefixes, list) and all(isinstance(x, str) and x for x in prefixes):
+            out["priority_prefixes"] = list(prefixes)
+        else:
+            errors.append("lanes.priority_prefixes: use a list of non-empty strings")
+    for key, floor, message in (("priority_yield_max_min", 0, "use a whole number of minutes, 0 or more"),
+                                ("light_slots", 1, "use a whole number, 1 or more")):
+        if key in st:
+            n = st[key]
+            if isinstance(n, int) and not isinstance(n, bool) and n >= floor:
+                out[key] = n
+            else:
+                errors.append(f"lanes.{key}: {message}")
     if "protect" in st:
         paths = st["protect"]
         if isinstance(paths, list) and all(isinstance(x, str) and x for x in paths):
