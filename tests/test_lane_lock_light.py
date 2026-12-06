@@ -92,3 +92,120 @@ def test_lanes_name_their_paths(lock_dir):
     assert light.lock == str(lock_dir / "heavy-lane.light" / "slot-1")
     assert light.mutex == str(lock_dir / "heavy-lane.light" / "slot-1.reclaim")
     assert light.root == str(lock_dir) and light.kind == "light" and light.slot == 1
+
+
+# --- `run --lane light` ------------------------------------------------------------------------------------------------
+
+import io  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+PY = sys.executable
+
+
+def run_light(lock_dir, argv, label="t", **kw):
+    err = io.StringIO()
+    kw.setdefault("poll_s", 0.05)
+    if "env" in kw:
+        kw["env"] = {**os.environ, **kw["env"]}
+    rc = ll.run(argv, lock_dir=str(lock_dir), label=label, err=err, lane="light", **kw)
+    return rc, err.getvalue()
+
+
+def sleeper():
+    return subprocess.Popen([PY, "-c", "import time; time.sleep(30)"])
+
+
+def hold_slots(lock_dir, slots):
+    procs = [sleeper() for _ in range(slots)]
+    for p in procs:
+        assert acquire(lock_dir, p.pid, slots=slots) is not None
+    return procs
+
+
+def stop(procs):
+    for p in procs:
+        p.kill()
+        p.wait()
+
+
+def test_light_runs_while_heavy_is_held_and_reverse(lock_dir):
+    holder = sleeper()
+    assert ll.try_acquire(str(lock_dir), pid=holder.pid, cwd="/", argv=["x"], owner="h")
+    try:
+        rc, err = run_light(lock_dir, [PY, "-c", "pass"])
+        assert rc == 0 and "ACQUIRED light slot 0" in err and "RELEASED" in err
+    finally:
+        stop([holder])
+    slots = hold_slots(lock_dir, 2)
+    try:
+        err = io.StringIO()
+        rc = ll.run([PY, "-c", "pass"], lock_dir=str(lock_dir), label="t", err=err, poll_s=0.05)
+        assert rc == 0 and "ACQUIRED by pid" in err.getvalue()
+    finally:
+        stop(slots)
+
+
+def test_light_third_waits_for_a_slot(lock_dir):
+    slots = hold_slots(lock_dir, 1)
+    threading.Timer(0.5, lambda: stop(slots)).start()
+    t0 = time.time()
+    rc, err = run_light(lock_dir, [PY, "-c", "pass"], light_slots=1, report_s=0.1)
+    assert rc == 0 and time.time() - t0 >= 0.4
+    assert "QUEUED" in err and "light slot" in err and "ACQUIRED light slot 0" in err
+
+
+def test_two_light_slots_run_two_at_once(lock_dir, tmp_path):
+    out = tmp_path / "times.txt"
+    code = f"import time; open({str(out)!r}, 'a').write(str(time.time()) + '\\n'); time.sleep(1.0)"
+    drivers = []
+    for i in range(3):
+        script = tmp_path / f"d{i}.py"
+        script.write_text(
+            f"import sys\nsys.path.insert(0, {str(__import__('pathlib').Path(ll.__file__).parents[1])!r})\n"
+            f"from herdr_kit import lane_lock as ll\n"
+            f"sys.exit(ll.run([{PY!r}, '-c', {code!r}], lock_dir={str(lock_dir)!r}, label='l{i}', poll_s=0.05, "
+            f"lane='light', light_slots=2))\n")
+        drivers.append(subprocess.Popen([PY, str(script)], stderr=subprocess.DEVNULL))
+    assert [d.wait(timeout=30) for d in drivers] == [0, 0, 0]
+    starts = sorted(float(x) for x in out.read_text().split())
+    assert starts[1] - starts[0] < 0.8 and starts[2] - starts[0] >= 0.9     # two at once, the third waited
+
+
+def test_light_stale_held_env_does_not_skip_the_queue(lock_dir):
+    slots = hold_slots(lock_dir, 1)
+    try:
+        rc, err = run_light(lock_dir, [PY, "-c", "pass"], light_slots=1, timeout_min=0.03,
+                            env={ll.LIGHT_HELD_ENV: "999999"})
+        assert rc == 2 and "QUEUED" in err
+    finally:
+        stop(slots)
+
+
+def test_light_nested_runs_at_once(lock_dir):
+    slots = hold_slots(lock_dir, 1)
+    try:
+        rc, err = run_light(lock_dir, [PY, "-c", "pass"], light_slots=1, env={ll.LIGHT_HELD_ENV: str(slots[0].pid)})
+        assert rc == 0 and "ACQUIRED" not in err
+    finally:
+        stop(slots)
+
+
+def test_light_held_env_names_from_config_count(lock_dir):
+    rc, err = run_light(lock_dir, [PY, "-c", "pass"], light_held_env=("MY_LIGHT",), env={"MY_LIGHT": "yes"})
+    assert rc == 0 and "ACQUIRED" not in err           # a non-numeric value is taken as "inside a slot"
+
+
+def test_light_child_env(lock_dir, tmp_path):
+    out = tmp_path / "env.txt"
+    code = (f"import os; open({str(out)!r}, 'w').write(' '.join(os.environ.get(k) or '-' for k in "
+            "('HK_LANE_LIGHT_HELD', 'HK_LANE_HELD', 'MY_LIGHT', 'MISE_TASK_PGID_MANAGED')))")
+    rc, _ = run_light(lock_dir, [PY, "-c", code], light_held_env=("MY_LIGHT",), env={"HK_LANE_HELD": ""})
+    assert rc == 0 and out.read_text() == f"{os.getpid()} - {os.getpid()} 1"
+
+
+def test_stall_record_names_the_lane(lock_dir):
+    rc, _ = run_light(lock_dir, [PY, "-c", "pass"])
+    assert rc == 0
+    [line] = (lock_dir / "lane-audit.log").read_text().splitlines()
+    assert line.endswith("lane=light") and not os.path.exists(ll.light_lane(str(lock_dir), 0).lock)

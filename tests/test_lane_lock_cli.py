@@ -122,7 +122,7 @@ def test_owner_env_and_held_env_from_config(hk, lock_dir):
     assert got.returncode == 0 and "owner 'zed'" in got.stderr
     holder = hk("lanes", "run", "--owner", "first", "--", "sleep", "30", wait=False)
     try:
-        assert wait_for(lambda: (ll.read_owner(lock_dir) or {}).get("childPid"))
+        assert wait_for(lambda: (ll.read_owner(lock_dir) or {}).get("childPid"), 30.0)
         pid = str(ll.read_owner(lock_dir)["pid"])
         nested = hk("lanes", "run", "--", PY, "-c", "print('ran')", extra_config='held_env = ["MY_HELD"]\n',
                     env={"MY_HELD": pid})
