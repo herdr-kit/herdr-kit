@@ -82,7 +82,7 @@ def test_every_ci_job_runs_on_the_pull_request_pool():
     """A job added to ci.yml lands on CI_RUNNER, the pool branch protection waits for, and never on macOS."""
     text = CI.read_text(encoding="utf-8")
     jobs = re.split(r"^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1], flags=re.M)
-    assert jobs[1::2] == ["test", "e2e"]
+    assert jobs[1::2] == ["test", "e2e", "identity"]
     for name, body in zip(jobs[1::2], jobs[2::2], strict=True):
         assert "    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}\n" in body, name
     assert not [line for line in text.lower().splitlines() if "macos" in line and not line.lstrip().startswith("#")]
