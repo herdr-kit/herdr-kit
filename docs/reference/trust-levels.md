@@ -235,9 +235,13 @@ table:
 | `lanes.dry_run` | user | never | log what the lane governor would do, change nothing |
 | `lanes.enabled` | user | never | the daemon backgrounds heavy lanes while a heavy-lane lock is held |
 | `lanes.held_env` | user | never | environment variable names that mark a command as already running inside the heavy lane |
+| `lanes.light_held_env` | user | never | environment variable names that mark a command as already running inside a light slot |
+| `lanes.light_slots` | user | never | how many light-lane slots there are |
 | `lanes.lock_dir` | user | never | the directory of the heavy-lane lock and its audit log |
 | `lanes.owner_env` | user | never | environment variable names that carry the label of a lane's owner |
 | `lanes.patterns` | user | never | regular expressions naming heavy-lane commands |
+| `lanes.priority_prefixes` | user | never | label prefixes whose lane waiters go before the others |
+| `lanes.priority_yield_max_min` | user | never | minutes a waiter stands aside for a priority waiter, 0 never |
 | `lanes.protect` | user | never | owner.json files of the locks whose holder is protected |
 | `machine` | user | never | machine-scoped: set it in machine.toml |
 | `placement` | user | never | where a new agent starts decides which account it runs under and what is done to other sessions' fleet; only your own file |

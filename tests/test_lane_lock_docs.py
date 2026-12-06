@@ -16,5 +16,6 @@ def test_the_reference_page_describes_the_lock():
 
 def test_every_new_key_has_a_trust_level():
     table = (ROOT / "docs" / "reference" / "trust-levels.md").read_text(encoding="utf-8")
-    for key in ("lanes.lock_dir", "lanes.held_env", "lanes.owner_env"):
+    for key in ("lanes.lock_dir", "lanes.held_env", "lanes.owner_env", "lanes.priority_prefixes",
+                "lanes.priority_yield_max_min", "lanes.light_slots", "lanes.light_held_env"):
         assert f"| `{key}` | user | never |" in table, key

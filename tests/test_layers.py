@@ -604,7 +604,9 @@ SCHEMA = (
        ("priorities.full_view_roles", ["hq"])]
     + [("doctor.min_free_gib", 50)]
     + [("lanes.enabled", True), ("lanes.dry_run", False), ("lanes.patterns", ["x"]), ("lanes.protect", ["~/x"]),
-                                  ("lanes.lock_dir", "~/x"), ("lanes.held_env", ["X"]), ("lanes.owner_env", ["X"])]
+                                  ("lanes.lock_dir", "~/x"), ("lanes.held_env", ["X"]), ("lanes.owner_env", ["X"]),
+                                  ("lanes.priority_prefixes", ["x:"]), ("lanes.priority_yield_max_min", 3),
+                                  ("lanes.light_slots", 2), ("lanes.light_held_env", ["X"])]
     + [("watches.enabled", True), ("watch[].name", "ci"), ("watch[].agent", "a/b"), ("watch[].command", ["x"]),
        ("watch[].every", "5m"), ("watch[].timeout", "1m"), ("watch[].heartbeat", "1h"), ("watch[].cwd", "~"),
        ("watch[].ignore", ["x"])]
