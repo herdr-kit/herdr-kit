@@ -242,6 +242,7 @@ NOT_READ_ONLY = {
     "config": "config show is in COMMANDS; edit and migrate write the config",
     "trust": "trust --list is in COMMANDS; apply writes",
     "untrust": "writes",
+    "repo-hygiene": "reads GitHub for the organisations of [repo_hygiene] (no per-pool data); see ACTION_NOT_READ_ONLY",
     "version": "prints the version only",
     "shell-init": "prints shell code",
     "_hook": "reads stdin",
@@ -271,6 +272,9 @@ ACTION_NOT_READ_ONLY = {
     "inbox read": "an act on one mailbox; refused across pools (pools.crossing)",
     "inbox hook": "a hook, reads stdin",
     "lanes release": "a writing tool, listed under Known limits",
+    "repo-hygiene run": "an act like the daemon's own pass: it reads GitHub and sends alarms to the owners of the configured "
+                        "repositories, which are not per-pool data (repohygiene.py)",
+    "repo-hygiene status": "prints the state file of the watch: counts and repository names of the configured organisations",
     "msg-policy hook": "a PreToolUse hook, reads stdin",
     "msg-policy snippet": "prints the policy text of the config, no names",
     "plugins list": "the plugin catalogue, not per pool",
