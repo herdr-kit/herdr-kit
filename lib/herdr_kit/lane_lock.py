@@ -1,0 +1,548 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+"""The exclusive heavy-lane lock: `hk lanes run|abort|status`.
+
+One machine, one heavy lane. A process that wants it queues behind the holder, runs its command in a process group
+of its own, and releases the lane when the command ends. The lock is a directory made with `mkdir` (atomic on every
+POSIX filesystem), `heavy-lane.lock/owner.json` names the holder, and the waiting wrappers poll. There is no daemon
+and no preemption: a running holder is never signalled by a waiter. The only paths that signal another holder are
+`abort` (its own label only) and the reap of a holder whose working directory is gone, both written to the audit log
+before the first signal. The lane governor (`lanes.py`) reads the same `owner.json` and puts every other heavy
+process of the user into Darwin background while the lock is held.
+
+The layout and the `owner.json` fields are a wire format shared with other implementations of the same lock, so two
+of them can work on one lock directory.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+LOCK_NAME = "heavy-lane.lock"
+RECLAIM_NAME = "heavy-lane.reclaim"
+OWNER_FILE = "owner.json"
+AUDIT_FILE = "lane-audit.log"
+HELD_ENV = "HK_LANE_HELD"
+OWNER_ENV = "HK_LANE_OWNER"
+MISE_ENV = "MISE_TASK_PGID_MANAGED"      # makes a nested `mise run` stay in the group `abort` kills
+POLL_S = 2.0
+REPORT_S = 120.0
+START_SLACK = 10          # seconds: a process start read from `ps` etime (whole seconds)
+OWNERLESS_GRACE_S = 30.0  # a lock directory without owner.json this young is a holder between mkdir and its write
+KILL_GRACE_S = 10.0       # a forwarded signal gets this long before the group is killed
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def lock_path(lock_dir):
+    return os.path.join(lock_dir, LOCK_NAME)
+
+
+def audit_path(lock_dir):
+    return os.path.join(lock_dir, AUDIT_FILE)
+
+
+def iso_now(clock=time.time):
+    return datetime.fromtimestamp(clock(), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def read_owner(lock_dir):
+    """The holder's owner.json as a dict; None when it is missing, half-written or not an object."""
+    try:
+        with open(os.path.join(lock_path(lock_dir), OWNER_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_owner(lock_dir, owner):
+    """Atomic: a reader sees the old bytes or the new ones, never a prefix."""
+    target = os.path.join(lock_path(lock_dir), OWNER_FILE)
+    tmp = f"{target}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(owner, f)
+    os.replace(tmp, target)
+
+
+def _pid(value):
+    """A usable pid: an int above 1 (not a bool, not init or a process group)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 1 else None
+
+
+def pid_alive(pid):
+    if _pid(pid) is None:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _ps_etime(pid):
+    """Seconds since the process started, from `ps`; None when that cannot be read."""
+    from .lanes import _seconds
+    try:
+        out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        return _seconds(out.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def holder_alive(owner, *, ps_etime=_ps_etime, clock=time.time):
+    """The holder's pid is a live process, and not a pid reused after the holder died (it did not start after the
+    owner's `since`). A start that cannot be read counts as alive: nothing is reaped on a guess."""
+    pid = _pid(owner.get("pid"))
+    if pid is None or not pid_alive(pid):
+        return False
+    from .lanes import _parse_since
+    since = _parse_since(owner.get("since")) if owner.get("since") else None
+    if since is None:
+        return True
+    etime = ps_etime(pid)
+    return etime is None or clock() - etime <= since + START_SLACK
+
+
+def owner_label(pid, env, owner_env=()):
+    """HK_LANE_OWNER, else the first set name of `owner_env`, else `unknown-<pid>`. `abort` matches on it."""
+    for name in (OWNER_ENV, *owner_env):
+        if env.get(name):
+            return env[name]
+    return f"unknown-{pid}"
+
+
+def cwd_missing(path):
+    """True only when the path is gone (ENOENT): any other failure (EACCES, an unmounted volume) is not proof."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def caller_identity():
+    """Who runs this process: pid, ppid and its command, cwd, argv. Never raises, never reads the environment."""
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = "?"
+    ppid, cmd = os.getppid(), ""
+    try:
+        with open(f"/proc/{ppid}/cmdline", "rb") as f:
+            cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    except OSError:
+        pass
+    if not cmd:
+        try:
+            cmd = subprocess.run(["ps", "-o", "args=", "-p", str(ppid)], capture_output=True, text=True,
+                                 timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {"pid": os.getpid(), "ppid": ppid, "ppid_cmd": cmd or "?", "cwd": cwd, "argv": list(sys.argv)}
+
+
+def _say(err, text):
+    print(f"lane: {text}", file=err, flush=True)
+
+
+def _q(value):
+    """A value of a one-line key=value record: whitespace collapsed, JSON-quoted."""
+    text = " ".join(map(str, value)) if isinstance(value, (list, tuple)) else "" if value is None else str(value)
+    return json.dumps(" ".join(text.split()))
+
+
+def append_audit(lock_dir, line):
+    """One line to the audit log; False (never raises) when it cannot be written."""
+    try:
+        os.makedirs(lock_dir, exist_ok=True)
+        with open(audit_path(lock_dir), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        return False
+    return True
+
+
+def format_kill_record(*, at, event, signal_name, reason, caller, target):
+    parts = [f"{at} event={event} signal={signal_name}"]
+    if reason:
+        parts.append(f"reason={reason}")
+    parts.append("lane=heavy")
+    if caller:
+        parts += [f"caller_pid={caller['pid']} caller_ppid={caller['ppid']} caller_ppid_cmd={_q(caller['ppid_cmd'])}",
+                  f"caller_cwd={_q(caller['cwd'])} caller_argv={_q(caller['argv'])}"]
+    if target:
+        pid = target.get("pid")
+        parts += [f"target_owner={_q(target.get('owner') or f'unknown-{pid}')} target_pid={pid if pid else '?'}",
+                  f"target_child_pid={target.get('childPid') or '?'} target_pgid={target.get('pgid') or '?'}",
+                  f"target_cwd={_q(target.get('cwd'))} target_cmd={_q(target.get('argv'))}"]
+    return " ".join(parts)
+
+
+def audit_kill(lock_dir, *, event, signal_name, reason, target, caller=caller_identity, with_caller=True,
+               clock=time.time, err=None):
+    """Append one ABORTED / REAPED / SIGNALED line BEFORE any signal is sent. Never raises and never blocks the kill:
+    a line that cannot be written is printed on stderr."""
+    err = err or sys.stderr
+    try:
+        line = format_kill_record(at=iso_now(clock), event=event, signal_name=signal_name, reason=reason,
+                                  caller=caller() if with_caller else None, target=target)
+    except Exception as e:    # noqa: BLE001 - the audit must never be the reason a kill does not happen
+        _say(err, f"{event} audit line could not be built ({e}) — proceeding")
+        return False
+    if append_audit(lock_dir, line):
+        return True
+    _say(err, f"{event} audit line NOT written to {audit_path(lock_dir)} — proceeding anyway: {line}")
+    return False
+
+
+def kill_group_or_pid(pid, pgid, sig, kill=os.kill, err=None):
+    """Signal the process group first (`-pgid` reaches the command and every child that stayed in its group), the
+    single pid when no group was recorded or the group signal failed. Best effort; returns "group" or "pid"."""
+    err = err or sys.stderr
+    if _pid(pgid):
+        try:
+            kill(-pgid, sig)
+            _say(err, f"signalled process group -{pgid} with {signal.Signals(sig).name}")
+            return "group"
+        except OSError as e:
+            _say(err, f"process-group kill of -{pgid} failed ({e.strerror or e}) — falling back to pid {pid}")
+    if _pid(pid):
+        try:
+            kill(pid, sig)
+        except OSError:
+            pass      # already gone, or not ours to signal
+    return "pid"
+
+
+def _take_reclaim_mutex(path, clock):
+    """The reclaim mutex is a directory; one older than the grace is a crashed reclaimer's and is removed."""
+    for _ in range(2):
+        try:
+            os.mkdir(path)
+            return True
+        except FileExistsError:
+            try:
+                if clock() - os.stat(path).st_mtime <= OWNERLESS_GRACE_S:
+                    return False
+                os.rmdir(path)
+            except OSError:
+                return False
+    return False
+
+
+def _verdict(lock_dir, *, cwd_missing, holder_alive, clock):
+    """None while the lock must be waited for; else (reason, owner) for a lock that may be reclaimed."""
+    existing = read_owner(lock_dir)
+    if existing is None:
+        try:
+            age = clock() - os.stat(lock_path(lock_dir)).st_mtime
+        except FileNotFoundError:
+            return "gone", None
+        except OSError:
+            return None
+        return ("ownerless", None) if age > OWNERLESS_GRACE_S else None
+    if not holder_alive(existing):
+        return "holder-pid-dead", existing
+    cwd = existing.get("cwd")
+    if isinstance(cwd, str) and cwd and cwd_missing(cwd):
+        return "holder-cwd-vanished", existing
+    return None
+
+
+def try_acquire(lock_dir, *, pid, cwd, argv, owner, cwd_missing=cwd_missing, kill=os.kill, clock=time.time,
+                caller=caller_identity, holder_alive=holder_alive, before_reclaim=lambda: None, err=None):
+    """One attempt; True when this process now holds the lock. A stale lock is reclaimed: a holder whose pid is gone
+    (or reused), or alive but whose working directory no longer exists (its agent was stopped and its worktree
+    removed, the command kept running), is reaped; a lock directory without owner.json older than the grace is a
+    crash between mkdir and the owner write. Reclaiming runs under its own mutex and judges the holder again under
+    it, so a reclaimer that looked at the old holder never removes the fresh lock another waiter made since."""
+    err = err or sys.stderr
+    os.makedirs(lock_dir, exist_ok=True)
+    lock = lock_path(lock_dir)
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        if not _reclaim(lock_dir, cwd_missing=cwd_missing, kill=kill, clock=clock, caller=caller,
+                        holder_alive=holder_alive, before_reclaim=before_reclaim, err=err):
+            return False
+    write_owner(lock_dir, {"pid": pid, "cwd": cwd, "argv": list(argv), "owner": owner, "childPid": None,
+                           "pgid": None, "since": iso_now(clock)})
+    return True
+
+
+def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before_reclaim, err):
+    judge = dict(cwd_missing=cwd_missing, holder_alive=holder_alive, clock=clock)
+    if _verdict(lock_dir, **judge) is None:
+        return False
+    before_reclaim()
+    mutex = os.path.join(lock_dir, RECLAIM_NAME)
+    if not _take_reclaim_mutex(mutex, clock):
+        return False
+    try:
+        verdict = _verdict(lock_dir, **judge)
+        if verdict is None:
+            return False
+        reason, existing = verdict
+        if existing is not None:
+            _reap(lock_dir, reason, existing, kill=kill, caller=caller, clock=clock, err=err)
+        shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+        try:
+            os.mkdir(lock_path(lock_dir))
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        try:
+            os.rmdir(mutex)
+        except OSError:
+            pass
+
+
+def _reap(lock_dir, reason, existing, *, kill, caller, clock, err):
+    label = existing.get("owner") or f"unknown-{existing.get('pid')}"
+    if reason == "holder-cwd-vanished":
+        _say(err, f"REAPED — holder {existing.get('pid')} owner '{label}' cwd vanished ({existing.get('cwd')})")
+        audit_kill(lock_dir, event="REAPED", signal_name="SIGKILL", reason=reason, target=existing, caller=caller,
+                   clock=clock, err=err)
+        kill_group_or_pid(existing.get("childPid"), existing.get("pgid"), signal.SIGKILL, kill, err)
+        kill_group_or_pid(existing.get("pid"), None, signal.SIGKILL, kill, err)
+    else:
+        _say(err, f"REAPED — holder {existing.get('pid')} owner '{label}' is gone")
+        audit_kill(lock_dir, event="REAPED", signal_name="none", reason=reason, target=existing, caller=caller,
+                   clock=clock, err=err)
+
+
+def attach_child(lock_dir, pid, child_pid, pgid):
+    """Record the command's pid and process group, so the governor and `abort` reach the whole tree. False when the
+    lock no longer names `pid` (it was reaped): a stale owner file is never resurrected."""
+    owner = read_owner(lock_dir)
+    if not owner or owner.get("pid") != pid:
+        return False
+    write_owner(lock_dir, {**owner, "childPid": child_pid, "pgid": pgid})
+    return True
+
+
+def release(lock_dir, pid):
+    """Release the lock when it is still this process's; never someone else's."""
+    owner = read_owner(lock_dir)
+    if owner and owner.get("pid") != pid:
+        return False
+    shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+    return True
+
+
+def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock=time.time, err=None):
+    """Kill the holder's command (its process group) and wrapper and release the lane, only when the holder's label
+    is the caller's. Returns (ok, message); a refusal signals nothing and leaves the lock. Never by process name."""
+    owner = read_owner(lock_dir)
+    if not owner:
+        return True, f"lane: free ({lock_dir}) — nothing to abort"
+    label = owner.get("owner") or f"unknown-{owner.get('pid')}"
+    if label != caller_label:
+        child = f", child pid {owner['childPid']}" if owner.get("childPid") else ""
+        return False, (f"lane: ABORT REFUSED — lock is held by '{label}' (pid {owner.get('pid')}{child}, cwd "
+                       f"{owner.get('cwd')}, since {owner.get('since')}), not '{caller_label}'. Only the owner of a "
+                       f"lane may abort it: pass --as <label> or set {OWNER_ENV} to the label the holder used, or ask "
+                       "its owner. Never kill the wrapper by process name.")
+    audit_kill(lock_dir, event="ABORTED", signal_name="SIGKILL", reason="label-match", target=owner, caller=caller,
+               clock=clock, err=err)
+    if owner.get("childPid"):
+        kill_group_or_pid(owner["childPid"], owner.get("pgid"), signal.SIGKILL, kill, err)
+    kill_group_or_pid(owner.get("pid"), None, signal.SIGKILL, kill, err)
+    shutil.rmtree(lock_path(lock_dir), ignore_errors=True)
+    child = f" (child {owner['childPid']}, process group {owner.get('pgid')})" if owner.get("childPid") else ""
+    return True, f"lane: ABORTED — killed pid {owner.get('pid')}{child} owned by '{label}', lock released"
+
+
+def format_stall_record(*, at, owner, stall_ms, run_ms, rc, cmd):
+    text = " ".join(" ".join(cmd).split())
+    return (f"{at} owner={owner} stall_ms={max(0, round(stall_ms))} run_ms={max(0, round(run_ms))} rc={rc} "
+            f"cmd={text} lane=heavy")
+
+
+def _holder_line(owner):
+    if not owner:
+        return "pid ? owner '?' since ? (?)"
+    label = owner.get("owner") or f"unknown-{owner.get('pid')}"
+    return f"pid {owner.get('pid')} owner '{label}' since {owner.get('since', '?')} ({' '.join(owner.get('argv') or ['?'])})"
+
+
+def status_lines(lock_dir, *, alive=holder_alive, cwd_missing=cwd_missing):
+    """The lock's part of `hk lanes status`; the last line is `exclusive: HELD|free; light: 0/0`."""
+    owner = read_owner(lock_dir)
+    if not owner:
+        return [f"heavy lane: free ({lock_dir})", "exclusive: free; light: 0/0"]
+    label = owner.get("owner") or f"unknown-{owner.get('pid')}"
+    live = "alive" if alive(owner) else "DEAD — will be reaped by the next waiter"
+    cwd = owner.get("cwd")
+    where = f"MISSING (was: {cwd})" if isinstance(cwd, str) and cwd and cwd_missing(cwd) else cwd
+    child = f", child pid {owner['childPid']}" if owner.get("childPid") else ""
+    group = f", pgid {owner['pgid']}" if owner.get("pgid") else ""
+    return [f"heavy lane: held by '{label}' (pid {owner.get('pid')}, {live}{child}{group}, since {owner.get('since')})",
+            f"  cwd: {where}", f"  cmd: {' '.join(owner.get('argv') or ['?'])}", "exclusive: HELD; light: 0/0"]
+
+
+class _Signalled(Exception):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _raise_signalled(signum, frame):
+    raise _Signalled(signum)
+
+
+def _exit_status(returncode, err):
+    if returncode < 0:
+        _say(err, f"child killed by {signal.Signals(-returncode).name}")
+        return 128 - returncode
+    return returncode
+
+
+def _spawn_env(env, label, pid, held_env):
+    out = {**env, HELD_ENV: str(pid), MISE_ENV: "1", OWNER_ENV: label}
+    out.update({name: str(pid) for name in held_env})
+    return out
+
+
+def _nested(lock_dir, env, held_env):
+    """An ancestor holds the lane: the command runs at once. A numeric value must name the live holder; an inherited
+    value of a lane that has finished (or of another lock) does not skip the queue."""
+    names = (HELD_ENV, *held_env)
+    values = [env[n] for n in names if env.get(n)]
+    if not values:
+        return False
+    owner = read_owner(lock_dir)
+    for value in values:
+        if not value.isdigit():
+            return True
+        if owner and owner.get("pid") == int(value) and pid_alive(int(value)):
+            return True
+    return False
+
+
+def _run_nested(argv, env, err):
+    try:
+        proc = subprocess.Popen(argv, env=env)
+    except OSError as e:
+        _say(err, f"failed to start '{argv[0]}': {e.strerror or e}")
+        return 127
+    old = {}
+
+    def forward(signum, frame):
+        try:
+            proc.send_signal(signum)
+        except OSError:
+            pass
+    try:
+        for s in SIGNALS:
+            old[s] = signal.signal(s, forward)
+    except ValueError:
+        old = {}      # not the main thread: no forwarding
+    try:
+        return _exit_status(proc.wait(), err)
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=None, poll_s=POLL_S, report_s=REPORT_S,
+        sleep=time.sleep, clock=time.time, kill_grace_s=KILL_GRACE_S):
+    """Run `argv` while holding the heavy lane; returns the exit status of `hk lanes run`: the command's, 2 when the
+    lane did not run (timeout, unusable lock_dir), 127 when the command did not start, 130 on a signal."""
+    env = dict(os.environ if env is None else env)
+    err = err or sys.stderr
+    if _nested(lock_dir, env, held_env):
+        return _run_nested(argv, env, err)
+    try:
+        os.makedirs(lock_dir, exist_ok=True)
+        if not os.access(lock_dir, os.W_OK | os.X_OK):
+            raise PermissionError("not writable")
+    except OSError as e:
+        _say(err, f"lock directory {lock_dir} is not usable: {e.strerror or e}")
+        return 2
+    pid = os.getpid()
+    queued_at = clock()
+    deadline = queued_at + timeout_min * 60
+    cmd_text = " ".join(argv)
+    old, acquired, child, rc, started = {}, False, None, 2, clock()
+    try:
+        for s in SIGNALS:
+            old[s] = signal.signal(s, _raise_signalled)
+    except ValueError:
+        old = {}      # not the main thread: the caller owns its signals
+    try:
+        last_report, last_owner = None, read_owner(lock_dir)
+        while True:
+            current = read_owner(lock_dir)
+            if last_owner and not current:
+                _say(err, f"previous holder pid {last_owner.get('pid')} owner "
+                          f"'{last_owner.get('owner') or 'unknown'}' is no longer holding the lock")
+            last_owner = current
+            if try_acquire(lock_dir, pid=pid, cwd=os.getcwd(), argv=argv, owner=label, clock=clock, err=err):
+                acquired = True
+                break
+            now = clock()
+            if now > deadline:
+                holder = read_owner(lock_dir) or {}
+                _say(err, f"TIMEOUT after {timeout_min:g} min waiting for pid {holder.get('pid', '?')} "
+                          f"({' '.join(holder.get('argv') or ['?'])}) — exit 2")
+                return 2
+            if last_report is None or now - last_report > report_s:
+                verb = "QUEUED" if last_report is None else "STILL QUEUED"
+                _say(err, f"{verb} — held by {_holder_line(read_owner(lock_dir))}; waiting… (queued as '{label}')")
+                last_report = now
+            sleep(poll_s)
+        started = clock()
+        _say(err, f"ACQUIRED by pid {pid} owner '{label}' — running: {cmd_text}")
+        try:
+            child = subprocess.Popen(argv, env=_spawn_env(env, label, pid, held_env), start_new_session=True)
+        except OSError as e:
+            _say(err, f"failed to start '{argv[0]}': {e.strerror or e}")
+            rc = 127
+        else:
+            attach_child(lock_dir, pid, child.pid, child.pid)
+            rc = _exit_status(child.wait(), err)
+    except _Signalled as s:
+        name = signal.Signals(s.signum).name
+        rc = 130
+        if not acquired:
+            holder = read_owner(lock_dir)
+            where = (f"the lock held by pid {holder.get('pid')} owner '{holder.get('owner')}' since "
+                     f"{holder.get('since')}" if holder else "the lock, which is unheld")
+            _say(err, f"{name} while QUEUED — exiting cleanly WITHOUT touching {where}")
+            return rc
+        audit_kill(lock_dir, event="SIGNALED", signal_name=name, reason="wrapper-received", with_caller=False,
+                   target=read_owner(lock_dir) or {"pid": pid, "owner": label, "argv": argv}, clock=clock, err=err)
+        if child is not None:
+            _say(err, f"forwarding {name} to the command's process group (pgid {child.pid})")
+            kill_group_or_pid(child.pid, child.pid, s.signum, err=err)
+            try:
+                child.wait(timeout=kill_grace_s)
+            except (subprocess.TimeoutExpired, _Signalled):
+                kill_group_or_pid(child.pid, child.pid, signal.SIGKILL, err=err)
+                child.wait()
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+        if acquired:
+            release(lock_dir, pid)
+    run_ms = (clock() - started) * 1000
+    stall_ms = (started - queued_at) * 1000
+    logged = append_audit(lock_dir, format_stall_record(at=iso_now(clock), owner=label, stall_ms=stall_ms,
+                                                       run_ms=run_ms, rc=rc, cmd=argv))
+    where = f"recorded in {audit_path(lock_dir)}" if logged else "audit log NOT written — non-fatal"
+    _say(err, f"RELEASED — rc={rc}, stalled {stall_ms / 1000:.1f}s waiting, ran {run_ms / 1000:.1f}s — owner "
+              f"'{label}' ({where})")
+    return rc

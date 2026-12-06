@@ -1,0 +1,271 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+"""The heavy-lane lock (lane_lock.py): primitives, acquire, reap, release, abort, audit records."""
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from herdr_kit import lane_lock as ll
+
+OWNER_KEYS = {"pid", "cwd", "argv", "owner", "childPid", "pgid", "since"}
+
+
+@pytest.fixture
+def lock_dir(tmp_path):
+    return str(tmp_path / "lanes")
+
+
+def dead_pid():
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def hold(lock_dir, pid, cwd, label="holder", **extra):
+    os.makedirs(ll.lock_path(lock_dir))
+    ll.write_owner(lock_dir, {"pid": pid, "cwd": str(cwd), "argv": ["sleep", "9"], "owner": label, "childPid": None,
+                              "pgid": None, "since": ll.iso_now(), **extra})
+
+
+def acquire(lock_dir, pid, tmp_path, label="me", **kw):
+    return ll.try_acquire(lock_dir, pid=pid, cwd=str(tmp_path), argv=["x"], owner=label, err=io.StringIO(), **kw)
+
+
+def audit(lock_dir):
+    try:
+        with open(ll.audit_path(lock_dir), encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def test_write_owner_is_atomic_and_complete(lock_dir, tmp_path):
+    hold(lock_dir, os.getpid(), tmp_path)
+    assert set(ll.read_owner(lock_dir)) == OWNER_KEYS
+    assert [n for n in os.listdir(ll.lock_path(lock_dir)) if n.endswith(".tmp")] == []
+    assert ll.read_owner(lock_dir)["since"].endswith("Z")
+
+
+def test_read_owner_tolerates_garbage(lock_dir):
+    assert ll.read_owner(lock_dir) is None
+    os.makedirs(ll.lock_path(lock_dir))
+    for text in ("{bad", "[1]", ""):
+        with open(os.path.join(ll.lock_path(lock_dir), ll.OWNER_FILE), "w") as f:
+            f.write(text)
+        assert ll.read_owner(lock_dir) is None
+
+
+def test_pid_alive():
+    assert ll.pid_alive(os.getpid())
+    assert not ll.pid_alive(dead_pid())
+    for bad in (True, 0, 1, -1, None, "7"):
+        assert not ll.pid_alive(bad)
+
+
+def test_holder_alive_rejects_reused_pid():
+    now = time.time()
+    since = ll.iso_now(lambda: now - 3600)
+    me = {"pid": os.getpid(), "since": since}
+    assert not ll.holder_alive(me, ps_etime=lambda pid: 5, clock=lambda: now)          # started after `since`
+    assert ll.holder_alive(me, ps_etime=lambda pid: 7200, clock=lambda: now)           # started before it
+    assert ll.holder_alive(me, ps_etime=lambda pid: None, clock=lambda: now)          # unreadable start: alive
+    assert not ll.holder_alive({"pid": dead_pid(), "since": since})
+    assert not ll.holder_alive({"pid": "x"})
+
+
+def test_owner_label_order():
+    assert ll.owner_label(42, {ll.OWNER_ENV: "a", "X": "b"}, ("X",)) == "a"
+    assert ll.owner_label(42, {"X": "b"}, ("Y", "X")) == "b"
+    assert ll.owner_label(42, {}, ("Y",)) == "unknown-42"
+
+
+def test_first_acquire_writes_owner(lock_dir, tmp_path):
+    assert acquire(lock_dir, os.getpid(), tmp_path)
+    owner = ll.read_owner(lock_dir)
+    assert set(owner) == OWNER_KEYS and owner["childPid"] is None and owner["owner"] == "me"
+    assert owner["argv"] == ["x"] and owner["cwd"] == str(tmp_path)
+
+
+def test_second_acquire_waits_for_live_holder(lock_dir, tmp_path):
+    hold(lock_dir, os.getpid(), tmp_path)
+    before = ll.read_owner(lock_dir)
+    assert not acquire(lock_dir, 4242, tmp_path)
+    assert ll.read_owner(lock_dir) == before
+
+
+def test_dead_holder_is_reaped_and_audited(lock_dir, tmp_path):
+    hold(lock_dir, dead_pid(), tmp_path, label="gone")
+    assert acquire(lock_dir, os.getpid(), tmp_path)
+    assert ll.read_owner(lock_dir)["owner"] == "me"
+    [line] = audit(lock_dir)
+    assert "event=REAPED signal=none reason=holder-pid-dead" in line and 'target_owner="gone"' in line
+    assert not os.path.exists(os.path.join(lock_dir, ll.RECLAIM_NAME))
+
+
+def test_vanished_cwd_holder_is_killed_by_group_then_pid(lock_dir, tmp_path):
+    hold(lock_dir, os.getpid(), tmp_path / "gone-worktree", childPid=777, pgid=777)
+    kills = []
+
+    def kill(pid, sig):
+        kills.append((pid, sig, len(audit(lock_dir))))      # the audit line is there before the first signal
+
+    assert acquire(lock_dir, 4242, tmp_path, kill=kill)
+    assert [(p, s) for p, s, _ in kills] == [(-777, signal.SIGKILL), (os.getpid(), signal.SIGKILL)]
+    assert all(n == 1 for _, _, n in kills)
+    assert "event=REAPED signal=SIGKILL reason=holder-cwd-vanished" in audit(lock_dir)[0]
+
+
+def test_cwd_not_stat_able_is_not_vanished(lock_dir, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("root can stat anything")
+    closed = tmp_path / "closed"
+    (closed / "inner").mkdir(parents=True)
+    closed.chmod(0)
+    try:
+        assert not ll.cwd_missing(str(closed / "inner"))
+        assert ll.cwd_missing(str(tmp_path / "nowhere"))
+        hold(lock_dir, os.getpid(), closed / "inner")
+        assert not acquire(lock_dir, 4242, tmp_path, kill=lambda p, s: pytest.fail("killed a live holder"))
+    finally:
+        closed.chmod(0o700)
+
+
+def test_ownerless_lock_dir_young_waits_old_is_reclaimed(lock_dir, tmp_path):
+    os.makedirs(ll.lock_path(lock_dir))
+    assert not acquire(lock_dir, 4242, tmp_path)
+    old = time.time() - 60
+    os.utime(ll.lock_path(lock_dir), (old, old))
+    assert acquire(lock_dir, 4242, tmp_path)
+    assert audit(lock_dir) == []        # nothing to blame: no owner was ever written
+
+
+def test_reclaim_never_removes_a_fresh_lock(lock_dir, tmp_path):
+    """B judged a dead holder stale; before B takes the reclaim mutex, A reclaims and acquires. B must re-judge under
+    the mutex and leave A's lock alone."""
+    hold(lock_dir, dead_pid(), tmp_path)
+    ran = []
+
+    def a_acquires_in_between():
+        ran.append(acquire(lock_dir, os.getpid(), tmp_path, label="A"))
+
+    assert not acquire(lock_dir, 4242, tmp_path, label="B", before_reclaim=a_acquires_in_between)
+    assert ran == [True]
+    assert ll.read_owner(lock_dir)["owner"] == "A"
+
+
+def test_reclaim_mutex_held_blocks_and_stale_one_is_removed(lock_dir, tmp_path):
+    hold(lock_dir, dead_pid(), tmp_path)
+    mutex = os.path.join(lock_dir, ll.RECLAIM_NAME)
+    os.mkdir(mutex)
+    assert not acquire(lock_dir, os.getpid(), tmp_path)
+    old = time.time() - 60
+    os.utime(mutex, (old, old))
+    assert acquire(lock_dir, os.getpid(), tmp_path)
+    assert not os.path.exists(mutex)
+
+
+def _race_worker(args):
+    lock_dir, n = args
+    return ll.try_acquire(lock_dir, pid=os.getpid(), cwd="/", argv=["x"], owner=f"w{n}", err=io.StringIO())
+
+
+def test_two_reclaimers_exactly_one_wins(lock_dir, tmp_path):
+    import multiprocessing
+    hold(lock_dir, dead_pid(), tmp_path)
+    with multiprocessing.get_context("spawn").Pool(8) as pool:
+        got = pool.map(_race_worker, [(lock_dir, n) for n in range(8)])
+    assert got.count(True) == 1
+
+
+def test_reused_pid_holder_is_reclaimed(lock_dir, tmp_path):
+    hold(lock_dir, os.getpid(), tmp_path)
+    assert acquire(lock_dir, 4242, tmp_path, holder_alive=lambda owner: False)
+
+
+def test_release_only_own_lock(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path)
+    assert not ll.release(lock_dir, os.getpid())
+    assert os.path.isdir(ll.lock_path(lock_dir))
+    assert ll.release(lock_dir, 4242)
+    assert not os.path.exists(ll.lock_path(lock_dir))
+
+
+def test_attach_child_only_when_owner_matches(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path)
+    assert not ll.attach_child(lock_dir, 1111, 5, 5)
+    assert ll.attach_child(lock_dir, 4242, 5, 6)
+    assert (ll.read_owner(lock_dir)["childPid"], ll.read_owner(lock_dir)["pgid"]) == (5, 6)
+
+
+def test_abort_refused_on_other_label(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice")
+    ok, message = ll.abort(lock_dir, "bob", kill=lambda p, s: pytest.fail("signalled"), err=io.StringIO())
+    assert not ok and "ABORT REFUSED" in message and "'alice'" in message and "pid 4242" in message
+    assert os.path.isdir(ll.lock_path(lock_dir)) and audit(lock_dir) == []
+
+
+def test_abort_matching_label_kills_group_then_wrapper_and_releases(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
+    kills = []
+    ok, message = ll.abort(lock_dir, "alice", kill=lambda p, s: kills.append((p, s, len(audit(lock_dir)))),
+                           err=io.StringIO())
+    assert ok and "ABORTED" in message and "'alice'" in message
+    assert [(p, s) for p, s, _ in kills] == [(-900, signal.SIGKILL), (4242, signal.SIGKILL)]
+    assert all(n == 1 for _, _, n in kills)
+    assert not os.path.exists(ll.lock_path(lock_dir))
+    assert "event=ABORTED signal=SIGKILL reason=label-match" in audit(lock_dir)[0]
+
+
+def test_abort_free_lane_is_ok(lock_dir):
+    ok, message = ll.abort(lock_dir, "anyone", err=io.StringIO())
+    assert ok and "nothing to abort" in message
+
+
+def test_kill_record_has_caller_and_target_and_no_environment(lock_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_PROBE", "s3cret-value")
+    hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
+    ll.abort(lock_dir, "alice", kill=lambda p, s: None, err=io.StringIO())
+    text = "\n".join(audit(lock_dir))
+    assert "s3cret-value" not in text and "SECRET_PROBE" not in text
+    assert "caller_pid=" in text and "target_pgid=900" in text and "target_child_pid=900" in text
+
+
+def test_failed_audit_append_does_not_block_the_kill(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
+    os.mkdir(ll.audit_path(lock_dir))               # a directory where the log file should be: the append fails
+    kills, err = [], io.StringIO()
+    ok, _ = ll.abort(lock_dir, "alice", kill=lambda p, s: kills.append(p), err=err)
+    assert ok and kills == [-900, 4242]
+    assert "audit line NOT written" in err.getvalue() and "event=ABORTED" in err.getvalue()
+
+
+def test_kill_group_never_signals_init_or_everything():
+    kills = []
+    ll.kill_group_or_pid(1, 1, signal.SIGKILL, kill=lambda p, s: kills.append(p), err=io.StringIO())
+    ll.kill_group_or_pid(0, -1, signal.SIGKILL, kill=lambda p, s: kills.append(p), err=io.StringIO())
+    ll.kill_group_or_pid(None, None, signal.SIGKILL, kill=lambda p, s: kills.append(p), err=io.StringIO())
+    assert kills == []
+
+
+def test_stall_record_format():
+    line = ll.format_stall_record(at="2026-12-06T10:00:00Z", owner="agent:x", stall_ms=1234.6, run_ms=5.2, rc=3,
+                                  cmd=["mise", "run", "ci  test"])
+    assert line == "2026-12-06T10:00:00Z owner=agent:x stall_ms=1235 run_ms=5 rc=3 cmd=mise run ci test lane=heavy"
+
+
+def test_status_lines_free_and_held(lock_dir, tmp_path):
+    free = ll.status_lines(lock_dir)
+    assert free[0] == f"heavy lane: free ({lock_dir})" and free[-1] == "exclusive: free; light: 0/0"
+    hold(lock_dir, os.getpid(), tmp_path / "gone", label="alice", childPid=900, pgid=900)
+    held = ll.status_lines(lock_dir)
+    text = "\n".join(held)
+    assert held[-1] == "exclusive: HELD; light: 0/0"
+    assert "held by 'alice'" in text and f"pid {os.getpid()}" in text and "MISSING (was:" in text and "sleep 9" in text
+    assert json.dumps(held)      # plain strings
