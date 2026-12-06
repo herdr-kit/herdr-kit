@@ -41,15 +41,16 @@ def audit(lock_dir):
         return []
 
 
-def driver(tmp_path, lock_dir, argv, label="drv", kill_grace_s=0.3, timeout_min=1.0):
-    """Start `run` in a process of its own (it owns its signals there); returns the Popen."""
-    script = tmp_path / "drv.py"
+def driver(tmp_path, lock_dir, argv, label="drv", kill_grace_s=0.3, timeout_min=1.0, extra=""):
+    """Start `run` in a process of its own (it owns its signals there); returns the Popen. `extra` is more
+    keyword arguments for `run`, as source text."""
+    script = tmp_path / f"drv-{label.replace(':', '_')}.py"
     script.write_text(textwrap.dedent(f"""
         import sys
         sys.path.insert(0, {LIB!r})
         from herdr_kit import lane_lock as ll
         sys.exit(ll.run({argv!r}, lock_dir={lock_dir!r}, label={label!r}, poll_s=0.05, kill_grace_s={kill_grace_s},
-                        timeout_min={timeout_min}))
+                        timeout_min={timeout_min}{', ' + extra if extra else ''}))
     """))
     return subprocess.Popen([PY, str(script)], stderr=subprocess.PIPE, text=True)
 
@@ -225,3 +226,98 @@ def test_two_concurrent_runs_never_overlap(lock_dir, tmp_path):
     assert [m[0] for m in marks] == ["start", "end"] * 3
     times = [float(m[1]) for m in marks]
     assert times == sorted(times)
+
+
+# --- stage 2: the priority queue -------------------------------------------------------------------------------------
+
+def sleeper(seconds=30):
+    return subprocess.Popen([PY, "-c", f"import time; time.sleep({seconds})"])
+
+
+def append_code(path, word):
+    return ["-c", f"open({str(path)!r}, 'a').write({word!r} + '\\n')"]
+
+
+def test_priority_waiter_goes_before_ordinary_waiter(lock_dir, tmp_path):
+    out = tmp_path / "order.txt"
+    holder = live_holder(lock_dir, tmp_path)
+    ordinary = driver(tmp_path, lock_dir, [PY, *append_code(out, "ordinary")], label="agent:a")
+    try:
+        assert "QUEUED" in ordinary.stderr.readline()
+        urgent = driver(tmp_path, lock_dir, [PY, *append_code(out, "urgent")], label="promote:b")
+        assert wait_for(lambda: ll.read_marker(lock_dir) is not None)
+        holder.kill()
+        holder.wait()
+        assert urgent.wait(timeout=20) == 0 and ordinary.wait(timeout=20) == 0
+        assert out.read_text().split() == ["urgent", "ordinary"]
+        assert ll.read_marker(lock_dir) is None
+    finally:
+        for p in (holder, ordinary):
+            p.kill()
+            p.wait()
+
+
+def test_ordinary_waiter_proceeds_after_the_bound(lock_dir):
+    waiter = sleeper()
+    try:
+        ll.register_marker(lock_dir, waiter.pid, "promote:x")
+        rc, err = run(lock_dir, [PY, "-c", "pass"], yield_max_min=0.001)
+        assert rc == 0 and "YIELDING to 'promote:x'" in err and "YIELD BOUND REACHED" in err
+        assert ll.read_marker(lock_dir)["pid"] == waiter.pid         # not ours to clear
+    finally:
+        waiter.kill()
+        waiter.wait()
+
+
+def test_yield_zero_never_stands_aside(lock_dir):
+    waiter = sleeper()
+    try:
+        ll.register_marker(lock_dir, waiter.pid, "promote:x")
+        rc, err = run(lock_dir, [PY, "-c", "pass"], yield_max_min=0)
+        assert rc == 0 and "YIELDING" not in err
+    finally:
+        waiter.kill()
+        waiter.wait()
+
+
+def test_dead_marker_does_not_hold_anyone(lock_dir):
+    gone = sleeper(0)
+    gone.wait()
+    ll.register_marker(lock_dir, gone.pid, "promote:x")
+    rc, err = run(lock_dir, [PY, "-c", "pass"])
+    assert rc == 0 and "YIELDING" not in err
+    assert ll.read_marker(lock_dir) is None
+
+
+def test_priority_waiter_clears_marker_on_acquire(lock_dir, tmp_path):
+    seen = tmp_path / "seen.txt"
+    code = f"import os; open({str(seen)!r}, 'w').write(str(os.path.exists({ll.marker_path(lock_dir)!r})))"
+    rc, _ = run(lock_dir, [PY, "-c", code], label="promote:x")
+    assert rc == 0 and seen.read_text() == "False"      # gone before the command runs, as the lock is taken
+
+
+def test_priority_waiter_sigterm_clears_its_marker(lock_dir, tmp_path):
+    holder = live_holder(lock_dir, tmp_path)
+    before = ll.read_owner(lock_dir)
+    drv = driver(tmp_path, lock_dir, [PY, "-c", "pass"], label="promote:x")
+    try:
+        assert "QUEUED" in drv.stderr.readline()
+        assert ll.read_marker(lock_dir)["pid"] == drv.pid
+        drv.send_signal(signal.SIGTERM)
+        assert drv.wait(timeout=10) == 130
+        assert ll.read_marker(lock_dir) is None and ll.read_owner(lock_dir) == before
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_priority_waiter_timeout_clears_its_marker(lock_dir, tmp_path):
+    holder = live_holder(lock_dir, tmp_path)
+    before = ll.read_owner(lock_dir)
+    drv = driver(tmp_path, lock_dir, [PY, "-c", "pass"], label="promote:x", timeout_min=0.01)
+    try:
+        assert drv.wait(timeout=20) == 2
+        assert ll.read_marker(lock_dir) is None and ll.read_owner(lock_dir) == before
+    finally:
+        holder.kill()
+        holder.wait()

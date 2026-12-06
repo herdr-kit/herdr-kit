@@ -527,10 +527,10 @@ def abort(lock_dir, caller_label, *, kill=os.kill, caller=caller_identity, clock
     return True, f"lane: ABORTED — killed pid {owner.get('pid')}{child} owned by '{label}', lock released"
 
 
-def format_stall_record(*, at, owner, stall_ms, run_ms, rc, cmd):
+def format_stall_record(*, at, owner, stall_ms, run_ms, rc, cmd, lane="heavy"):
     text = " ".join(" ".join(cmd).split())
     return (f"{at} owner={owner} stall_ms={max(0, round(stall_ms))} run_ms={max(0, round(run_ms))} rc={rc} "
-            f"cmd={text} lane=heavy")
+            f"cmd={text} lane={lane}")
 
 
 def _holder_line(owner):
@@ -572,24 +572,26 @@ def _exit_status(returncode, err):
     return returncode
 
 
-def _spawn_env(env, label, pid, held_env):
-    out = {**env, HELD_ENV: str(pid), MISE_ENV: "1", OWNER_ENV: label}
+def _spawn_env(env, label, pid, held_env, held_name=HELD_ENV):
+    out = {**env, held_name: str(pid), MISE_ENV: "1", OWNER_ENV: label}
     out.update({name: str(pid) for name in held_env})
     return out
 
 
-def _nested(lock_dir, env, held_env):
-    """An ancestor holds the lane: the command runs at once. A numeric value must name the live holder; an inherited
-    value of a lane that has finished (or of another lock) does not skip the queue."""
-    names = (HELD_ENV, *held_env)
+def _nested(lock_dir, env, held_env, light_slots=None):
+    """An ancestor holds the lane (for the light lane: one of its slots): the command runs at once. A numeric value
+    must name the live holder; an inherited value of a lane that has finished (or of another lock) does not skip the
+    queue."""
+    names = (HELD_ENV if light_slots is None else LIGHT_HELD_ENV, *held_env)
     values = [env[n] for n in names if env.get(n)]
     if not values:
         return False
-    owner = read_owner(lock_dir)
+    owners = [read_owner(lock_dir)] if light_slots is None else [read_owner(light_lane(lock_dir, n))
+                                                                 for n in range(light_slots)]
     for value in values:
         if not value.isdigit():
             return True
-        if owner and owner.get("pid") == int(value) and pid_alive(int(value)):
+        if any(o and o.get("pid") == int(value) for o in owners) and pid_alive(int(value)):
             return True
     return False
 
@@ -619,13 +621,25 @@ def _run_nested(argv, env, err):
             signal.signal(s, h)
 
 
+def _queue_line(lock_dir, lane, light_slots):
+    """Who the waiter queues behind, for the QUEUED / STILL QUEUED lines."""
+    if lane != "light":
+        return f"held by {_holder_line(read_owner(lock_dir))}"
+    held = [o for o in light_owners(lock_dir, light_slots) if o]
+    return f"all {light_slots} light slot(s) held by " + "; ".join(_holder_line(o) for o in held)
+
+
 def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=None, poll_s=POLL_S, report_s=REPORT_S,
-        sleep=time.sleep, clock=time.time, kill_grace_s=KILL_GRACE_S):
-    """Run `argv` while holding the heavy lane; returns the exit status of `hk lanes run`: the command's, 2 when the
-    lane did not run (timeout, unusable lock_dir), 127 when the command did not start, 130 on a signal."""
+        sleep=time.sleep, clock=time.time, kill_grace_s=KILL_GRACE_S, lane="heavy", light_slots=2, light_held_env=(),
+        priority_prefixes=("promote:",), yield_max_min=45):
+    """Run `argv` while holding the heavy lane (`lane="light"`: one of `light_slots` light slots); returns the exit
+    status of `hk lanes run`: the command's, 2 when the lane did not run (timeout, unusable lock_dir), 127 when the
+    command did not start, 130 on a signal. A heavy waiter whose label starts with a priority prefix registers a
+    marker while it waits and goes first; the others stand aside for at most `yield_max_min` minutes."""
     env = dict(os.environ if env is None else env)
     err = err or sys.stderr
-    if _nested(lock_dir, env, held_env):
+    light = lane == "light"
+    if _nested(lock_dir, env, light_held_env if light else held_env, light_slots if light else None):
         return _run_nested(argv, env, err)
     try:
         os.makedirs(lock_dir, exist_ok=True)
@@ -638,55 +652,98 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
     queued_at = clock()
     deadline = queued_at + timeout_min * 60
     cmd_text = " ".join(argv)
-    old, acquired, child, rc, started = {}, False, None, 2, clock()
+    old, acquired, child, rc, started = {}, None, None, 2, clock()
+    prio = not light and is_priority(label, priority_prefixes)
+    marker_ours = False
+    yielding_since = bound_said = None
+
+    def attempt():
+        if light:
+            slot = try_acquire_light(lock_dir, light_slots, pid=pid, cwd=os.getcwd(), argv=argv, owner=label,
+                                     clock=clock, err=err)
+            return None if slot is None else light_lane(lock_dir, slot)
+        return heavy_lane(lock_dir) if try_acquire(lock_dir, pid=pid, cwd=os.getcwd(), argv=argv, owner=label,
+                                                   clock=clock, err=err) else None
+
     try:
         for s in SIGNALS:
             old[s] = signal.signal(s, _raise_signalled)
     except ValueError:
         old = {}      # not the main thread: the caller owns its signals
     try:
+        if prio:
+            marker_ours = register_marker(lock_dir, pid, label, clock=clock)
         last_report, last_owner = None, read_owner(lock_dir)
         while True:
-            current = read_owner(lock_dir)
-            if last_owner and not current:
-                _say(err, f"previous holder pid {last_owner.get('pid')} owner "
-                          f"'{last_owner.get('owner') or 'unknown'}' is no longer holding the lock")
-            last_owner = current
-            if try_acquire(lock_dir, pid=pid, cwd=os.getcwd(), argv=argv, owner=label, clock=clock, err=err):
-                acquired = True
-                break
+            stand_aside, aside_text = False, ""
+            if not light and not prio and yield_max_min > 0:
+                marker = live_marker(lock_dir)
+                if marker and marker["pid"] == pid:
+                    marker = None
+                verdict, aside_text = decide_yield(label, marker, yielding_since, clock(), prefixes=priority_prefixes,
+                                                   max_min=yield_max_min)
+                if marker is None:
+                    yielding_since = bound_said = None
+                elif verdict == "yield":
+                    stand_aside = True
+                    yielding_since = clock() if yielding_since is None else yielding_since
+                elif verdict == "bound" and not bound_said:
+                    bound_said = True
+                    print(aside_text, file=err, flush=True)
+            if not stand_aside:
+                if not light:
+                    current = read_owner(lock_dir)
+                    if last_owner and not current:
+                        _say(err, f"previous holder pid {last_owner.get('pid')} owner "
+                                  f"'{last_owner.get('owner') or 'unknown'}' is no longer holding the lock")
+                    last_owner = current
+                acquired = attempt()
+                if acquired:
+                    break
             now = clock()
             if now > deadline:
-                holder = read_owner(lock_dir) or {}
-                _say(err, f"TIMEOUT after {timeout_min:g} min waiting for pid {holder.get('pid', '?')} "
-                          f"({' '.join(holder.get('argv') or ['?'])}) — exit 2")
+                if light:
+                    _say(err, f"TIMEOUT after {timeout_min:g} min waiting for a light slot — exit 2")
+                else:
+                    holder = read_owner(lock_dir) or {}
+                    _say(err, f"TIMEOUT after {timeout_min:g} min waiting for pid {holder.get('pid', '?')} "
+                              f"({' '.join(holder.get('argv') or ['?'])}) — exit 2")
                 return 2
             if last_report is None or now - last_report > report_s:
                 verb = "QUEUED" if last_report is None else "STILL QUEUED"
-                _say(err, f"{verb} — held by {_holder_line(read_owner(lock_dir))}; waiting… (queued as '{label}')")
+                _say(err, f"{verb} — {_queue_line(lock_dir, lane, light_slots)}; waiting… (queued as '{label}')")
+                if stand_aside:
+                    print(aside_text, file=err, flush=True)
                 last_report = now
             sleep(poll_s)
+        if marker_ours:
+            clear_marker(lock_dir, pid)
+            marker_ours = False
         started = clock()
-        _say(err, f"ACQUIRED by pid {pid} owner '{label}' — running: {cmd_text}")
+        where = f" light slot {acquired.slot}" if light else ""
+        _say(err, f"ACQUIRED{where} by pid {pid} owner '{label}' — running: {cmd_text}")
+        spawn_env = (_spawn_env(env, label, pid, light_held_env, LIGHT_HELD_ENV) if light
+                     else _spawn_env(env, label, pid, held_env))
         try:
-            child = subprocess.Popen(argv, env=_spawn_env(env, label, pid, held_env), start_new_session=True)
+            child = subprocess.Popen(argv, env=spawn_env, start_new_session=True)
         except OSError as e:
             _say(err, f"failed to start '{argv[0]}': {e.strerror or e}")
             rc = 127
         else:
-            attach_child(lock_dir, pid, child.pid, child.pid)
+            attach_child(acquired, pid, child.pid, child.pid)
             rc = _exit_status(child.wait(), err)
     except _Signalled as s:
         name = signal.Signals(s.signum).name
         rc = 130
         if not acquired:
-            holder = read_owner(lock_dir)
+            holder = None if light else read_owner(lock_dir)
             where = (f"the lock held by pid {holder.get('pid')} owner '{holder.get('owner')}' since "
-                     f"{holder.get('since')}" if holder else "the lock, which is unheld")
+                     f"{holder.get('since')}" if holder else "the lock, which is unheld" if not light
+                     else "any light slot")
             _say(err, f"{name} while QUEUED — exiting cleanly WITHOUT touching {where}")
             return rc
-        audit_kill(lock_dir, event="SIGNALED", signal_name=name, reason="wrapper-received", with_caller=False,
-                   target=read_owner(lock_dir) or {"pid": pid, "owner": label, "argv": argv}, clock=clock, err=err)
+        audit_kill(acquired, event="SIGNALED", signal_name=name, reason="wrapper-received", with_caller=False,
+                   target=read_owner(acquired) or {"pid": pid, "owner": label, "argv": argv}, clock=clock, err=err)
         if child is not None:
             _say(err, f"forwarding {name} to the command's process group (pgid {child.pid})")
             kill_group_or_pid(child.pid, child.pid, s.signum, err=err)
@@ -698,12 +755,14 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
     finally:
         for s, h in old.items():
             signal.signal(s, h)
+        if marker_ours:
+            clear_marker(lock_dir, pid)
         if acquired:
-            release(lock_dir, pid)
+            release(acquired, pid)
     run_ms = (clock() - started) * 1000
     stall_ms = (started - queued_at) * 1000
     logged = append_audit(lock_dir, format_stall_record(at=iso_now(clock), owner=label, stall_ms=stall_ms,
-                                                       run_ms=run_ms, rc=rc, cmd=argv))
+                                                       run_ms=run_ms, rc=rc, cmd=argv, lane=acquired.kind))
     where = f"recorded in {audit_path(lock_dir)}" if logged else "audit log NOT written — non-fatal"
     _say(err, f"RELEASED — rc={rc}, stalled {stall_ms / 1000:.1f}s waiting, ran {run_ms / 1000:.1f}s — owner "
               f"'{label}' ({where})")
