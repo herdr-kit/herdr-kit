@@ -22,6 +22,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -445,6 +446,29 @@ def _read_repos(cfg, st, run, now, out):
                 bad_repos.add(full)
                 log({"at": iso(now), "action": "repo_hygiene_unreadable", "repo": full, "error": str(err)[:300]})
     return facts, bad_orgs, bad_repos
+
+
+_worker = [None]
+
+
+def tick_background(cfg, now=None):
+    """The daemon's call: `tick` in a thread of its own, so a first pass over hundreds of repositories (minutes of `gh`
+    calls) never holds the compact loop. At most one pass runs at a time; a failure is logged as `repo_hygiene_error`.
+    True when a pass was started."""
+    st = cfg.repo_hygiene
+    running = _worker[0]
+    if not st["enabled"] or not st["orgs"] or (running is not None and running.is_alive()):
+        return False
+
+    def go():
+        try:
+            tick(cfg, now)
+        except Exception as e:     # noqa: BLE001 - the hygiene watch must never stop the daemon
+            log({"at": iso(time.time()), "action": "repo_hygiene_error", "error": str(e)[:300]})
+
+    _worker[0] = threading.Thread(target=go, name="repo-hygiene", daemon=True)
+    _worker[0].start()
+    return True
 
 
 def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, force=False):

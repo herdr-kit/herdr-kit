@@ -240,7 +240,42 @@ def test_the_default_state_path_is_next_to_the_compact_log(tmp_path, monkeypatch
 def test_the_daemon_runs_the_tick_and_logs_its_failure():
     assert "repo_hygiene_error" in compact.TICK_ERRORS
     text = open(compact.__file__, encoding="utf-8").read()
-    assert "repohygiene.tick(cfg, now)" in text
+    assert "repohygiene.tick_background(cfg, now)" in text
+
+
+def test_background_tick_runs_once_at_a_time_and_logs_a_failure(monkeypatch):
+    import threading
+    cfg = make_cfg(enabled=True, orgs=["acme"])
+    gate, started, logged, calls = threading.Event(), threading.Event(), [], []
+
+    def slow(cfg_, now=None, **kw):
+        calls.append(1)
+        started.set()
+        gate.wait(5)
+
+    monkeypatch.setattr(rh, "tick", slow)
+    monkeypatch.setattr(rh, "_worker", [None])
+    assert rh.tick_background(cfg) is True
+    assert started.wait(5)
+    assert rh.tick_background(cfg) is False                  # one pass is still running: no second one
+    gate.set()
+    rh._worker[0].join(5)
+    assert calls == [1]
+
+    def boom(cfg_, now=None, **kw):
+        raise RuntimeError("gh gone")
+
+    monkeypatch.setattr(rh, "tick", boom)
+    monkeypatch.setattr(rh, "log", lambda row: logged.append(row))
+    assert rh.tick_background(cfg) is True
+    rh._worker[0].join(5)
+    assert logged and logged[0]["action"] == "repo_hygiene_error" and "gh gone" in logged[0]["error"]
+
+
+def test_background_tick_does_nothing_while_off_or_without_orgs(monkeypatch):
+    monkeypatch.setattr(rh, "_worker", [None])
+    assert rh.tick_background(make_cfg(enabled=False, orgs=["acme"])) is False
+    assert rh.tick_background(make_cfg(enabled=True, orgs=[])) is False
 
 
 @pytest.mark.parametrize("bad", [None, "x"])

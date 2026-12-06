@@ -663,7 +663,7 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
             log({"at": iso(now), "action": "idle_watch_error", "error": str(e)[:300]})
         try:     # the repository hygiene watch: stale PRs and branches of the configured organisations (every_minutes)
             from . import repohygiene
-            repohygiene.tick(cfg, now)
+            repohygiene.tick_background(cfg, now)
         except Exception as e:    # noqa: BLE001 - the hygiene watch must never stop the compact tick
             log({"at": iso(now), "action": "repo_hygiene_error", "error": str(e)[:300]})
     if managed and rules_live and now - _rules_guards_at[0] >= 300:
