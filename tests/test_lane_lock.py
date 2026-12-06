@@ -197,6 +197,48 @@ def test_release_only_own_lock(lock_dir, tmp_path):
     assert not os.path.exists(ll.lock_path(lock_dir))
 
 
+def test_release_never_removes_a_lock_without_an_owner(lock_dir):
+    os.makedirs(ll.lock_path(lock_dir))             # a new holder between its mkdir and its owner write
+    assert not ll.release(lock_dir, os.getpid())
+    assert os.path.isdir(ll.lock_path(lock_dir))
+
+
+def test_release_of_a_free_lane_is_ok(lock_dir):
+    assert ll.release(lock_dir, os.getpid())
+
+
+def test_release_takes_the_reclaim_mutex_and_gives_it_back(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path)
+    assert ll.release(lock_dir, 4242)
+    assert not os.path.exists(os.path.join(lock_dir, ll.RECLAIM_NAME))
+
+
+def test_release_leaves_the_lock_when_a_reclaim_is_in_progress(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path)
+    os.mkdir(os.path.join(lock_dir, ll.RECLAIM_NAME))
+    assert not ll.release(lock_dir, 4242, wait_s=0.1)
+    assert os.path.isdir(ll.lock_path(lock_dir))
+
+
+def test_abort_does_not_remove_a_lock_another_waiter_took_meanwhile(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice", childPid=900, pgid=900)
+
+    def handover(pid, sig):                         # a reclaim hands the lane over while abort is killing
+        ll.write_owner(lock_dir, {**ll.read_owner(lock_dir), "pid": 5555, "owner": "bob"})
+
+    ok, message = ll.abort(lock_dir, "alice", kill=handover, err=io.StringIO())
+    assert ok and "not removed" in message
+    assert ll.read_owner(lock_dir)["pid"] == 5555
+
+
+def test_abort_leaves_the_lock_when_a_reclaim_is_in_progress(lock_dir, tmp_path):
+    hold(lock_dir, 4242, tmp_path, label="alice")
+    os.mkdir(os.path.join(lock_dir, ll.RECLAIM_NAME))
+    ok, message = ll.abort(lock_dir, "alice", kill=lambda p, s: None, err=io.StringIO(), wait_s=0.1)
+    assert ok and "not removed" in message
+    assert os.path.isdir(ll.lock_path(lock_dir))
+
+
 def test_attach_child_only_when_owner_matches(lock_dir, tmp_path):
     hold(lock_dir, 4242, tmp_path)
     assert not ll.attach_child(lock_dir, 1111, 5, 5)
