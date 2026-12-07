@@ -307,6 +307,41 @@ def test_a_wall_check_that_raises_skips_the_copy_and_the_state_is_still_written(
     assert len(w.sent) == 1
 
 
+def many_repos(n):
+    return {f"acme/r{i:03d}": [stale(i + 1)] for i in range(n)}
+
+
+def test_a_message_is_cut_at_the_line_cap_and_the_rest_goes_in_the_next_pass(tmp_path, monkeypatch):
+    assert rh.MAX_MESSAGE_LINES == 60
+    w = World(tmp_path, monkeypatch, many_repos(70))
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    body = w.sent[0][1]
+    lines = body.split("\n")
+    assert lines[0].startswith("[wake:ALARM] repo-hygiene: 70 alarm line(s)")
+    assert len(lines) == 1 + 60 + 1 and lines[-1] == "- +10 more line(s); run hk repo-hygiene run --dry-run for the full list"
+    assert all(line.startswith("- acme/r") for line in lines[1:-1])
+    assert w.sent[1][1] == body.replace("[wake:ALARM] ", "", 1)               # the copy has the same cut
+    assert len(w.state()["sent"]) == 60                                      # only what was shown is recorded
+    w.tick(cfg, NOW + 2 * 60)
+    rest = w.sent[2][1].split("\n")
+    assert len(rest) == 1 + 10 and "more line(s)" not in w.sent[2][1] and {x.split(":")[0] for x in rest[1:]} == {
+        f"- acme/r{i:03d}" for i in range(60, 70)}
+    assert len(w.state()["sent"]) == 70
+
+
+def test_a_message_of_exactly_the_cap_is_not_cut(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, many_repos(60))
+    w.tick(make_cfg())
+    assert len(w.sent[0][1].split("\n")) == 61 and "more line(s)" not in w.sent[0][1]
+
+
+def test_a_dry_run_shows_every_line(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, many_repos(70))
+    text = w.tick(make_cfg(), dry_run=True)["sent"][0]["text"]
+    assert len(text.split("\n")) == 71 and "more line(s)" not in text
+
+
 def test_the_state_keeps_the_orphan_count_per_repo(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": []})
     monkeypatch.setattr(rh, "collect", lambda run, full, d, o, now: rh.Repo(full, "main", True, branches=[
