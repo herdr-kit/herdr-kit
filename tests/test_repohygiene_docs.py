@@ -50,3 +50,16 @@ def test_the_changelog_entry_says_additive_rollout_and_rollback():
     assert "Rollout:" in entry and entry.index("release") < entry.index("every copy of `hk`") < entry.index("keys")
     rollback = entry[entry.index("Rollback:"):]
     assert "remove the `[repo_hygiene]` table" in rollback and "previous tag" in rollback
+
+
+def test_the_reference_page_describes_the_lock_the_limits_the_cap_and_the_wall():
+    text = section()
+    for needle in ("at most 60 alarm lines", "lock", "exits 2", "repo_hygiene_truncated", "repo_hygiene_wall",
+                   "not marked as sent", "`status` and `run --dry-run`"):
+        assert needle in text, needle
+
+
+def test_the_changelog_entry_names_the_lock_the_limits_and_the_wall():
+    entry = changelog_entry(public_changelog(), "## Unreleased")
+    for needle in ("lock", "repo_hygiene_truncated", "60 alarm lines", "repo_hygiene_wall"):
+        assert needle in entry, needle
