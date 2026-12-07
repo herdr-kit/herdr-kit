@@ -429,10 +429,11 @@ def mail(to, body, wake):
     inbox.send(to, body, sender=SENDER, wake=wake, system=True, lang=inbox.language())
 
 
-def _walled(cfg, session, hq, now, owner):
-    """True when the copy to `hq` would cross a pool wall from the owner's session: one `repo_hygiene_wall` line is logged."""
+def _walled(cfg, session, hq, now, owner, quiet=False):
+    """True when the copy to `hq` would cross a pool wall from the owner's session: one `repo_hygiene_wall` line is logged
+    (none when `quiet`, a dry run)."""
     why = pools_mod.crossing(cfg, session, hq[0], "repo hygiene notify")
-    if why:
+    if why and not quiet:
         log({"at": iso(now), "session": session, "agent": owner, "to": f"{hq[0]}/{hq[1]['name']}",
              "action": "repo_hygiene_wall", "reason": why})
     return bool(why)
@@ -498,7 +499,7 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     `<state file>.lock`, so the daemon and a manual run never overlap: when it is held the result has `busy: True` and
     nothing was read, sent or written. A dry run takes no lock."""
     st = cfg.repo_hygiene
-    out = {"repos": 0, "failed": 0, "sent": [], "skipped": []}
+    out = {"repos": 0, "failed": 0, "sent": [], "skipped": [], "undelivered": []}
     if not st["orgs"] or not (st["enabled"] or dry_run):
         return out
     path = path or state_path()
@@ -578,7 +579,7 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
     body = "\n".join([head, *[f"- {i.text}" for i in items]])
     target = here or hq
     if target is None:
-        out.setdefault("undelivered", []).append(owner)
+        out["undelivered"].append(owner)
         return
     to = f"{target[0]}/{target[1]['name']}"
     try:
@@ -593,9 +594,13 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
          "kinds": kinds, "items": len(items)})
     for i in items:
         new_sent[f"{i.kind}|{i.repo}"] = now
-    if here and hq and hq != here and not dry_run and not _walled(cfg, here[0], hq, now, owner):
+    if here and hq and hq != here and not _walled(cfg, here[0], hq, now, owner, dry_run):
+        copy_to = f"{hq[0]}/{hq[1]['name']}"
+        if dry_run:
+            out["sent"].append({"to": copy_to, "owner": owner, "kinds": kinds, "items": len(items), "text": body, "copy": True})
+            return
         try:
-            send(f"{hq[0]}/{hq[1]['name']}", body, False)
+            send(copy_to, body, False)
         except Exception:     # noqa: BLE001, S110 - the copy is a courtesy
             pass
 

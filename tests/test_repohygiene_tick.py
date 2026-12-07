@@ -273,6 +273,21 @@ def test_a_dry_run_takes_no_lock(tmp_path, monkeypatch):
         held.close()
 
 
+def test_owners_with_nobody_to_receive_are_listed_and_not_recorded(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=())
+    res = w.tick(make_cfg())
+    assert res["undelivered"] == ["agent-a"] and res["sent"] == [] and w.sent == [] and w.state()["sent"] == {}
+    assert w.tick(make_cfg(), NOW + 1, force=True)["undelivered"] == ["agent-a"]
+    assert World(tmp_path, monkeypatch, {}).tick(make_cfg(), NOW + 2, force=True)["undelivered"] == []
+
+
+def test_a_dry_run_lists_the_copy_to_notify_too(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    res = w.tick(make_cfg(), dry_run=True)
+    assert [m["to"] for m in res["sent"]] == ["sess/agent-a", "sess/agent-hq"] and w.sent == []
+    assert res["sent"][1]["copy"] is True and not res["sent"][1]["text"].startswith("[wake:ALARM]")
+
+
 def test_the_state_keeps_the_orphan_count_per_repo(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": []})
     monkeypatch.setattr(rh, "collect", lambda run, full, d, o, now: rh.Repo(full, "main", True, branches=[

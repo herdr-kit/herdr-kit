@@ -1092,8 +1092,13 @@ def cmd_repo_hygiene(a):
         sys.exit(2)
     for msg in res["sent"]:
         print(f"{'would send' if a.dry_run else 'sent'} to {msg['to']}:\n{msg['text']}\n")
+    for owner in res["undelivered"]:
+        print(f"nobody to receive the alarms for {owner or '(no owner)'}: the owner and `notify` are not running"
+              + ("; they are sent when one of them runs" if not a.dry_run else ""))
     print(f"{res['repos']} repos, {res['failed']} failed" + (f" ({', '.join(res['skipped'])})" if res["skipped"] else "")
-          + f", {len(res['sent'])} message(s)" + (" (dry run: nothing sent, no state written)" if a.dry_run else ""))
+          + (f", {len(res['sent'])} message(s) would be sent (dry run: nothing sent, no state written)" if a.dry_run
+             else f", {len(res['sent'])} message(s)")
+          + (f", {len(res['undelivered'])} owner(s) with nobody to receive" if res["undelivered"] else ""))
     return 0
 
 
