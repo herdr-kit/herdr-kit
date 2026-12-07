@@ -470,12 +470,12 @@ def mail(to, body, wake):
     inbox.send(to, body, sender=SENDER, wake=wake, system=True, lang=inbox.language())
 
 
-def _walled(cfg, session, hq, now, owner, quiet=False):
-    """True when the copy to `hq` would cross a pool wall from the owner's session: one `repo_hygiene_wall` line is logged
-    (none when `quiet`, a dry run)."""
-    why = pools_mod.crossing(cfg, session, hq[0], "repo hygiene notify")
+def _walled(cfg, session, target, now, owner, what="repo hygiene notify", quiet=False):
+    """True when a message to `target` (session, agent) would cross a pool wall from `session`: one `repo_hygiene_wall`
+    line is logged (none when `quiet`, a dry run)."""
+    why = pools_mod.crossing(cfg, session, target[0], what)
     if why and not quiet:
-        log({"at": iso(now), "session": session, "agent": owner, "to": f"{hq[0]}/{hq[1]['name']}",
+        log({"at": iso(now), "session": session, "agent": owner, "to": f"{target[0]}/{target[1]['name']}",
              "action": "repo_hygiene_wall", "reason": why})
     return bool(why)
 
@@ -531,30 +531,34 @@ def tick_background(cfg, now=None):
     return True
 
 
-def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, force=False):
+def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, force=False, caller=None):
     """One pass over the repositories of `[repo_hygiene] orgs`. Returns {"repos", "failed", "sent": [{"to", "kinds",
     "items", "text", ...}], "skipped": [repositories or organisations gh could not read]}. It runs only when
     `every_minutes` have passed since the last run, and sends nothing while `enabled` is false. With `dry_run` it
     ignores both, sends nothing and writes no state: `sent` lists what would go out. `force` (a person's `hk
     repo-hygiene run`) ignores the interval only. A pass that sends or writes state holds an exclusive lock on
     `<state file>.lock`, so the daemon and a manual run never overlap: when it is held the result has `busy: True` and
-    nothing was read, sent or written. A dry run takes no lock."""
+    nothing was read, sent or written. A dry run takes no lock. `caller` is the session of the agent that made a manual
+    run (`force`, not `dry_run`): every message, the copy to `notify` and the blind line included, is then checked against
+    the pool wall from that session, and one that crosses is skipped (`walled` lists the targets) and not recorded, so the
+    daemon's next pass delivers it. The daemon's own pass has no caller and checks only the copy to `notify`."""
     st = cfg.repo_hygiene
-    out = {"repos": 0, "failed": 0, "sent": [], "skipped": [], "undelivered": []}
+    out = {"repos": 0, "failed": 0, "sent": [], "skipped": [], "undelivered": [], "walled": []}
     if not st["orgs"] or not (st["enabled"] or dry_run):
         return out
     path = path or state_path()
+    caller = caller if force and not dry_run else None
     if dry_run:
-        return _tick(cfg, now, run, send, agents, path, dry_run, force, out)
+        return _tick(cfg, now, run, send, agents, path, dry_run, force, out, None)
     with open(path.with_name(path.name + ".lock"), "a+") as lock:      # closing the file releases the flock
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {**out, "busy": True}
-        return _tick(cfg, now, run, send, agents, path, dry_run, force, out)
+        return _tick(cfg, now, run, send, agents, path, dry_run, force, out, caller)
 
 
-def _tick(cfg, now, run, send, agents, path, dry_run, force, out):
+def _tick(cfg, now, run, send, agents, path, dry_run, force, out, caller):
     st = cfg.repo_hygiene
     now = time.time() if now is None else now
     state = load_state(path)
@@ -589,7 +593,7 @@ def _tick(cfg, now, run, send, agents, path, dry_run, force, out):
         for item in due:
             groups.setdefault(owner_of(cfg, item.repo, origins), []).append(item)
         for owner in sorted(groups, key=lambda o: (o is None, o or "")):
-            _deliver(cfg, st, owner, groups[owner], found, hq, now, send, dry_run, out, new_sent)
+            _deliver(cfg, st, owner, groups[owner], found, hq, now, send, dry_run, out, new_sent, caller)
     if blind:
         if blind_due:
             text = (f"repo-hygiene: blind, {out['failed']} of {out['repos']} repos could not be read "
@@ -597,22 +601,26 @@ def _tick(cfg, now, run, send, agents, path, dry_run, force, out):
             if hq:
                 to = f"{hq[0]}/{hq[1]['name']}"
                 try:
-                    if not dry_run:
-                        send(to, text, False)
-                    out["sent"].append({"to": to, "kinds": ["blind"], "items": out["failed"], "text": text})
-                    blind_at = now
+                    if caller and _walled(cfg, caller, hq, now, None, "repo hygiene run"):
+                        out["walled"].append(to)
+                    else:
+                        if not dry_run:
+                            send(to, text, False)
+                        out["sent"].append({"to": to, "kinds": ["blind"], "items": out["failed"], "text": text})
+                        blind_at = now
                 except Exception as err:     # noqa: BLE001 - tried again at the next tick
                     log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": to, "error": str(err)[:300]})
     if dry_run:
         return out
     prev_ok = state.get("last_ok")
+    last_run = state.get("last_run") if out["walled"] else now      # a walled message is the daemon's to send: no wait
     write_atomic(path, json.dumps({
-        "last_run": now, "last_ok": now if not blind else prev_ok, "repos": out["repos"], "failed": out["failed"],
+        "last_run": last_run, "last_ok": now if not blind else prev_ok, "repos": out["repos"], "failed": out["failed"],
         "sent": new_sent, "orphans": orphans, **({"blind": blind_at} if blind and blind_at is not None else {})}))
     return out
 
 
-def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent):
+def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent, caller=None):
     """One message for one owner: to the owner when it runs, else to `notify` alone; a copy to `notify` otherwise."""
     here = found.get(owner) if owner else None
     note = "" if here else (f" (owner not running: {owner})" if owner else " (no owner)")
@@ -628,6 +636,9 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
         return
     to = f"{target[0]}/{target[1]['name']}"
     try:
+        if caller and _walled(cfg, caller, target, now, owner, "repo hygiene run"):
+            out["walled"].append(to)          # not recorded: the daemon's next pass delivers it
+            return
         if not dry_run:
             send(to, f"[wake:ALARM] {body}", True)
     except Exception as err:     # noqa: BLE001 - not recorded, so the next tick sends it again
@@ -643,7 +654,10 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
         return
     copy_to = f"{hq[0]}/{hq[1]['name']}"
     try:
-        walled = _walled(cfg, here[0], hq, now, owner, dry_run)
+        walled = _walled(cfg, here[0], hq, now, owner, quiet=dry_run)
+        if not walled and caller and _walled(cfg, caller, hq, now, owner, "repo hygiene run"):
+            walled = True
+            out["walled"].append(copy_to)
     except Exception as err:     # noqa: BLE001 - the copy is skipped; the state is still written, so nothing is resent
         log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": copy_to, "error": f"wall check: {err}"[:300]})
         return
