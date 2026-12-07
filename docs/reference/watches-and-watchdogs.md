@@ -100,7 +100,7 @@ list`, `gh pr list`, `gh api` queries): it never closes, deletes or merges anyth
 [repo_hygiene]
 enabled = false           # default false; nothing is checked while it is off or `orgs` is empty
 every_minutes = 120
-orgs = ["acme"]           # GitHub organisations or users to walk (letters, digits and hyphens, no hyphen at either end)
+orgs = ["acme"]           # GitHub organisations or users to walk (letters, digits and hyphens; no hyphen at either end, no double hyphen, at most 39 characters; an inner underscore is accepted for managed-user logins)
 notify = "hq"             # gets a copy of every alarm, without a wake; "" = nobody
 pr_open_hours = 48        # a PR open this long is reported
 red_check_hours = 24      # a required check red this long is reported
@@ -148,9 +148,16 @@ A closed PR from a fork never marks a branch of the repository as dead.
 
 With more than one pool, a real `hk repo-hygiene run` made by an agent sends only to sessions its own pool allows: the owner
 message, the copy to `notify` and the blind line are each checked from that agent's session. One that would cross a pool is
-skipped and logged as `repo_hygiene_wall`, and it is not marked as sent, so the daemon's next pass delivers it. The daemon's
-own pass checks only the copy to `notify`, from the owner's session. `status` and `run --dry-run` send nothing and are not
-checked.
+skipped and logged as `repo_hygiene_wall`, and it is not marked as sent, so the daemon's next pass delivers it. When only the
+copy to `notify` would cross, the whole message waits with it (a message whose copy was lost would still be marked as sent).
+The daemon's own pass checks the copy to `notify` from the owner's session: a copy that crosses the owner's pool is a
+courtesy that is never sent, at any pass, and is logged as `repo_hygiene_wall` each time; the owner's message is not
+affected. `status` and `run --dry-run` send nothing and are not checked.
+
+The `gh` calls are a fixed list: `repo list`, `pr list --state open|closed|merged`, the branches of a repository and one
+GraphQL query with its variables. Any other call (another subcommand, a method, a header, a host, a file) is refused before
+`gh` starts. The closed and merged lists ask for `isCrossRepository`, which needs a `gh` that knows that field of `pr list
+--json` (checked with 2.103.3); with an older one every repository counts as unreadable and `notify` gets the `blind` line.
 
 - `hk repo-hygiene run --dry-run`: one pass now, prints every message it would send (the copy to `notify` and any owner
   with nobody to receive the alarms included), sends nothing, writes no state; it works while
