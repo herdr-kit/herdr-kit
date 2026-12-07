@@ -202,3 +202,21 @@ def test_the_default_runner_never_leaks_stdout_of_a_failure_into_the_error(monke
     with pytest.raises(rh.GhError) as e:
         rh.default_runner()(["pr", "list"])
     assert "secret" not in str(e.value)
+
+
+# --- the text of the checks query (a fake gh never reads it, so the query itself is asserted) ----------------------
+
+def test_the_checks_query_names_each_pull_request_number_and_keeps_the_field_names():
+    query = rh._checks_query([5, 12])
+    assert "pullRequestNumber:5)" in query and "pullRequestNumber:12)" in query
+    assert "p5: pullRequest(number:5)" in query and "p12: pullRequest(number:12)" in query
+    assert query.count("isRequired(pullRequestNumber:5)") == 2         # the check run and the status context
+    for field in ("pullRequestNumber", "isRequired", "statusCheckRollup", "contexts"):
+        assert field in query, field
+
+
+def test_the_checks_query_is_balanced_and_has_no_stray_digit_inside_a_field_name():
+    import re
+    query = rh._checks_query([5, 7, 1234])
+    assert query.count("{") == query.count("}") and query.count("(") == query.count(")")
+    assert not re.search(r"[A-Za-z]\d+[A-Za-z]", query.replace("p5:", "").replace("p7:", "").replace("p1234:", ""))
