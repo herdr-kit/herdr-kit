@@ -1081,7 +1081,8 @@ def cmd_repo_hygiene(a):
     if not cfg.repo_hygiene["orgs"]:
         print("repo_hygiene.orgs is empty: nothing to check")
         sys.exit(2)
-    res = repohygiene.tick(cfg, dry_run=a.dry_run, force=True)
+    # a real manual run by an agent of a pool delivers only where the wall allows (status and --dry-run send nothing)
+    res = repohygiene.tick(cfg, dry_run=a.dry_run, force=True, caller=who.session if who.kind == "agent" else None)
     if a.json:
         print(json.dumps(res, indent=2))
         if res.get("busy"):
@@ -1092,6 +1093,8 @@ def cmd_repo_hygiene(a):
         sys.exit(2)
     for msg in res["sent"]:
         print(f"{'would send' if a.dry_run else 'sent'} to {msg['to']}:\n{msg['text']}\n")
+    for to in res["walled"]:
+        print(f"skipped {to}: it is in another pool than {who.session} (pool wall); the daemon sends it at its next pass")
     for owner in res["undelivered"]:
         print(f"nobody to receive the alarms for {owner or '(no owner)'}: the owner and `notify` are not running"
               + ("; they are sent when one of them runs" if not a.dry_run else ""))
