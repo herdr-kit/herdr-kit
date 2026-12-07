@@ -20,6 +20,13 @@ and a doctor row.
   It only reads GitHub. See "Repo hygiene" in `docs/reference/watches-and-watchdogs.md`.
 - Command: `hk repo-hygiene run [--dry-run] [--json]` and `hk repo-hygiene status [--json]`; `hk doctor` gets a
   `repo_hygiene` row.
+- One pass at a time: the daemon and a manual `hk repo-hygiene run` share a lock next to the state file; a manual run that
+  finds it held says so and exits 2, and a dry run takes no lock.
+- Limits: a list that `gh` returns at its limit (open or closed PRs, repositories) is logged as `repo_hygiene_truncated`,
+  and a PR with more check results than were read is shown as `(required unknown)`. A message to one owner holds at most
+  60 alarm lines and ends with a `+N more line(s)` line; the cut lines are sent at the next pass.
+- Pool wall: with more than one pool, a real `hk repo-hygiene run` by an agent sends only where its own pool allows;
+  skipped messages are logged as `repo_hygiene_wall` and left for the daemon's next pass.
 - Config: `[repo_hygiene]` with `enabled`, `every_minutes`, `orgs`, `notify`, `pr_open_hours`, `red_check_hours`,
   `bot_duplicates`, `dedup_hours`, `skip_repos` and `[[repo_hygiene.owner]]` entries; every key is `user` class.
 - Rollout: release, every copy of `hk`, then the keys; look at `hk repo-hygiene run --dry-run` before `enabled = true`.

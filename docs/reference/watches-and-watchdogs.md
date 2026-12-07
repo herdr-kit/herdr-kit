@@ -100,7 +100,7 @@ list`, `gh pr list`, `gh api` queries): it never closes, deletes or merges anyth
 [repo_hygiene]
 enabled = false           # default false; nothing is checked while it is off or `orgs` is empty
 every_minutes = 120
-orgs = ["acme"]           # GitHub organisations or users to walk
+orgs = ["acme"]           # GitHub organisations or users to walk (letters, digits and hyphens, no hyphen at either end)
 notify = "hq"             # gets a copy of every alarm, without a wake; "" = nobody
 pr_open_hours = 48        # a PR open this long is reported
 red_check_hours = 24      # a required check red this long is reported
@@ -136,7 +136,24 @@ when its condition clears it is forgotten and alarms again if it returns, and a 
 recorded. A repository `gh` cannot read (no access, a timeout) is skipped and counted; when more than half of them fail,
 `notify` gets one `repo-hygiene: blind` line per `dedup_hours`. State: `repo-hygiene.json` next to the compact log.
 
-- `hk repo-hygiene run --dry-run`: one pass now, prints the alarms, sends nothing, writes no state; it works while
+A message to one owner holds at most 60 alarm lines; beyond that it ends with `- +N more line(s); run hk repo-hygiene run
+--dry-run for the full list`, and the cut lines are not marked as sent, so the next pass delivers them. Only one pass runs
+at a time: the daemon and a manual `hk repo-hygiene run` take a lock next to the state file, and a manual run that finds it
+held prints that another pass is running and exits 2 without reading or sending anything.
+
+The lists `gh` returns are limited (200 open PRs and 200 closed PRs per repository, 1000 repositories per organisation, 100
+check results per PR). When a list comes back full, the log gets a `repo_hygiene_truncated` line naming the repository, the
+list and the limit; a PR with more check results than were read is shown as `(required unknown)` when its checks are red.
+A closed PR from a fork never marks a branch of the repository as dead.
+
+With more than one pool, a real `hk repo-hygiene run` made by an agent sends only to sessions its own pool allows: the owner
+message, the copy to `notify` and the blind line are each checked from that agent's session. One that would cross a pool is
+skipped and logged as `repo_hygiene_wall`, and it is not marked as sent, so the daemon's next pass delivers it. The daemon's
+own pass checks only the copy to `notify`, from the owner's session. `status` and `run --dry-run` send nothing and are not
+checked.
+
+- `hk repo-hygiene run --dry-run`: one pass now, prints every message it would send (the copy to `notify` and any owner
+  with nobody to receive the alarms included), sends nothing, writes no state; it works while
   `enabled = false`, so look at the first list before switching the watch on (the first real run alarms for everything
   that exists today). `hk repo-hygiene run` makes a real pass (exit 2 while `enabled = false`).
 - `hk repo-hygiene status [--json]`: last run, repositories seen and failed, alarms of the last 24 h, and per repository
