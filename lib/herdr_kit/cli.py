@@ -1084,7 +1084,12 @@ def cmd_repo_hygiene(a):
     res = repohygiene.tick(cfg, dry_run=a.dry_run, force=True)
     if a.json:
         print(json.dumps(res, indent=2))
+        if res.get("busy"):
+            sys.exit(2)
         return 0
+    if res.get("busy"):
+        print("another repo-hygiene pass is running (the daemon's, or another `hk repo-hygiene run`): nothing was read or sent; try again in a few minutes")
+        sys.exit(2)
     for msg in res["sent"]:
         print(f"{'would send' if a.dry_run else 'sent'} to {msg['to']}:\n{msg['text']}\n")
     print(f"{res['repos']} repos, {res['failed']} failed" + (f" ({', '.join(res['skipped'])})" if res["skipped"] else "")

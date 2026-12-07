@@ -17,6 +17,7 @@ the agent that owns the repository, with a copy to `notify`:
 The rules are pure functions over the facts of one repository (`Repo`); the collector reads the facts with `gh`
 (read-only subcommands, an injectable runner); `tick` batches the alarms per owner and dedups them. State:
 repo-hygiene.json next to the compact log."""
+import fcntl
 import fnmatch
 import json
 import re
@@ -478,13 +479,27 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     "items", "text", ...}], "skipped": [repositories or organisations gh could not read]}. It runs only when
     `every_minutes` have passed since the last run, and sends nothing while `enabled` is false. With `dry_run` it
     ignores both, sends nothing and writes no state: `sent` lists what would go out. `force` (a person's `hk
-    repo-hygiene run`) ignores the interval only."""
+    repo-hygiene run`) ignores the interval only. A pass that sends or writes state holds an exclusive lock on
+    `<state file>.lock`, so the daemon and a manual run never overlap: when it is held the result has `busy: True` and
+    nothing was read, sent or written. A dry run takes no lock."""
     st = cfg.repo_hygiene
     out = {"repos": 0, "failed": 0, "sent": [], "skipped": []}
     if not st["orgs"] or not (st["enabled"] or dry_run):
         return out
-    now = time.time() if now is None else now
     path = path or state_path()
+    if dry_run:
+        return _tick(cfg, now, run, send, agents, path, dry_run, force, out)
+    with open(path.with_name(path.name + ".lock"), "a+") as lock:      # closing the file releases the flock
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {**out, "busy": True}
+        return _tick(cfg, now, run, send, agents, path, dry_run, force, out)
+
+
+def _tick(cfg, now, run, send, agents, path, dry_run, force, out):
+    st = cfg.repo_hygiene
+    now = time.time() if now is None else now
     state = load_state(path)
     last = state.get("last_run")
     if not (dry_run or force) and isinstance(last, (int, float)) and now - last < st["every_minutes"] * 60:
