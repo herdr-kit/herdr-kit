@@ -105,6 +105,18 @@ def test_run_sends_and_ignores_the_interval(home, write_config, fake_gh, capsys)
     assert len(fake_gh.sent) == 2
 
 
+def test_run_while_another_pass_holds_the_lock_says_so_and_sends_nothing(home, write_config, fake_gh, capsys):
+    import fcntl
+    write_config(PROJ.format(home=home) + ON)
+    with open(str(rh.state_path()) + ".lock", "a+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, out, err = run(["repo-hygiene", "run"], capsys)
+        assert code == 2 and "another repo-hygiene pass is running" in out + err
+        assert fake_gh.calls == [] and fake_gh.sent == [] and not rh.state_path().exists()
+        code, out, _ = run(["repo-hygiene", "run", "--json"], capsys)
+        assert code == 2 and json.loads(out)["busy"] is True
+
+
 def test_status_before_the_first_run(home, write_config, capsys):
     write_config(PROJ.format(home=home) + ON)
     code, out, _ = run(["repo-hygiene", "status"], capsys)

@@ -224,6 +224,55 @@ def test_dry_run_ignores_the_interval_gate(tmp_path, monkeypatch):
     assert w.tick(cfg, NOW + 60, dry_run=True)["repos"] == 1
 
 
+def hold_lock(path):
+    import fcntl
+    fd = open(str(path) + ".lock", "a+")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def test_a_tick_while_another_pass_holds_the_lock_is_busy_and_does_nothing(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    held = hold_lock(w.path)
+    try:
+        res = w.tick(make_cfg())
+        assert res["busy"] is True and res["sent"] == [] and res["repos"] == 0
+        assert w.runs == [] and w.sent == [] and not w.path.exists()
+        res = w.tick(make_cfg(), force=True)
+        assert res.get("busy") is True and w.sent == [] and not w.path.exists()
+    finally:
+        held.close()
+    assert "busy" not in w.tick(make_cfg())                          # the holder is gone: the pass runs
+    assert len(w.sent) == 2
+
+
+def test_the_lock_is_released_after_a_normal_tick_and_after_a_failing_one(tmp_path, monkeypatch):
+    import fcntl
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.tick(make_cfg())
+    held = hold_lock(w.path)                                          # raises BlockingIOError when the tick kept it
+    fcntl.flock(held, fcntl.LOCK_UN)
+    held.close()
+
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(rh, "_read_repos", boom)
+    with pytest.raises(RuntimeError):
+        w.tick(make_cfg(), force=True)
+    hold_lock(w.path).close()
+
+
+def test_a_dry_run_takes_no_lock(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    held = hold_lock(w.path)
+    try:
+        res = w.tick(make_cfg(), dry_run=True)
+        assert "busy" not in res and res["repos"] == 1 and res["sent"]
+    finally:
+        held.close()
+
+
 def test_the_state_keeps_the_orphan_count_per_repo(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": []})
     monkeypatch.setattr(rh, "collect", lambda run, full, d, o, now: rh.Repo(full, "main", True, branches=[
