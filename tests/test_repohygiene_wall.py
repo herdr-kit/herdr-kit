@@ -134,12 +134,29 @@ def test_a_manual_run_by_an_agent_delivers_inside_its_own_pool(world, capsys):
     assert "stale-pr|acme/widgets" in world.state()["sent"]
 
 
-def test_a_manual_run_by_an_agent_skips_the_copy_to_notify_in_another_pool_but_the_owner_still_gets_it(world, capsys):
+def test_a_copy_the_callers_wall_blocks_holds_back_the_whole_message_so_nothing_is_lost(world, capsys, monkeypatch):
     world.config(owner="agentaa", notify="hqb")
     world.agent("sess-a")
-    world.run(["repo-hygiene", "run"], capsys)
+    real = rh.pools_mod.crossing
+    # the owner's pool and the caller's pool are the same; only the caller's wall to `notify` is made to cross
+    monkeypatch.setattr(rh.pools_mod, "crossing", lambda cfg, a, b, what: "crosses" if "run" in what and b == "sess-b" else real(cfg, a, b, what))
+    code, out = world.run(["repo-hygiene", "run"], capsys)
+    assert code == 0 and world.sent == []                               # neither the owner's message nor its copy
+    assert [w["to"] for w in world.walls()] == ["sess-b/hqb"] and "sess-b/hqb" in out
+    assert world.state()["sent"] == {} and world.state()["last_run"] is None        # not recorded: nothing is lost
+    monkeypatch.setattr(rh.pools_mod, "crossing", real)
+    cfg = config.load(check_paths=False)
+    rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path())  # the daemon's next pass
+    assert [s[0] for s in world.sent] == ["sess-a/agentaa"]             # the owner gets it (the copy crosses the owner's wall)
+    assert "stale-pr|acme/widgets" in world.state()["sent"]
+
+
+def test_a_copy_that_crosses_the_owners_pool_is_never_sent_but_the_owner_always_gets_the_message(world):
+    world.config(owner="agentaa", notify="hqb")                         # the copy goes from the owner's pool A to pool B
+    cfg = config.load(check_paths=False)
+    rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path())       # the daemon's pass
     assert [s[0] for s in world.sent] == ["sess-a/agentaa"]
-    assert world.walls() and all(w["to"] == "sess-b/hqb" for w in world.walls())
+    assert [w["to"] for w in world.walls()] == ["sess-b/hqb"] and world.walls()[0]["session"] == "sess-a"
     assert "stale-pr|acme/widgets" in world.state()["sent"]             # the owner got it: recorded
 
 
@@ -173,7 +190,7 @@ def test_a_wall_check_that_raises_in_a_manual_run_sends_nothing_and_records_noth
     world.agent("sess-a")
     monkeypatch.setattr(rh.pools_mod, "crossing", lambda *a: 1 / 0)
     code, _ = world.run(["repo-hygiene", "run"], capsys)
-    assert world.sent == [] and world.state()["sent"] == {}
+    assert code == 0 and world.sent == [] and world.state()["sent"] == {}
     assert any(r["action"] == "repo_hygiene_send_failed" for r in world.log)
 
 
@@ -189,3 +206,42 @@ def test_the_blind_line_of_a_manual_run_is_walled_too(world, capsys):
     res = rh.tick(cfg, run=Blind(), agents=lambda: dict(RUNNING), path=rh.state_path(), force=True, caller="sess-a")
     assert world.sent == [] and res["walled"] == ["sess-b/hqb"] and [w["to"] for w in world.walls()] == ["sess-b/hqb"]
     assert "blind" not in world.state()                                  # not recorded: the daemon says it later
+
+
+ONE_POOL = '''
+[[profile]]
+name = "prof-a"
+pool = "poola"
+env = {{ CLAUDE_CONFIG_DIR = "{home}/.claude_a" }}
+[[pool]]
+name = "poola"
+[[session]]
+name = "sess-a"
+profile = "prof-a"
+projects = ["projaa"]
+[[project]]
+name = "projaa"
+path = "{home}/projaa"
+agents = ["Agentaa", "Hqa"]
+[repo_hygiene]
+enabled = true
+orgs = ["acme"]
+notify = "hqa"
+[[repo_hygiene.owner]]
+repo = "acme/widgets"
+agent = "agentaa"
+'''
+
+
+def test_with_one_pool_nothing_is_walled_even_for_an_agent(world, capsys, home, write_config):
+    write_config(ONE_POOL.format(home=home))
+    world.agent("sess-a")
+    code, _ = world.run(["repo-hygiene", "run"], capsys)
+    assert code == 0 and [s[0] for s in world.sent] == ["sess-a/agentaa", "sess-a/hqa"] and world.walls() == []
+
+
+def test_a_pane_that_is_not_a_configured_session_is_refused_before_anything_is_sent(world, capsys):
+    world.config(owner="agentaa", notify="hqa")
+    world.agent("not-a-session")
+    code, out = world.run(["repo-hygiene", "run"], capsys)
+    assert code == 3 and world.sent == [] and not rh.state_path().exists()

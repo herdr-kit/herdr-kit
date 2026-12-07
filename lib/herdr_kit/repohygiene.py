@@ -217,44 +217,34 @@ def _json_values(text):
 
 
 _MUTATION = re.compile(r"\bmutation\b", re.IGNORECASE)
-_FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
+_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?"
+_REPO_LIST = re.compile(rf"repo list {_NAME} --no-archived --limit \d+ --json [A-Za-z,]+")
+_PR_LIST = re.compile(rf"pr list --repo {_NAME}/{_NAME} --state (?:open|closed|merged) --limit \d+ --json [A-Za-z,]+")
+_BRANCHES = re.compile(rf"api repos/{_NAME}/{_NAME}/branches\?per_page=100 --paginate")
+_GRAPHQL_VARIABLES = ("owner", "name", "after")      # the order in which `_graphql` passes them
 
 
 def check_read_only(args):
-    """Raises GhError unless `args` is a read-only gh call: `repo list`, `pr list`, or `api` that is a GET (no `-X`/`--method`
-    other than GET, no `--input`) and whose `query=` is not a GraphQL mutation (nor read from a file, which cannot be checked)."""
+    """Raises GhError unless `args` is exactly one of the calls this module builds, all of them reads: `repo list`, `pr
+    list --state open|closed|merged`, the branches of a repository, and a GraphQL query (no mutation) with its `owner`,
+    `name` and `after` variables. Anything else (another subcommand or flag, a method, a header, a host, a file) is refused
+    before gh starts: a list of what is allowed, not of what is forbidden."""
     args = [str(a) for a in args]
     refused = GhError(f"gh {' '.join(args[:2])}: not read-only")
-    if not args or args[0] not in ("repo", "pr", "api"):
+    if any(not a for a in args):
         raise refused
-    if args[0] in ("repo", "pr"):
-        if len(args) < 2 or args[1] != "list":
-            raise refused
+    line = " ".join(args)
+    if _REPO_LIST.fullmatch(line) or _PR_LIST.fullmatch(line) or _BRANCHES.fullmatch(line):
         return
-    for i, a in enumerate(args):
-        method = None
-        if a in ("-X", "--method"):
-            method = args[i + 1] if i + 1 < len(args) else ""
-        elif a.startswith("--method="):
-            method = a[len("--method="):]
-        elif a.startswith("-X"):
-            method = a[2:].lstrip("=")
-        if method is not None and method.upper() != "GET":
-            raise refused
-        if a == "--input" or a.startswith("--input="):
-            raise refused
-        value, is_field = a, False
-        for flag in _FIELD_FLAGS:
-            if a == flag and i + 1 < len(args):
-                value, is_field = args[i + 1], True
-            elif a.startswith(flag + "=") and flag.startswith("--"):
-                value, is_field = a[len(flag) + 1:], True
-            elif not flag.startswith("--") and a.startswith(flag) and len(a) > len(flag):
-                value, is_field = a[len(flag):], True
-        if is_field and args[1] != "graphql":      # a field makes gh send a POST: only graphql (checked below) may carry one
-            raise refused
-        if value.startswith("query=") and (_MUTATION.search(value) or value.startswith("query=@")):
-            raise refused
+    if args[:3] != ["api", "graphql", "-f"] or len(args) < 4 or len(args) % 2 or not args[3].startswith("query="):
+        raise refused
+    if _MUTATION.search(args[3]) or args[3] == "query=" or args[3].startswith("query=@"):
+        raise refused
+    pairs = [(args[i], args[i + 1]) for i in range(4, len(args), 2)]
+    names = [v.partition("=")[0] for _, v in pairs]
+    if any(flag != "-f" for flag, _ in pairs) or names != [n for n in _GRAPHQL_VARIABLES if n in names] \
+            or any(not re.fullmatch(r"[a-z]+=[^@\s][^\n]*|[a-z]+=", v) for _, v in pairs):
+        raise refused
 
 
 def default_runner():
@@ -641,6 +631,9 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
         if caller and _walled(cfg, caller, target, now, owner, "repo hygiene run"):
             out["walled"].append(to)          # not recorded: the daemon's next pass delivers it
             return
+        if caller and here and hq and hq != here and _walled(cfg, caller, hq, now, owner, "repo hygiene run"):
+            out["walled"].append(f"{hq[0]}/{hq[1]['name']}")      # the copy waits with the message: sent apart, it would be lost
+            return
         if not dry_run:
             send(to, f"[wake:ALARM] {body}", True)
     except Exception as err:     # noqa: BLE001 - not recorded, so the next tick sends it again
@@ -656,10 +649,7 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
         return
     copy_to = f"{hq[0]}/{hq[1]['name']}"
     try:
-        walled = _walled(cfg, here[0], hq, now, owner, quiet=dry_run)
-        if not walled and caller and _walled(cfg, caller, hq, now, owner, "repo hygiene run"):
-            walled = True
-            out["walled"].append(copy_to)
+        walled = _walled(cfg, here[0], hq, now, owner, quiet=dry_run)      # the owner's own wall: the copy is dropped at every pass
     except Exception as err:     # noqa: BLE001 - the copy is skipped; the state is still written, so nothing is resent
         log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": copy_to, "error": f"wall check: {err}"[:300]})
         return
