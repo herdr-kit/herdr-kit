@@ -280,6 +280,9 @@ class Proc:
         self.returncode, self.stdout, self.stderr = code, out, "err"
 
 
+OPEN_PRS = ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number"]
+
+
 def fake_subprocess(monkeypatch, proc, seen):
     def run(args, **kw):
         seen.append((args, kw))
@@ -293,21 +296,22 @@ def fake_subprocess(monkeypatch, proc, seen):
 def test_the_default_runner_parses_json_with_a_fixed_path_and_a_timeout(monkeypatch):
     seen = []
     fake_subprocess(monkeypatch, Proc(0, '[{"a": 1}]'), seen)
-    assert rh.default_runner()(["pr", "list"]) == [{"a": 1}]
+    pr = ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number"]
+    assert rh.default_runner()(pr) == [{"a": 1}]
     (args, kw), = seen
-    assert args == ["/usr/bin/gh", "pr", "list"] and kw["timeout"] == 30 and kw["check"] is False
+    assert args == ["/usr/bin/gh", *pr] and kw["timeout"] == 30 and kw["check"] is False
 
 
 def test_the_default_runner_joins_paginated_arrays(monkeypatch):
     fake_subprocess(monkeypatch, Proc(0, '[{"a": 1}][{"a": 2}]'), [])
-    assert rh.default_runner()(["api", "x", "--paginate"]) == [{"a": 1}, {"a": 2}]
+    assert rh.default_runner()(["api", "repos/acme/x/branches?per_page=100", "--paginate"]) == [{"a": 1}, {"a": 2}]
 
 
 @pytest.mark.parametrize("proc", [Proc(1, ""), Proc(0, "not json"), subprocess.TimeoutExpired("gh", 30), OSError("nope")])
 def test_the_default_runner_raises_gh_error(monkeypatch, proc):
     fake_subprocess(monkeypatch, proc, [])
     with pytest.raises(rh.GhError):
-        rh.default_runner()(["pr", "list"])
+        rh.default_runner()(OPEN_PRS)
 
 
 @pytest.mark.parametrize("args", [
@@ -323,6 +327,20 @@ def test_the_default_runner_raises_gh_error(monkeypatch, proc):
     ["api", "graphql", "--raw-field=query=mutation{y}"], ["api", "graphql", "-Fquery=@q.graphql"],
     # a field makes gh send a POST, so outside graphql (whose queries are checked above) a field is a write
     ["api", "repos/acme/x/branches", "-f", "a=b"], ["api", "repos/acme/x", "-F", "a=b"], ["api", "repos/acme/x", "-fa=b"],
+    # only the exact shapes the module builds are allowed: clusters of short flags, headers, hosts, file fields, extra flags
+    ["api", "repos/acme/x/branches?per_page=100", "--paginate", "-iXDELETE"], ["api", "graphql", "-ifquery=mutation{y}"],
+    ["api", "repos/acme/x/branches?per_page=100", "--paginate", "-H", "X-Http-Method-Override: DELETE"],
+    ["api", "repos/acme/x/branches?per_page=100", "--paginate", "--hostname", "evil.example"],
+    ["api", "graphql", "-f", "query=query{x}", "-F", "owner=@secret.txt"], ["api", "graphql", "-f", "query=query{x}", "-f", "extra=1"],
+    ["api", "graphql", "-f", "owner=acme", "-f", "query=query{x}"], ["api", "graphql", "-f", "query=query{x}", "-f", "owner=acme", "-f", "owner=b"],
+    ["api", "repos/acme/x/branches", "-X", "GET"], ["api", "repos/acme/x/branches", "--method", "get"],
+    ["api", "repos/acme/x/branches", "--method=GET"], ["api", "repos/acme/x/branches?per_page=100"], ["api", "/user"],
+    ["api", "repos/acme/x/branches?per_page=100", "--paginate", "--jq", ".[]"],
+    ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number", "--web"],
+    ["pr", "list", "--repo", "acme/x", "--state", "all", "--limit", "200", "--json", "number"],
+    ["pr", "list", "--repo", "-acme/x", "--state", "open", "--limit", "200", "--json", "number"],
+    ["repo", "list", "acme", "--no-archived", "--limit", "1000", "--json", "name", "--source"],
+    ["repo", "list", "--no-archived", "--limit", "1000", "--json", "name"],
     ["api", "repos/acme/x", "--field", "a=b"], ["api", "repos/acme/x", "--raw-field=a=b"], ["api", "user/starred/acme/x", "-f", "a=b"],
 ])
 def test_the_default_runner_refuses_anything_that_is_not_read_only(monkeypatch, args):
@@ -337,8 +355,6 @@ def test_the_default_runner_refuses_anything_that_is_not_read_only(monkeypatch, 
     ["repo", "list", "acme", "--no-archived", "--limit", "1000", "--json", "name,isArchived"],
     ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number"],
     ["api", "repos/acme/x/branches?per_page=100", "--paginate"],
-    ["api", "repos/acme/x/branches", "-X", "GET"], ["api", "repos/acme/x/branches", "--method", "get"],
-    ["api", "repos/acme/x/branches", "--method=GET"],
     ["api", "graphql", "-f", "query=query($owner:String!){repository(owner:$owner){mutationsCount}}", "-f", "owner=acme"],
 ])
 def test_the_default_runner_allows_the_read_only_calls_the_module_makes(monkeypatch, args):
@@ -360,13 +376,13 @@ def test_every_call_collect_and_list_repos_make_passes_the_allowlist():
 def test_the_default_runner_without_gh_raises_gh_error(monkeypatch):
     monkeypatch.setattr(rh.shutil, "which", lambda name: None)
     with pytest.raises(rh.GhError):
-        rh.default_runner()(["pr", "list"])
+        rh.default_runner()(OPEN_PRS)
 
 
 def test_the_default_runner_never_leaks_stdout_of_a_failure_into_the_error(monkeypatch):
     fake_subprocess(monkeypatch, Proc(1, json.dumps({"secret": "x"})), [])
     with pytest.raises(rh.GhError) as e:
-        rh.default_runner()(["pr", "list"])
+        rh.default_runner()(OPEN_PRS)
     assert "secret" not in str(e.value)
 
 
@@ -386,3 +402,14 @@ def test_the_checks_query_is_balanced_and_has_no_stray_digit_inside_a_field_name
     query = rh._checks_query([5, 7, 1234])
     assert query.count("{") == query.count("}") and query.count("(") == query.count(")")
     assert not re.search(r"[A-Za-z]\d+[A-Za-z]", query.replace("p5:", "").replace("p7:", "").replace("p1234:", ""))
+
+
+def test_the_checks_query_is_exactly_this_string():
+    # the whole string, not pieces of it: a miscount of braces or a changed field name must show here (this shape, for one
+    # number, was accepted by the real GraphQL API: no errors, one context per check of the pull request)
+    assert rh._checks_query([12]) == (
+        "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){p12: pullRequest(number:12){number "
+        "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename "
+        "... on CheckRun{name conclusion completedAt isRequired(pullRequestNumber:12)} "
+        "... on StatusContext{context state createdAt isRequired(pullRequestNumber:12)}}}}}}}}}}")
+    assert rh._checks_query([12, 7]).count("pullRequest(number:") == 2
