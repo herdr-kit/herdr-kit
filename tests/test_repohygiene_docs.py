@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The repo-hygiene watch is documented where its users look, and its changelog entry says how to roll it out and back."""
+import re
 from pathlib import Path
 
 from private_docs import changelog_entry
@@ -54,12 +55,15 @@ def test_the_changelog_entry_says_additive_rollout_and_rollback():
 
 def test_the_reference_page_describes_the_lock_the_limits_the_cap_and_the_wall():
     text = section()
-    for needle in ("at most 60 alarm lines", "lock", "exits 2", "repo_hygiene_truncated", "repo_hygiene_wall",
-                   "not marked as sent", "`status` and `run --dry-run`"):
+    assert re.search(r"\block\b", text)
+    for needle in ("at most 60 alarm lines", "exits 2", "repo_hygiene_truncated", "repo_hygiene_wall",
+                   "not marked as sent", "`status` and `run --dry-run`",
+                   "the whole message waits with it", "never sent, at any pass", "isCrossRepository", "double hyphen"):
         assert needle in text, needle
 
 
 def test_the_changelog_entry_names_the_lock_the_limits_and_the_wall():
     entry = changelog_entry(public_changelog(), "## Unreleased")
-    for needle in ("lock", "repo_hygiene_truncated", "60 alarm lines", "repo_hygiene_wall"):
+    assert re.search(r"\block\b", entry)
+    for needle in ("repo_hygiene_truncated", "60 alarm lines", "repo_hygiene_wall"):
         assert needle in entry, needle

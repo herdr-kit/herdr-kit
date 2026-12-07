@@ -26,7 +26,9 @@ and a doctor row.
   and a PR with more check results than were read is shown as `(required unknown)`. A message to one owner holds at most
   60 alarm lines and ends with a `+N more line(s)` line; the cut lines are sent at the next pass.
 - Pool wall: with more than one pool, a real `hk repo-hygiene run` by an agent sends only where its own pool allows;
-  skipped messages are logged as `repo_hygiene_wall` and left for the daemon's next pass.
+  skipped messages are logged as `repo_hygiene_wall` and left for the daemon's next pass (when only the copy to `notify`
+  would cross, the whole message waits). A copy that crosses the owner's pool is never sent, at any pass.
+- `gh` calls: a fixed list of read-only shapes; anything else is refused before `gh` starts. `orgs` must be GitHub names.
 - Config: `[repo_hygiene]` with `enabled`, `every_minutes`, `orgs`, `notify`, `pr_open_hours`, `red_check_hours`,
   `bot_duplicates`, `dedup_hours`, `skip_repos` and `[[repo_hygiene.owner]]` entries; every key is `user` class.
 - Rollout: release, every copy of `hk`, then the keys; look at `hk repo-hygiene run --dry-run` before `enabled = true`.
