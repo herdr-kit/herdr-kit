@@ -88,12 +88,12 @@ def test_bad_types(home, write_config, extra, text):
     assert text in load_error(write_config, home, extra)
 
 
-@pytest.mark.parametrize("name", ["-x", ".", "..", "a.b", "a_b", "x-", "-", "", "a b", "a/b", "é"])
+@pytest.mark.parametrize("name", ["-x", ".", "..", "a.b", "_a", "a_", "x-", "-", "", "a b", "a/b", "é", "a--b", "a" * 40])
 def test_an_org_name_must_be_a_github_name(home, write_config, name):
     assert "repo_hygiene.orgs" in load_error(write_config, home, f'[repo_hygiene]\norgs = ["{name}"]\n')
 
 
-@pytest.mark.parametrize("name", ["a", "acme", "acme-labs", "A1-b2", "9lives", "x-y-z"])
+@pytest.mark.parametrize("name", ["a", "acme", "acme-labs", "A1-b2", "9lives", "x-y-z", "alice_acme", "a" * 39])
 def test_an_org_name_of_letters_digits_and_inner_hyphens_is_accepted(home, write_config, name):
     assert load(write_config, home, f'[repo_hygiene]\norgs = ["{name}"]\n').repo_hygiene["orgs"] == [name]
 
@@ -101,6 +101,7 @@ def test_an_org_name_of_letters_digits_and_inner_hyphens_is_accepted(home, write
 def test_the_org_error_names_the_allowed_characters(home, write_config):
     text = load_error(write_config, home, '[repo_hygiene]\norgs = ["-x"]\n')
     assert "letters, digits and hyphens" in text and "not at the start or the end" in text
+    assert "no double hyphen" in text and "39" in text
 
 
 def test_every_key_has_a_trust_level():

@@ -1369,7 +1369,7 @@ def load_idle_watch(raw, errors):
 
 
 REPO_HYGIENE_OWNER_KEYS = {"repo", "agent"}
-REPO_HYGIENE_ORG_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
+REPO_HYGIENE_ORG_RE = re.compile(r"(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?")      # a GitHub name: <= 39, no "--"
 
 
 def repo_hygiene_defaults():
@@ -1414,7 +1414,9 @@ def load_repo_hygiene(raw, errors):
         if isinstance(v, list) and all(isinstance(o, str) and REPO_HYGIENE_ORG_RE.fullmatch(o) for o in v):
             out["orgs"] = list(v)
         else:
-            errors.append("repo_hygiene.orgs: use a list of organisation or user names (letters, digits and hyphens, not at the start or the end)")
+            errors.append("repo_hygiene.orgs: use a list of organisation or user names (letters, digits and hyphens, not at the start "
+                          "or the end, no double hyphen, at most 39 characters; an underscore inside is accepted for "
+                          "managed-user logins)")
     if "skip_repos" in st:
         v = st["skip_repos"]
         if isinstance(v, list) and all(isinstance(o, str) and o.strip() for o in v):
