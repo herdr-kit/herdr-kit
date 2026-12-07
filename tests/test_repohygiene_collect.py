@@ -310,6 +310,50 @@ def test_the_default_runner_raises_gh_error(monkeypatch, proc):
         rh.default_runner()(["pr", "list"])
 
 
+@pytest.mark.parametrize("args", [
+    ["repo", "delete", "acme/x"], ["repo", "create", "x"], ["repo"], ["pr", "merge", "5"], ["pr", "close", "5"], ["pr"],
+    ["issue", "list"], ["auth", "token"], ["secret", "set", "X"], ["workflow", "run", "x"], [],
+    ["api", "repos/acme/x", "-X", "DELETE"], ["api", "repos/acme/x", "--method", "post"], ["api", "repos/acme/x", "-X", "PATCH"],
+    ["api", "repos/acme/x", "--method=PUT"], ["api", "repos/acme/x", "-XPOST"], ["api", "-X"],
+    ["api", "repos/acme/x", "--input", "body.json"], ["api", "repos/acme/x", "--input=body.json"],
+    ["api", "graphql", "-f", "query=mutation { addStar(input:{starrableId:\"x\"}){clientMutationId} }"],
+    ["api", "graphql", "-f", "query=query{x} Mutation{y}"], ["api", "graphql", "-F", "query=MUTATION{y}"],
+    ["api", "graphql", "-fquery=mutation{y}"], ["api", "graphql", "--raw-field", "query=mutation{y}"],
+    ["api", "graphql", "-F", "query=@q.graphql"], ["api", "graphql", "--field=query=mutation{y}"],
+    ["api", "graphql", "--raw-field=query=mutation{y}"], ["api", "graphql", "-Fquery=@q.graphql"],
+])
+def test_the_default_runner_refuses_anything_that_is_not_read_only(monkeypatch, args):
+    seen = []
+    fake_subprocess(monkeypatch, Proc(0, "[]"), seen)
+    with pytest.raises(rh.GhError, match="not read-only"):
+        rh.default_runner()(args)
+    assert seen == []                                    # refused before gh was started
+
+
+@pytest.mark.parametrize("args", [
+    ["repo", "list", "acme", "--no-archived", "--limit", "1000", "--json", "name,isArchived"],
+    ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number"],
+    ["api", "repos/acme/x/branches?per_page=100", "--paginate"],
+    ["api", "repos/acme/x/branches", "-X", "GET"], ["api", "repos/acme/x/branches", "--method", "get"],
+    ["api", "repos/acme/x/branches", "--method=GET"],
+    ["api", "graphql", "-f", "query=query($owner:String!){repository(owner:$owner){mutationsCount}}", "-f", "owner=acme"],
+])
+def test_the_default_runner_allows_the_read_only_calls_the_module_makes(monkeypatch, args):
+    seen = []
+    fake_subprocess(monkeypatch, Proc(0, "[]"), seen)
+    assert rh.default_runner()(args) == []
+    assert seen[0][0] == ["/usr/bin/gh", *args]
+
+
+def test_every_call_collect_and_list_repos_make_passes_the_allowlist():
+    gh = Many()
+    rh.list_repos(gh, "acme", [])
+    rh.collect(gh, "acme/widgets", "main", True, NOW)
+    assert gh.calls
+    for args in gh.calls:
+        rh.check_read_only(args)
+
+
 def test_the_default_runner_without_gh_raises_gh_error(monkeypatch):
     monkeypatch.setattr(rh.shutil, "which", lambda name: None)
     with pytest.raises(rh.GhError):

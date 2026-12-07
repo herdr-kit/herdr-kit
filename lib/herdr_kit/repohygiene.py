@@ -216,11 +216,51 @@ def _json_values(text):
     return out
 
 
+_MUTATION = re.compile(r"\bmutation\b", re.IGNORECASE)
+_FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
+
+
+def check_read_only(args):
+    """Raises GhError unless `args` is a read-only gh call: `repo list`, `pr list`, or `api` that is a GET (no `-X`/`--method`
+    other than GET, no `--input`) and whose `query=` is not a GraphQL mutation (nor read from a file, which cannot be checked)."""
+    args = [str(a) for a in args]
+    refused = GhError(f"gh {' '.join(args[:2])}: not read-only")
+    if not args or args[0] not in ("repo", "pr", "api"):
+        raise refused
+    if args[0] in ("repo", "pr"):
+        if len(args) < 2 or args[1] != "list":
+            raise refused
+        return
+    for i, a in enumerate(args):
+        method = None
+        if a in ("-X", "--method"):
+            method = args[i + 1] if i + 1 < len(args) else ""
+        elif a.startswith("--method="):
+            method = a[len("--method="):]
+        elif a.startswith("-X"):
+            method = a[2:].lstrip("=")
+        if method is not None and method.upper() != "GET":
+            raise refused
+        if a == "--input" or a.startswith("--input="):
+            raise refused
+        value = a
+        for flag in _FIELD_FLAGS:
+            if a == flag and i + 1 < len(args):
+                value = args[i + 1]
+            elif a.startswith(flag + "=") and flag.startswith("--"):
+                value = a[len(flag) + 1:]
+            elif not flag.startswith("--") and a.startswith(flag) and len(a) > len(flag):
+                value = a[len(flag):]
+        if value.startswith("query=") and (_MUTATION.search(value) or value.startswith("query=@")):
+            raise refused
+
+
 def default_runner():
     """A runner that calls the real gh (fixed path, timeout) and returns the parsed JSON."""
     gh = shutil.which("gh") or next((p for p in idlewatch.GH_FALLBACKS if shutil.which(p)), None)
 
     def run(args):
+        check_read_only(args)
         if not gh:
             raise GhError("gh is not installed")
         try:
