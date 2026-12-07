@@ -34,6 +34,7 @@ from .compact import iso, log, root, write_atomic
 
 DAY_H = 24.0
 DEAD_BRANCH_HOURS = 24.0
+MAX_MESSAGE_LINES = 60  # alarm lines in one message to one owner, then "+N more line(s)"
 MAX_NAMES = 10          # names listed in one alarm line, then "+N more"
 SENDER = "herdr-kit repo hygiene"
 GH_TIMEOUT = 30         # seconds per gh call
@@ -576,7 +577,11 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
     here = found.get(owner) if owner else None
     note = "" if here else (f" (owner not running: {owner})" if owner else " (no owner)")
     head = f"repo-hygiene: {len(items)} alarm line(s) for {owner or 'nobody'}{note}"
-    body = "\n".join([head, *[f"- {i.text}" for i in items]])
+    shown = items if dry_run or len(items) <= MAX_MESSAGE_LINES else items[:MAX_MESSAGE_LINES]     # a dry run lists all
+    lines = [f"- {i.text}" for i in shown]
+    if len(shown) < len(items):
+        lines.append(f"- +{len(items) - len(shown)} more line(s); run hk repo-hygiene run --dry-run for the full list")
+    body = "\n".join([head, *lines])
     target = here or hq
     if target is None:
         out["undelivered"].append(owner)
@@ -592,7 +597,7 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
     out["sent"].append({"to": to, "owner": owner, "kinds": kinds, "items": len(items), "text": f"[wake:ALARM] {body}"})
     log({"at": iso(now), "action": "repo_hygiene_sent" if not dry_run else "repo_hygiene_dry_run", "to": to,
          "kinds": kinds, "items": len(items)})
-    for i in items:
+    for i in shown:               # the cut lines are not recorded: they go out at the next pass
         new_sent[f"{i.kind}|{i.repo}"] = now
     if not (here and hq and hq != here):
         return
