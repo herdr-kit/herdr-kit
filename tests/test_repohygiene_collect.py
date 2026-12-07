@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from herdr_kit import repohygiene as rh
+from herdr_kit import config, repohygiene as rh
 
 H = 3600.0
 NOW = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -99,6 +99,26 @@ def test_collect_builds_a_repo_from_the_gh_answers():
     by = {b.name: b for b in r.branches}
     assert by["main"].protected is True and by["gone"].protected is False
     assert by["gone"].committed_at == pytest.approx(NOW - 100 * H)
+
+
+def test_a_closed_pr_from_a_fork_says_nothing_about_a_branch_of_this_repository():
+    class ForkGh(Gh):
+        def __call__(self, args):
+            if args[:2] == ["pr", "list"] and args[args.index("--state") + 1] == "closed":
+                self.calls.append(list(args))
+                return [{"headRefName": "gone", "closedAt": stamp(30), "isCrossRepository": True},
+                        {"headRefName": "own", "closedAt": stamp(30), "isCrossRepository": False}]
+            return super().__call__(args)
+
+    gh = ForkGh()
+    r = rh.collect(gh, "acme/widgets", "main", True, NOW)
+    assert {c.head for c in r.closed} == {"own", "merged-one"}            # the fork's "gone" is ignored
+    for call in gh.calls:
+        if call[:2] == ["pr", "list"] and "open" not in call:
+            assert "isCrossRepository" in call[call.index("--json") + 1].split(",")
+    dead = rh.evaluate(rh.Repo("acme/widgets", "main", True, closed=r.closed,
+                               branches=[rh.Branch("gone", False, NOW - 100 * H)]), NOW, config.repo_hygiene_defaults())
+    assert not any(i.kind == "dead-branch" for i in dead)
 
 
 def test_collect_only_uses_read_only_gh_calls():
