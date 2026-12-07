@@ -217,10 +217,11 @@ def _json_values(text):
 
 
 _MUTATION = re.compile(r"\bmutation\b", re.IGNORECASE)
-_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?"
+_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?"                         # an organisation or a user
+_REPO_NAME = r"(?!\.{1,2}(?:/|$| ))[A-Za-z0-9._][A-Za-z0-9._-]*"         # a repository: `.github`, `foo-`, `a.b`; not `.` or `..`
 _REPO_LIST = re.compile(rf"repo list {_NAME} --no-archived --limit \d+ --json [A-Za-z,]+")
-_PR_LIST = re.compile(rf"pr list --repo {_NAME}/{_NAME} --state (?:open|closed|merged) --limit \d+ --json [A-Za-z,]+")
-_BRANCHES = re.compile(rf"api repos/{_NAME}/{_NAME}/branches\?per_page=100 --paginate")
+_PR_LIST = re.compile(rf"pr list --repo {_NAME}/{_REPO_NAME} --state (?:open|closed|merged) --limit \d+ --json [A-Za-z,]+")
+_BRANCHES = re.compile(rf"api repos/{_NAME}/{_REPO_NAME}/branches\?per_page=100 --paginate")
 _GRAPHQL_VARIABLES = ("owner", "name", "after")      # the order in which `_graphql` passes them
 
 
