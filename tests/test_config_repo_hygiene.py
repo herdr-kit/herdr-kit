@@ -88,6 +88,21 @@ def test_bad_types(home, write_config, extra, text):
     assert text in load_error(write_config, home, extra)
 
 
+@pytest.mark.parametrize("name", ["-x", ".", "..", "a.b", "a_b", "x-", "-", "", "a b", "a/b", "é"])
+def test_an_org_name_must_be_a_github_name(home, write_config, name):
+    assert "repo_hygiene.orgs" in load_error(write_config, home, f'[repo_hygiene]\norgs = ["{name}"]\n')
+
+
+@pytest.mark.parametrize("name", ["a", "acme", "acme-labs", "A1-b2", "9lives", "x-y-z"])
+def test_an_org_name_of_letters_digits_and_inner_hyphens_is_accepted(home, write_config, name):
+    assert load(write_config, home, f'[repo_hygiene]\norgs = ["{name}"]\n').repo_hygiene["orgs"] == [name]
+
+
+def test_the_org_error_names_the_allowed_characters(home, write_config):
+    text = load_error(write_config, home, '[repo_hygiene]\norgs = ["-x"]\n')
+    assert "letters, digits and hyphens" in text and "not at the start or the end" in text
+
+
 def test_every_key_has_a_trust_level():
     table = (ROOT / "docs" / "reference" / "trust-levels.md").read_text(encoding="utf-8")
     for key in ("repo_hygiene", "repo_hygiene.enabled", "repo_hygiene.every_minutes", "repo_hygiene.orgs",
