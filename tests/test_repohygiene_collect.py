@@ -355,6 +355,11 @@ def test_the_default_runner_refuses_anything_that_is_not_read_only(monkeypatch, 
     ["repo", "list", "acme", "--no-archived", "--limit", "1000", "--json", "name,isArchived"],
     ["pr", "list", "--repo", "acme/x", "--state", "open", "--limit", "200", "--json", "number"],
     ["api", "repos/acme/x/branches?per_page=100", "--paginate"],
+    ["api", "repos/acme/.github/branches?per_page=100", "--paginate"], ["api", "repos/acme/.github-private/branches?per_page=100", "--paginate"],
+    ["api", "repos/acme/foo-/branches?per_page=100", "--paginate"], ["api", "repos/acme/a.b/branches?per_page=100", "--paginate"],
+    ["api", "repos/acme/foo./branches?per_page=100", "--paginate"], ["api", "repos/acme/_x_/branches?per_page=100", "--paginate"],
+    ["pr", "list", "--repo", "acme/.github", "--state", "open", "--limit", "200", "--json", "number"],
+    ["pr", "list", "--repo", "acme/foo-", "--state", "merged", "--limit", "200", "--json", "number"],
     ["api", "graphql", "-f", "query=query($owner:String!){repository(owner:$owner){mutationsCount}}", "-f", "owner=acme"],
 ])
 def test_the_default_runner_allows_the_read_only_calls_the_module_makes(monkeypatch, args):
@@ -413,3 +418,11 @@ def test_the_checks_query_is_exactly_this_string():
         "... on CheckRun{name conclusion completedAt isRequired(pullRequestNumber:12)} "
         "... on StatusContext{context state createdAt isRequired(pullRequestNumber:12)}}}}}}}}}}")
     assert rh._checks_query([12, 7]).count("pullRequest(number:") == 2
+
+
+def test_collect_reads_a_repository_whose_name_starts_with_a_dot():
+    gh = Many()
+    rh.collect(gh, "acme/.github", "main", True, NOW)
+    assert gh.calls
+    for args in gh.calls:
+        rh.check_read_only(args)
