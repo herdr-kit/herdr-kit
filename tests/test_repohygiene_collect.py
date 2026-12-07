@@ -321,6 +321,9 @@ def test_the_default_runner_raises_gh_error(monkeypatch, proc):
     ["api", "graphql", "-fquery=mutation{y}"], ["api", "graphql", "--raw-field", "query=mutation{y}"],
     ["api", "graphql", "-F", "query=@q.graphql"], ["api", "graphql", "--field=query=mutation{y}"],
     ["api", "graphql", "--raw-field=query=mutation{y}"], ["api", "graphql", "-Fquery=@q.graphql"],
+    # a field makes gh send a POST, so outside graphql (whose queries are checked above) a field is a write
+    ["api", "repos/acme/x/branches", "-f", "a=b"], ["api", "repos/acme/x", "-F", "a=b"], ["api", "repos/acme/x", "-fa=b"],
+    ["api", "repos/acme/x", "--field", "a=b"], ["api", "repos/acme/x", "--raw-field=a=b"], ["api", "user/starred/acme/x", "-f", "a=b"],
 ])
 def test_the_default_runner_refuses_anything_that_is_not_read_only(monkeypatch, args):
     seen = []

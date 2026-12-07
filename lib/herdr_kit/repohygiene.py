@@ -243,14 +243,16 @@ def check_read_only(args):
             raise refused
         if a == "--input" or a.startswith("--input="):
             raise refused
-        value = a
+        value, is_field = a, False
         for flag in _FIELD_FLAGS:
             if a == flag and i + 1 < len(args):
-                value = args[i + 1]
+                value, is_field = args[i + 1], True
             elif a.startswith(flag + "=") and flag.startswith("--"):
-                value = a[len(flag) + 1:]
+                value, is_field = a[len(flag) + 1:], True
             elif not flag.startswith("--") and a.startswith(flag) and len(a) > len(flag):
-                value = a[len(flag):]
+                value, is_field = a[len(flag):], True
+        if is_field and args[1] != "graphql":      # a field makes gh send a POST: only graphql (checked below) may carry one
+            raise refused
         if value.startswith("query=") and (_MUTATION.search(value) or value.startswith("query=@")):
             raise refused
 
