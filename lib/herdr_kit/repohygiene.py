@@ -594,8 +594,15 @@ def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent
          "kinds": kinds, "items": len(items)})
     for i in items:
         new_sent[f"{i.kind}|{i.repo}"] = now
-    if here and hq and hq != here and not _walled(cfg, here[0], hq, now, owner, dry_run):
-        copy_to = f"{hq[0]}/{hq[1]['name']}"
+    if not (here and hq and hq != here):
+        return
+    copy_to = f"{hq[0]}/{hq[1]['name']}"
+    try:
+        walled = _walled(cfg, here[0], hq, now, owner, dry_run)
+    except Exception as err:     # noqa: BLE001 - the copy is skipped; the state is still written, so nothing is resent
+        log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": copy_to, "error": f"wall check: {err}"[:300]})
+        return
+    if not walled:
         if dry_run:
             out["sent"].append({"to": copy_to, "owner": owner, "kinds": kinds, "items": len(items), "text": body, "copy": True})
             return

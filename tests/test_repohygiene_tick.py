@@ -288,6 +288,25 @@ def test_a_dry_run_lists_the_copy_to_notify_too(tmp_path, monkeypatch):
     assert res["sent"][1]["copy"] is True and not res["sent"][1]["text"].startswith("[wake:ALARM]")
 
 
+def test_a_wall_check_that_raises_skips_the_copy_and_the_state_is_still_written(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    rows = []
+    monkeypatch.setattr(rh, "log", lambda row: rows.append(row))
+
+    def boom(cfg, a, b, what):
+        raise RuntimeError("pools broke")
+
+    monkeypatch.setattr(rh.pools_mod, "crossing", boom)
+    cfg = make_cfg(every_minutes=1)
+    w.tick(cfg)
+    assert [s[0] for s in w.sent] == ["sess/agent-a"]                       # the owner's message went, the copy did not
+    assert "stale-pr|acme/widgets" in w.state()["sent"]                     # and the state was written: no resend loop
+    failed = [r for r in rows if r["action"] == "repo_hygiene_send_failed"]
+    assert failed and failed[0]["to"] == "sess/agent-hq" and "pools broke" in failed[0]["error"]
+    w.tick(cfg, NOW + 2 * 60)
+    assert len(w.sent) == 1
+
+
 def test_the_state_keeps_the_orphan_count_per_repo(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": []})
     monkeypatch.setattr(rh, "collect", lambda run, full, d, o, now: rh.Repo(full, "main", True, branches=[
