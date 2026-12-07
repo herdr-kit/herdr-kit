@@ -336,7 +336,7 @@ def collect(run, full, default_branch, delete_on_merge, now):
         closed = []
         for state in ("closed", "merged"):
             closed += run(["pr", "list", "--repo", full, "--state", state, "--limit", str(CLOSED_LIMIT), "--json",
-                           "headRefName,closedAt"])
+                           "headRefName,closedAt,isCrossRepository"])
         branches = run(["api", f"repos/{full}/branches?per_page=100", "--paginate"])
         dates = _commit_dates(run, owner, name)
         red = _red_by_pr(run, owner, name, sorted(p["number"] for p in opened))
@@ -349,7 +349,8 @@ def collect(run, full, default_branch, delete_on_merge, now):
                           is_draft=bool(p.get("isDraft")), head=str(p.get("headRefName") or ""), red_since=since,
                           red_unverified=unverified))
         return Repo(full=full, default_branch=default_branch, delete_on_merge=bool(delete_on_merge), open_prs=prs,
-                    closed=[Closed(str(c["headRefName"]), parse_ts(c["closedAt"])) for c in closed if c.get("closedAt")],
+                    closed=[Closed(str(c["headRefName"]), parse_ts(c["closedAt"])) for c in closed
+                            if c.get("closedAt") and not c.get("isCrossRepository")],      # a fork's PR is not on our branch
                     branches=[Branch(b["name"], bool(b.get("protected")), dates.get(b["name"], now)) for b in branches])
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise GhError(f"{full}: unexpected gh answer ({type(err).__name__}: {err})") from err
