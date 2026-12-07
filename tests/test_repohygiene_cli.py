@@ -117,6 +117,30 @@ def test_run_while_another_pass_holds_the_lock_says_so_and_sends_nothing(home, w
         assert code == 2 and json.loads(out)["busy"] is True
 
 
+def test_owners_with_nobody_to_receive_their_alarms_are_printed(home, write_config, fake_gh, monkeypatch, capsys):
+    write_config(PROJ.format(home=home) + ON)
+    monkeypatch.setattr(idlewatch, "running_agents", lambda cfg: {})          # neither the owner nor notify runs
+    code, out, _ = run(["repo-hygiene", "run", "--dry-run"], capsys)
+    assert code == 0 and "agent-a" in out and "nobody to receive" in out and "0 message(s)" in out
+    code, out, _ = run(["repo-hygiene", "run", "--dry-run", "--json"], capsys)
+    assert json.loads(out)["undelivered"] == ["agent-a"]
+    code, out, _ = run(["repo-hygiene", "run"], capsys)
+    assert "nobody to receive" in out and fake_gh.sent == [] and "stale-pr|acme/widgets" not in rh.load_state(rh.state_path()).get("sent", {})
+
+
+def test_a_dry_run_says_how_many_messages_would_be_sent(home, write_config, fake_gh, capsys):
+    write_config(PROJ.format(home=home) + ON)
+    code, out, _ = run(["repo-hygiene", "run", "--dry-run"], capsys)
+    assert "would send to sess/agent-a" in out and "would send to sess/agent-hq" in out       # the owner's and the copy
+    assert "2 message(s) would be sent" in out and "nobody to receive" not in out
+    assert fake_gh.sent == []
+
+
+def test_a_json_result_always_has_the_undelivered_list(home, write_config, fake_gh, capsys):
+    write_config(PROJ.format(home=home) + ON)
+    assert json.loads(run(["repo-hygiene", "run", "--dry-run", "--json"], capsys)[1])["undelivered"] == []
+
+
 def test_status_before_the_first_run(home, write_config, capsys):
     write_config(PROJ.format(home=home) + ON)
     code, out, _ = run(["repo-hygiene", "status"], capsys)
