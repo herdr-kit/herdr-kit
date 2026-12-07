@@ -121,6 +121,105 @@ def test_a_closed_pr_from_a_fork_says_nothing_about_a_branch_of_this_repository(
     assert not any(i.kind == "dead-branch" for i in dead)
 
 
+def capture_log(monkeypatch):
+    rows = []
+    monkeypatch.setattr(rh, "log", lambda row: rows.append(row))
+    return rows
+
+
+def truncated(rows):
+    return [{k: r[k] for k in ("repo", "what", "limit")} for r in rows if r["action"] == "repo_hygiene_truncated"]
+
+
+class Many(Gh):
+    """A Gh whose lists are as long as asked: `opened` open PRs, `closed` PRs per closed state, `repos` repositories."""
+
+    def __init__(self, opened=2, closed=1, repos=1, **kw):
+        super().__init__(**kw)
+        self.n_open, self.n_closed, self.n_repos = opened, closed, repos
+
+    def __call__(self, args):
+        if args[:2] == ["repo", "list"]:
+            self.calls.append(list(args))
+            return [{"name": f"r{i}", "isArchived": False, "deleteBranchOnMerge": True,
+                     "defaultBranchRef": {"name": "main"}} for i in range(self.n_repos)]
+        if args[:2] == ["pr", "list"]:
+            self.calls.append(list(args))
+            if args[args.index("--state") + 1] == "open":
+                return [{"number": n, "title": "t", "author": {"login": "a", "is_bot": False}, "createdAt": stamp(1),
+                         "headRefName": f"b{n}", "isDraft": False} for n in range(1, self.n_open + 1)]
+            return [{"headRefName": f"c{i}", "closedAt": stamp(30)} for i in range(self.n_closed)]
+        return super().__call__(args)
+
+
+def test_a_full_page_of_open_prs_is_logged_as_truncated(monkeypatch):
+    rows = capture_log(monkeypatch)
+    rh.collect(Many(opened=rh.OPEN_LIMIT), "acme/widgets", "main", True, NOW)
+    assert truncated(rows) == [{"repo": "acme/widgets", "what": "open prs", "limit": 200}]
+    rows.clear()
+    rh.collect(Many(opened=rh.OPEN_LIMIT - 1), "acme/widgets", "main", True, NOW)
+    assert truncated(rows) == []
+
+
+def test_a_full_page_of_closed_prs_is_logged_as_truncated(monkeypatch):
+    rows = capture_log(monkeypatch)
+    rh.collect(Many(closed=rh.CLOSED_LIMIT), "acme/widgets", "main", True, NOW)
+    assert truncated(rows) == [{"repo": "acme/widgets", "what": "closed prs", "limit": rh.CLOSED_LIMIT}]
+    rows.clear()
+    rh.collect(Many(closed=rh.CLOSED_LIMIT - 1), "acme/widgets", "main", True, NOW)
+    assert truncated(rows) == []
+
+
+def test_a_full_list_of_repos_is_logged_as_truncated(monkeypatch):
+    rows = capture_log(monkeypatch)
+    assert len(rh.list_repos(Many(repos=rh.REPO_LIMIT), "acme", [])) == rh.REPO_LIMIT
+    assert truncated(rows) == [{"repo": "acme", "what": "repos", "limit": 1000}]
+    rows.clear()
+    rh.list_repos(Many(repos=rh.REPO_LIMIT - 1), "acme", [])
+    assert truncated(rows) == []
+
+
+def test_the_limits_are_the_ones_asked_of_gh():
+    gh = Many()
+    rh.list_repos(gh, "acme", [])
+    rh.collect(gh, "acme/widgets", "main", True, NOW)
+    asked = {(c[0], c[c.index("--state") + 1] if "--state" in c else None): c[c.index("--limit") + 1]
+             for c in gh.calls if "--limit" in c}
+    assert asked[("repo", None)] == str(rh.REPO_LIMIT) and asked[("pr", "open")] == str(rh.OPEN_LIMIT)
+    assert asked[("pr", "closed")] == str(rh.CLOSED_LIMIT)
+
+
+def test_a_next_page_of_check_contexts_makes_the_result_unverified():
+    gh = Gh({5: [check("ci", "FAILURE", 30)]})
+    inner = gh.__call__
+
+    def with_next_page(args):
+        answer = inner(args)
+        if args[:2] == ["api", "graphql"] and "contexts(" in next(a for a in args if a.startswith("query=")):
+            answer["data"]["repository"]["p5"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"][
+                "pageInfo"] = {"hasNextPage": True}
+        return answer
+
+    p = rh.collect(with_next_page, "acme/widgets", "main", True, NOW).open_prs[0]
+    assert p.red_since == pytest.approx(NOW - 30 * H) and p.red_unverified is True
+    items = rh.evaluate(rh.Repo("acme/widgets", "main", True, open_prs=[p]), NOW, config.repo_hygiene_defaults())
+    assert "(required unknown)" in next(i for i in items if i.kind == "red-check").text
+
+
+def test_a_last_page_of_check_contexts_stays_verified():
+    gh = Gh({5: [check("ci", "FAILURE", 30)]})
+    inner = gh.__call__
+
+    def last_page(args):
+        answer = inner(args)
+        if args[:2] == ["api", "graphql"] and "contexts(" in next(a for a in args if a.startswith("query=")):
+            answer["data"]["repository"]["p5"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"][
+                "pageInfo"] = {"hasNextPage": False}
+        return answer
+
+    assert rh.collect(last_page, "acme/widgets", "main", True, NOW).open_prs[0].red_unverified is False
+
+
 def test_collect_only_uses_read_only_gh_calls():
     gh = Gh()
     rh.collect(gh, "acme/widgets", "main", True, NOW)
@@ -231,7 +330,7 @@ def test_the_checks_query_names_each_pull_request_number_and_keeps_the_field_nam
     assert "pullRequestNumber:5)" in query and "pullRequestNumber:12)" in query
     assert "p5: pullRequest(number:5)" in query and "p12: pullRequest(number:12)" in query
     assert query.count("isRequired(pullRequestNumber:5)") == 2         # the check run and the status context
-    for field in ("pullRequestNumber", "isRequired", "statusCheckRollup", "contexts"):
+    for field in ("pullRequestNumber", "isRequired", "statusCheckRollup", "contexts", "pageInfo{hasNextPage}"):
         assert field in query, field
 
 

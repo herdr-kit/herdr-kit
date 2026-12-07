@@ -37,7 +37,9 @@ DEAD_BRANCH_HOURS = 24.0
 MAX_NAMES = 10          # names listed in one alarm line, then "+N more"
 SENDER = "herdr-kit repo hygiene"
 GH_TIMEOUT = 30         # seconds per gh call
+OPEN_LIMIT = 200        # open PRs read per repository
 CLOSED_LIMIT = 200      # closed and merged PRs read per repository
+REPO_LIMIT = 1000       # repositories read per organisation
 CHECK_BATCH = 20        # open PRs whose checks are asked in one GraphQL request
 REF_PAGES = 30          # pages of 100 branches read per repository
 RED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
@@ -240,12 +242,19 @@ def default_runner():
 
 def list_repos(run, org, skip):
     """The non-archived repositories of `org` that no `skip` pattern ("org/repo" fnmatch) names."""
-    rows = run(["repo", "list", org, "--no-archived", "--limit", "1000", "--json",
+    rows = run(["repo", "list", org, "--no-archived", "--limit", str(REPO_LIMIT), "--json",
                 "name,isArchived,deleteBranchOnMerge,defaultBranchRef"])
     if not isinstance(rows, list):
         raise GhError("gh repo list: unexpected output")
+    _truncated(len(rows), REPO_LIMIT, org, "repos", time.time())
     return [r for r in rows if isinstance(r, dict) and r.get("name") and not r.get("isArchived")
             and not any(fnmatch.fnmatchcase(f"{org}/{r['name']}", pat) for pat in skip)]
+
+
+def _truncated(count, limit, repo, what, now):
+    """One `repo_hygiene_truncated` log line when a list call returned exactly its limit: there may be more than was read."""
+    if count == limit:
+        log({"at": iso(now), "action": "repo_hygiene_truncated", "repo": repo, "what": what, "limit": limit})
 
 
 def parse_ts(text):
@@ -289,16 +298,17 @@ def _commit_dates(run, owner, name):
 
 def _checks_query(numbers):
     def one(n):      # an f-string, not a replace of a letter: `pullRequestNumber` has an N of its own
-        return ("number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename "
+        return ("number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename "
                 f"... on CheckRun{{name conclusion completedAt isRequired(pullRequestNumber:{n})}} "
                 f"... on StatusContext{{context state createdAt isRequired(pullRequestNumber:{n})}}}}}}}}}}}}}}")
     body = " ".join(f"p{n}: pullRequest(number:{n}){{{one(n)}}}" for n in numbers)
     return f"query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{body}}}}}"
 
 
-def _red(nodes):
-    """(red_since, unverified) from the check contexts of a head commit: the oldest failing required check."""
-    times, unverified = [], False
+def _red(nodes, more=False):
+    """(red_since, unverified) from the check contexts of a head commit: the oldest failing required check. `more`:
+    the commit has more contexts than were read, so the answer is unverified."""
+    times, unverified = [], bool(more)
     for node in nodes or []:
         if not isinstance(node, dict):
             continue
@@ -324,7 +334,8 @@ def _red_by_pr(run, owner, name, numbers):
         for n in chunk:
             commits = ((repo.get(f"p{n}") or {}).get("commits") or {}).get("nodes") or []
             rollup = ((commits[-1].get("commit") or {}).get("statusCheckRollup") or {}) if commits else {}
-            out[n] = _red(((rollup.get("contexts") or {}).get("nodes")))
+            contexts = rollup.get("contexts") or {}
+            out[n] = _red(contexts.get("nodes"), (contexts.get("pageInfo") or {}).get("hasNextPage") is True)
     return out
 
 
@@ -332,12 +343,16 @@ def collect(run, full, default_branch, delete_on_merge, now):
     """The facts of one repository. Raises GhError when any call fails, so the caller counts the repository as failed."""
     owner, _, name = full.partition("/")
     try:
-        opened = run(["pr", "list", "--repo", full, "--state", "open", "--limit", "200", "--json",
+        opened = run(["pr", "list", "--repo", full, "--state", "open", "--limit", str(OPEN_LIMIT), "--json",
                       "number,title,author,createdAt,headRefName,isDraft"])
-        closed = []
+        _truncated(len(opened), OPEN_LIMIT, full, "open prs", now)
+        closed, most = [], 0
         for state in ("closed", "merged"):
-            closed += run(["pr", "list", "--repo", full, "--state", state, "--limit", str(CLOSED_LIMIT), "--json",
-                           "headRefName,closedAt,isCrossRepository"])
+            page = run(["pr", "list", "--repo", full, "--state", state, "--limit", str(CLOSED_LIMIT), "--json",
+                        "headRefName,closedAt,isCrossRepository"])
+            most = max(most, len(page))
+            closed += page
+        _truncated(most, CLOSED_LIMIT, full, "closed prs", now)
         branches = run(["api", f"repos/{full}/branches?per_page=100", "--paginate"])
         dates = _commit_dates(run, owner, name)
         red = _red_by_pr(run, owner, name, sorted(p["number"] for p in opened))
