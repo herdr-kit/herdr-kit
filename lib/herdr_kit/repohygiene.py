@@ -287,10 +287,11 @@ def _commit_dates(run, owner, name):
 
 
 def _checks_query(numbers):
-    one = ("number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename "
-           "... on CheckRun{name conclusion completedAt isRequired(pullRequestNumber:N)} "
-           "... on StatusContext{context state createdAt isRequired(pullRequestNumber:N)}}}}}}}")
-    body = " ".join(f"p{n}: pullRequest(number:{n}){{{one.replace('N', str(n))}}}" for n in numbers)
+    def one(n):      # an f-string, not a replace of a letter: `pullRequestNumber` has an N of its own
+        return ("number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename "
+                f"... on CheckRun{{name conclusion completedAt isRequired(pullRequestNumber:{n})}} "
+                f"... on StatusContext{{context state createdAt isRequired(pullRequestNumber:{n})}}}}}}}}}}}}}}")
+    body = " ".join(f"p{n}: pullRequest(number:{n}){{{one(n)}}}" for n in numbers)
     return f"query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{body}}}}}"
 
 
