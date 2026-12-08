@@ -125,13 +125,17 @@ The alarms, each line ending with what to do about it:
 | `bot-duplicates` | at least `bot_duplicates` open PRs of one bot login whose titles share a prefix (commit hashes and version numbers removed) |
 | `red-check` | a required check on an open PR red for more than `red_check_hours`; when the repository cannot say which checks are required, every failing check counts and the line says `(required unknown)` |
 | `dead-branch` | a branch whose PR closed at least 24 h ago and that has no open PR; never the default or a protected branch |
-| `no-delete-on-merge` | the repository has no `delete_branch_on_merge` (automatic branch deletion) |
+| `no-delete-on-merge` | the repository has no `delete_branch_on_merge` (automatic branch deletion); the line says it is the owner's own setting, so no one needs to be asked first |
 
 The owner of a repository is the first `[[repo_hygiene.owner]]` that matches, else the first agent of the project whose
 folder's `origin` is that repository. Alarms are batched: one message per owner per tick, one block per repository and
 kind, at most 10 names in a block and then `+N more`. The first line is `[wake:ALARM] repo-hygiene: ...`; the copy to
-`notify` is the same text without the wake. A repository nobody owns, or whose owner is not running, goes to `notify`
-alone, marked `no owner` or `owner not running`. The same `kind|repository` alarm is sent at most once per `dedup_hours`;
+`notify` is the same text without the wake. A repository nobody owns, or whose owner is not running, wakes nobody: its
+alarms go to `notify` as one message without a wake per `dedup_hours`, the whole current list under `repo-hygiene digest:
+N repositories without a running owner; archive each one or assign it an owner`, each line marked `no owner` or
+`owner not running: <agent>`. `no-delete-on-merge` is left out until the owner runs, and an owner that comes back gets its
+alarms with a wake in the next pass. A digest nobody can receive, one a manual run is walled from, or one whose send
+fails goes out at a later pass. The same `kind|repository` alarm is sent at most once per `dedup_hours`;
 when its condition clears it is forgotten and alarms again if it returns, and a message that could not be sent is not
 recorded. A repository `gh` cannot read (no access, a timeout) is skipped and counted; when more than half of them fail,
 `notify` gets one `repo-hygiene: blind` line per `dedup_hours`. State: `repo-hygiene.json` next to the compact log.

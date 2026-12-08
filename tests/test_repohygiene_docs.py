@@ -40,17 +40,30 @@ def test_the_reference_page_names_every_kind_and_every_key():
         assert key in text, key
 
 
+def test_the_reference_page_describes_the_digest():
+    text = section()
+    for needle in ("repo-hygiene digest", "one message without a wake", "archive", "left out until the owner runs",
+                   "the next pass", "no one needs to be asked first"):
+        assert needle in text, needle
+
+
+def test_the_changelog_entry_names_the_digest():
+    entry = changelog_entry(public_changelog(), "## Unreleased")
+    for needle in ("digest", "without a wake", "no-delete-on-merge", "Rollback:"):
+        assert needle in entry, needle
+
+
 def test_the_reference_page_says_it_only_reads_github():
     assert "never closes, deletes or merges" in section()
 
 
 def test_the_changelog_entry_says_additive_rollout_and_rollback():
     text = public_changelog()
-    entry = changelog_entry(text, "## Unreleased")
+    entry = changelog_entry(text, "## 0.69.0")
     assert "Additive" in entry and "[repo_hygiene]" in entry and "hk repo-hygiene" in entry
     assert "Rollout:" in entry and entry.index("release") < entry.index("every copy of `hk`") < entry.index("keys")
     rollback = entry[entry.index("Rollback:"):]
-    assert "remove the `[repo_hygiene]` table" in rollback and "previous tag" in rollback
+    assert "remove the `[repo_hygiene]` table" in rollback and "--release v0.68.0" in rollback
 
 
 def test_the_reference_page_describes_the_lock_the_limits_the_cap_and_the_wall():
@@ -63,7 +76,7 @@ def test_the_reference_page_describes_the_lock_the_limits_the_cap_and_the_wall()
 
 
 def test_the_changelog_entry_names_the_lock_the_limits_and_the_wall():
-    entry = changelog_entry(public_changelog(), "## Unreleased")
+    entry = changelog_entry(public_changelog(), "## 0.69.0")
     assert re.search(r"\block\b", entry)
     for needle in ("repo_hygiene_truncated", "60 alarm lines", "repo_hygiene_wall"):
         assert needle in entry, needle
