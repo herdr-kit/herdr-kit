@@ -586,9 +586,9 @@ def _tick(cfg, now, run, send, agents, path, dry_run, force, out, caller):
     hq = found.get(st["notify"]) if st["notify"] else None
     origins = project_origins(cfg) if current else {}
     owners = {i.repo: owner_of(cfg, i.repo, origins) for i in current.values()}
+    # A digest never marks an alarm as sent, so an owner that comes back gets it in the next pass; keys already sent stay,
+    # so a pass that sees nobody running (a failed agent listing) does not wake every owner again.
     absent = {k for k, i in current.items() if not (owners[i.repo] and found.get(owners[i.repo]))}
-    for k in absent:          # an owner that comes back gets its alarm in the next pass, not after dedup_hours
-        new_sent.pop(k, None)
     due = [i for k, i in sorted(current.items())
            if k not in absent and not (k in old and now - old[k] < st["dedup_hours"] * 3600)]
     if due:
