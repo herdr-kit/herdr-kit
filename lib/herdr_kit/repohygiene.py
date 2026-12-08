@@ -14,6 +14,10 @@ the agent that owns the repository, with a copy to `notify`:
 - `dead-branch`: a branch whose PR closed at least a day ago and that has no open PR;
 - `no-delete-on-merge`: a repository without automatic branch deletion.
 
+A repository without a running owner (none configured, or the owner is not running) wakes nobody: its alarms go to
+`notify` as one digest without a wake per `dedup_hours`, a list to archive or to give an owner, and `no-delete-on-merge`
+is left out until the owner runs.
+
 The rules are pure functions over the facts of one repository (`Repo`); the collector reads the facts with `gh`
 (read-only subcommands, an injectable runner); `tick` batches the alarms per owner and dedups them. State:
 repo-hygiene.json next to the compact log."""
@@ -52,7 +56,8 @@ HINTS = {
     "bot-duplicates": "Fix the bot at its source, merge the newest and close the older ones.",
     "red-check": "Fix the check or close the PR.",
     "dead-branch": "Delete the branch.",
-    "no-delete-on-merge": "Turn on automatic branch deletion in the repository settings.",
+    "no-delete-on-merge": "Turn on automatic branch deletion in the repository settings; it is the owner's own setting, "
+                          "so no one needs to be asked first.",
 }
 
 
@@ -572,21 +577,33 @@ def _tick(cfg, now, run, send, agents, path, dry_run, force, out, caller):
             current[f"{item.kind}|{item.repo}"] = item
     old = {k: v for k, v in (state.get("sent") or {}).items() if isinstance(v, (int, float))}
     new_sent = {k: v for k, v in old.items() if k in current or unread(k.split("|", 1)[-1])}
-    due = [i for k, i in sorted(current.items()) if not (k in old and now - old[k] < st["dedup_hours"] * 3600)]
     blind = out["repos"] > 0 and out["failed"] * 2 > out["repos"]
     blind_at = state.get("blind") if blind else None
     blind_due = blind and not (isinstance(blind_at, (int, float)) and now - blind_at < st["dedup_hours"] * 3600)
     found = {}
-    if due or blind_due:
+    if current or blind_due:
         found = (agents or (lambda: idlewatch.running_agents(cfg)))()
     hq = found.get(st["notify"]) if st["notify"] else None
+    origins = project_origins(cfg) if current else {}
+    owners = {i.repo: owner_of(cfg, i.repo, origins) for i in current.values()}
+    absent = {k for k, i in current.items() if not (owners[i.repo] and found.get(owners[i.repo]))}
+    for k in absent:          # an owner that comes back gets its alarm in the next pass, not after dedup_hours
+        new_sent.pop(k, None)
+    due = [i for k, i in sorted(current.items())
+           if k not in absent and not (k in old and now - old[k] < st["dedup_hours"] * 3600)]
     if due:
-        origins = project_origins(cfg)
         groups = {}
         for item in due:
-            groups.setdefault(owner_of(cfg, item.repo, origins), []).append(item)
-        for owner in sorted(groups, key=lambda o: (o is None, o or "")):
+            groups.setdefault(owners[item.repo], []).append(item)
+        for owner in sorted(groups):
             _deliver(cfg, st, owner, groups[owner], found, hq, now, send, dry_run, out, new_sent, caller)
+    digest_at = state.get("digest") if isinstance(state.get("digest"), (int, float)) else None
+    unowned = {}
+    for k in sorted(absent):
+        if current[k].kind != "no-delete-on-merge":      # left out until the owner runs
+            unowned.setdefault(owners[current[k].repo], []).append(current[k])
+    if unowned:
+        digest_at = _digest(cfg, st, unowned, hq, now, send, dry_run, out, digest_at, caller)
     if blind:
         if blind_due:
             text = (f"repo-hygiene: blind, {out['failed']} of {out['repos']} repos could not be read "
@@ -609,24 +626,55 @@ def _tick(cfg, now, run, send, agents, path, dry_run, force, out, caller):
     last_run = state.get("last_run") if out["walled"] else now      # a walled message is the daemon's to send: no wait
     write_atomic(path, json.dumps({
         "last_run": last_run, "last_ok": now if not blind else prev_ok, "repos": out["repos"], "failed": out["failed"],
-        "sent": new_sent, "orphans": orphans, **({"blind": blind_at} if blind and blind_at is not None else {})}))
+        "sent": new_sent, "orphans": orphans, **({"blind": blind_at} if blind and blind_at is not None else {}),
+        **({"digest": digest_at} if digest_at is not None else {})}))
     return out
 
 
+def _digest(cfg, st, groups, hq, now, send, dry_run, out, stamp, caller):
+    """The alarms of repositories without a running owner, as one message without a wake to `notify` at most once per
+    `dedup_hours` (a dry run shows it always). `groups` maps an owner (None = nobody) to its Items. Returns the new
+    stamp, or `stamp` when nothing went out (not due, nobody to receive, walled or a failed send)."""
+    if not dry_run and stamp is not None and now - stamp < st["dedup_hours"] * 3600:
+        return stamp
+    if hq is None:
+        out["undelivered"].extend(sorted(groups, key=lambda o: (o is None, o or "")))
+        return stamp
+    rows = sorted(((i, o) for o, items in groups.items() for i in items), key=lambda r: (r[0].repo, r[0].kind))
+    head = (f"repo-hygiene digest: {len({i.repo for i, _ in rows})} repositories without a running owner; "
+            "archive each one or assign it an owner")
+    shown = rows if dry_run or len(rows) <= MAX_MESSAGE_LINES else rows[:MAX_MESSAGE_LINES]
+    lines = [f"- {i.text} " + (f"(owner not running: {o})" if o else "(no owner)") for i, o in shown]
+    if len(shown) < len(rows):
+        lines.append(f"- +{len(rows) - len(shown)} more line(s); run hk repo-hygiene run --dry-run for the full list")
+    text = "\n".join([head, *lines])
+    to = f"{hq[0]}/{hq[1]['name']}"
+    try:
+        if caller and _walled(cfg, caller, hq, now, None, "repo hygiene run"):
+            out["walled"].append(to)          # the daemon's next pass sends it
+            return stamp
+        if not dry_run:
+            send(to, text, False)
+    except Exception as err:     # noqa: BLE001 - not stamped, so the next pass tries again
+        log({"at": iso(now), "action": "repo_hygiene_send_failed", "to": to, "error": str(err)[:300]})
+        return stamp
+    out["sent"].append({"to": to, "owner": None, "kinds": ["digest"], "items": len(rows), "text": text, "digest": True})
+    log({"at": iso(now), "action": "repo_hygiene_digest" if not dry_run else "repo_hygiene_dry_run", "to": to,
+         "items": len(rows)})
+    return now if not dry_run else stamp
+
+
 def _deliver(cfg, st, owner, items, found, hq, now, send, dry_run, out, new_sent, caller=None):
-    """One message for one owner: to the owner when it runs, else to `notify` alone; a copy to `notify` otherwise."""
-    here = found.get(owner) if owner else None
-    note = "" if here else (f" (owner not running: {owner})" if owner else " (no owner)")
-    head = f"repo-hygiene: {len(items)} alarm line(s) for {owner or 'nobody'}{note}"
+    """One message with a wake for one running owner, and a copy without a wake to `notify` (owners that do not run go
+    to the digest instead)."""
+    here = found[owner]
+    head = f"repo-hygiene: {len(items)} alarm line(s) for {owner}"
     shown = items if dry_run or len(items) <= MAX_MESSAGE_LINES else items[:MAX_MESSAGE_LINES]     # a dry run lists all
     lines = [f"- {i.text}" for i in shown]
     if len(shown) < len(items):
         lines.append(f"- +{len(items) - len(shown)} more line(s); run hk repo-hygiene run --dry-run for the full list")
     body = "\n".join([head, *lines])
-    target = here or hq
-    if target is None:
-        out["undelivered"].append(owner)
-        return
+    target = here
     to = f"{target[0]}/{target[1]['name']}"
     try:
         if caller and _walled(cfg, caller, target, now, owner, "repo hygiene run"):
