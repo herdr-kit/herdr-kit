@@ -186,9 +186,49 @@ def test_the_digest_goes_once_per_dedup_period(tmp_path, monkeypatch):
     assert body.index("acme/gadgets") < body.index("acme/widgets")
 
 
+def test_a_pass_that_sees_no_running_agent_keeps_the_dedup_keys(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
+    w.tick(make_cfg())
+    assert [s[0] for s in w.sent] == ["sess/agent-a", "sess/agent-hq"]
+    w.present = set()                     # one failed agent listing: everybody looks absent
+    w.tick(make_cfg(), NOW + 1, force=True)
+    w.present = {"agent-a", "agent-hq"}
+    w.tick(make_cfg(), NOW + 2, force=True)
+    assert len(w.sent) == 2 and "stale-pr|acme/widgets" in w.state()["sent"]      # no second wake inside dedup_hours
+
+
+def test_one_pass_wakes_a_running_owner_and_digests_an_absent_one(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)], "beta/gadgets": [stale(2)]})
+    monkeypatch.setattr(rh, "list_repos", lambda run, org, skip: [
+        {"name": f.split("/")[1], "defaultBranchRef": {"name": "main"}, "deleteBranchOnMerge": True}
+        for f in w.repos if f.startswith(org + "/")])
+    res = w.tick(make_cfg(orgs=["acme", "beta"], owners=[{"repo": "acme/*", "agent": "agent-a"},
+                                                         {"repo": "beta/*", "agent": "agent-b"}]))
+    by_to = {(s[0], s[2]): s[1] for s in w.sent}
+    assert by_to[("sess/agent-a", True)].startswith("[wake:ALARM]") and "beta/gadgets" not in by_to[("sess/agent-a", True)]
+    digest = [m for m in res["sent"] if m.get("digest")]
+    assert len(digest) == 1 and "beta/gadgets" in digest[0]["text"] and "acme/widgets" not in digest[0]["text"]
+    assert "stale-pr|acme/widgets" in w.state()["sent"] and "stale-pr|beta/gadgets" not in w.state()["sent"]
+
+
+def test_a_digest_longer_than_the_cap_is_cut(tmp_path, monkeypatch):
+    repos = {f"acme/r{n:03d}": [stale(n)] for n in range(rh.MAX_MESSAGE_LINES + 3)}
+    w = World(tmp_path, monkeypatch, repos, agents=("agent-hq",))
+    w.tick(make_cfg())
+    (to, body, wake), = w.sent
+    lines = body.splitlines()
+    assert lines[0].startswith(f"repo-hygiene digest: {rh.MAX_MESSAGE_LINES + 3} repositories")
+    assert len(lines) == 1 + rh.MAX_MESSAGE_LINES + 1 and lines[-1].startswith("- +3 more line(s)")
+    assert len(w.tick(make_cfg(), NOW + 1, dry_run=True)["sent"][0]["text"].splitlines()) == 1 + rh.MAX_MESSAGE_LINES + 3
+
+
+def test_a_digest_of_no_owner_nobody_can_receive_lists_none(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=())
+    assert w.tick(make_cfg(owners=[]))["undelivered"] == [None]
+
+
 def test_an_owner_that_comes_back_gets_its_alarm_at_once(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
-    w.path.write_text(json.dumps({"sent": {"stale-pr|acme/widgets": NOW - 1}}))
     w.tick(make_cfg())
     w.present.add("agent-a")
     w.tick(make_cfg(), NOW + 1, force=True)

@@ -214,6 +214,7 @@ def test_the_digest_of_a_manual_run_is_walled_too(world, capsys):
     cfg = config.load(check_paths=False)
     res = rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path(), force=True, caller="sess-a")
     assert world.sent == [] and res["walled"] == ["sess-b/hqb"] and "digest" not in world.state()
+    assert world.state().get("last_run") is None                         # walled: the daemon's pass is not held back
     rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path())       # the daemon's own pass
     (to, body, wake), = world.sent
     assert to == "sess-b/hqb" and wake is False and body.startswith("repo-hygiene digest:")
