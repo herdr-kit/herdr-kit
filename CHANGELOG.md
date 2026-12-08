@@ -5,6 +5,17 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- repo-hygiene: a repository nobody owns, or whose owner is not running, no longer wakes `notify` once per owner. Its
+  alarms go to `notify` as one digest without a wake per `dedup_hours` (`repo-hygiene digest: N repositories without a
+  running owner; archive each one or assign it an owner`), and `no-delete-on-merge` is left out until the owner runs.
+  An owner that comes back gets its alarms with a wake in the next pass. The `no-delete-on-merge` line now says it is
+  the owner's own setting, so no one needs to be asked first. No config change; state gains a `digest` stamp.
+  Rollback: `hk compact install --release v0.69.0`; the extra stamp is ignored.
+
 ## 0.69.0
 
 A standing watch over stale PRs and branches, and an identity check for commits. Additive: a new `[repo_hygiene]`
