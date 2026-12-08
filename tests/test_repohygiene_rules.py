@@ -115,6 +115,7 @@ def test_no_delete_on_merge():
     assert rh.evaluate(repo(delete_on_merge=True), NOW, CFG) == []
     (item,) = rh.evaluate(repo(delete_on_merge=False), NOW, CFG)
     assert item.kind == "no-delete-on-merge"
+    assert item.text.endswith("it is the owner's own setting, so no one needs to be asked first.")
 
 
 def test_items_name_numbers_sorted():

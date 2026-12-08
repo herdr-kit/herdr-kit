@@ -31,7 +31,7 @@ class World:
     """repos: {"acme/widgets": [Pr, ...] | GhError}; runner and collector are fakes, send records."""
 
     def __init__(self, tmp_path, monkeypatch, repos, agents=("agent-a", "agent-hq")):
-        self.repos, self.sent, self.runs, self.fail_to = dict(repos), [], [], set()
+        self.repos, self.sent, self.runs, self.fail_to, self.dom = dict(repos), [], [], set(), True
         self.path = tmp_path / "repo-hygiene.json"
         self.present = set(agents)
         monkeypatch.setattr(rh, "collect", self.collect)
@@ -45,7 +45,7 @@ class World:
         got = self.repos[full]
         if isinstance(got, Exception):
             raise got
-        return rh.Repo(full, "main", True, open_prs=list(got), branches=[rh.Branch("main", False, now)])
+        return rh.Repo(full, "main", self.dom, open_prs=list(got), branches=[rh.Branch("main", False, now)])
 
     def run(self, args):
         self.runs.append(args)
@@ -153,19 +153,93 @@ def test_a_failing_hq_copy_does_not_undo_the_alarm(tmp_path, monkeypatch):
     assert [s[0] for s in w.sent] == ["sess/agent-a"] and "stale-pr|acme/widgets" in w.state()["sent"]
 
 
-def test_an_owner_that_is_not_running_sends_to_hq_alone_and_is_recorded(tmp_path, monkeypatch):
+def test_an_owner_that_is_not_running_goes_to_the_digest_without_a_wake(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
     res = w.tick(make_cfg())
     (to, body, wake), = w.sent
-    assert to == "sess/agent-hq" and "owner not running" in body and "agent-a" in body
-    assert res["sent"][0]["to"] == "sess/agent-hq" and "stale-pr|acme/widgets" in w.state()["sent"]
+    assert to == "sess/agent-hq" and wake is False and not body.startswith("[wake:")
+    assert body.startswith("repo-hygiene digest: 1 repositories without a running owner; archive each one or assign it "
+                           "an owner")
+    assert "(owner not running: agent-a)" in body and "#1" in body
+    assert res["sent"][0]["digest"] is True and res["sent"][0]["kinds"] == ["digest"]
+    assert "stale-pr|acme/widgets" not in w.state()["sent"] and w.state()["digest"] == NOW
 
 
-def test_no_owner_sends_to_hq_alone(tmp_path, monkeypatch):
+def test_no_owner_goes_to_the_digest(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]})
     w.tick(make_cfg(owners=[]))
     (to, body, wake), = w.sent
-    assert to == "sess/agent-hq" and "no owner" in body
+    assert to == "sess/agent-hq" and wake is False and "(no owner)" in body
+
+
+def test_the_digest_goes_once_per_dedup_period(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    cfg = make_cfg()
+    w.tick(cfg)
+    w.repos["acme/gadgets"] = [stale(2)]
+    w.tick(cfg, NOW + 2 * H, force=True)
+    assert len(w.sent) == 1
+    w.tick(cfg, NOW + 24 * H)
+    assert len(w.sent) == 2
+    body = w.sent[1][1]
+    assert body.startswith("repo-hygiene digest: 2 repositories") and "acme/gadgets" in body and "acme/widgets" in body
+    assert body.index("acme/gadgets") < body.index("acme/widgets")
+
+
+def test_an_owner_that_comes_back_gets_its_alarm_at_once(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    w.path.write_text(json.dumps({"sent": {"stale-pr|acme/widgets": NOW - 1}}))
+    w.tick(make_cfg())
+    w.present.add("agent-a")
+    w.tick(make_cfg(), NOW + 1, force=True)
+    to, body, wake = w.sent[1]
+    assert to == "sess/agent-a" and wake is True and body.startswith("[wake:ALARM]")
+
+
+def test_no_delete_on_merge_is_dropped_without_a_running_owner(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    w.dom = False
+    w.tick(make_cfg())
+    assert w.sent and not any("automatic branch deletion" in s[1] for s in w.sent)
+    w.present.add("agent-a")
+    w.tick(make_cfg(), NOW + 1, force=True)
+    assert any(s[0] == "sess/agent-a" and "automatic branch deletion" in s[1] for s in w.sent)
+
+
+def test_a_repo_with_only_no_delete_on_merge_and_no_running_owner_sends_nothing(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": []}, agents=("agent-hq",))
+    w.dom = False
+    res = w.tick(make_cfg())
+    assert w.sent == [] and res["sent"] == [] and "digest" not in w.state()
+
+
+def test_a_digest_nobody_can_receive_is_undelivered_and_retried(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=())
+    res = w.tick(make_cfg())
+    assert res["undelivered"] == ["agent-a"] and w.sent == [] and "digest" not in w.state()
+    w.present.add("agent-hq")
+    w.tick(make_cfg(), NOW + 1, force=True)
+    (to, body, wake), = w.sent
+    assert to == "sess/agent-hq" and body.startswith("repo-hygiene digest:")
+
+
+def test_a_digest_send_that_raises_is_tried_again(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    w.fail_to = {"sess/agent-hq"}
+    res = w.tick(make_cfg())
+    assert res["sent"] == [] and "digest" not in w.state()
+    w.fail_to = set()
+    w.tick(make_cfg(), NOW + 1, force=True)
+    assert len(w.sent) == 1 and w.state()["digest"] == NOW + 1
+
+
+def test_a_dry_run_shows_the_digest_even_inside_the_period(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {"acme/widgets": [stale(1)]}, agents=("agent-hq",))
+    w.path.write_text(json.dumps({"digest": NOW - 1}))
+    res = w.tick(make_cfg(), dry_run=True)
+    (entry,) = res["sent"]
+    assert entry["digest"] is True and entry["to"] == "sess/agent-hq" and w.sent == []
+    assert json.loads(w.path.read_text()) == {"digest": NOW - 1}
 
 
 def test_hq_as_owner_gets_one_message_not_two(tmp_path, monkeypatch):

@@ -208,6 +208,17 @@ def test_the_blind_line_of_a_manual_run_is_walled_too(world, capsys):
     assert "blind" not in world.state()                                  # not recorded: the daemon says it later
 
 
+def test_the_digest_of_a_manual_run_is_walled_too(world, capsys):
+    world.config(owner="nobodyruns", notify="hqb")
+    world.agent("sess-a")
+    cfg = config.load(check_paths=False)
+    res = rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path(), force=True, caller="sess-a")
+    assert world.sent == [] and res["walled"] == ["sess-b/hqb"] and "digest" not in world.state()
+    rh.tick(cfg, run=FakeGh(), agents=lambda: dict(RUNNING), path=rh.state_path())       # the daemon's own pass
+    (to, body, wake), = world.sent
+    assert to == "sess-b/hqb" and wake is False and body.startswith("repo-hygiene digest:")
+
+
 ONE_POOL = '''
 [[profile]]
 name = "prof-a"
