@@ -48,7 +48,7 @@ def test_the_reference_page_describes_the_digest():
 
 
 def test_the_changelog_entry_names_the_digest():
-    entry = changelog_entry(public_changelog(), "## Unreleased")
+    entry = changelog_entry(public_changelog(), "## 0.70.0")
     for needle in ("digest", "without a wake", "no-delete-on-merge", "Rollback:"):
         assert needle in entry, needle
 
