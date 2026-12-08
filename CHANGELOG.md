@@ -5,16 +5,20 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
-## Unreleased
+## 0.70.0
 
-### Changed
+Fewer wakes from the repo-hygiene watch: the repositories without a running owner go into one digest. No config change.
 
 - repo-hygiene: a repository nobody owns, or whose owner is not running, no longer wakes `notify` once per owner. Its
   alarms go to `notify` as one digest without a wake per `dedup_hours` (`repo-hygiene digest: N repositories without a
   running owner; archive each one or assign it an owner`), and `no-delete-on-merge` is left out until the owner runs.
   An owner that comes back gets its alarms with a wake in the next pass. The `no-delete-on-merge` line now says it is
-  the owner's own setting, so no one needs to be asked first. No config change; state gains a `digest` stamp.
-  Rollback: `hk compact install --release v0.69.0`; the extra stamp is ignored.
+  the owner's own setting, so no one needs to be asked first. State gains a `digest` stamp.
+- Rollback: `hk compact install --release v0.69.0` (an install from archives: `hk compact install --release-file` with
+  the 0.69.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer
+  clone: set `auto_update = false` under `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout
+  --detach v0.69.0` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked archive: run `sh <0.69.0
+  folder>/install.sh --in-place` from a terminal. 0.69.0 ignores the `digest` stamp in the state.
 
 ## 0.69.0
 
