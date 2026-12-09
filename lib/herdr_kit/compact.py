@@ -956,7 +956,7 @@ def conversation_unknown(rec, cdir, sid):
 def decide(cfg, s, ag, project, data, now, halted, busy, is_attached, send, index=None, input_idle=lambda: None):
     name = ag.get("name") or ag["pane_id"]
     pane, status = ag["pane_id"], ag.get("agent_status", "unknown")
-    sid = (ag.get("agent_session") or {}).get("value") or ""
+    sid = herdr_sid = (ag.get("agent_session") or {}).get("value") or ""
     rec = context.find_record(cfg.context["state_dir"], sid, s.name, pane, index, now)
     sid = context.conversation_id(rec, sid, [claude_dir(s)])     # not a nested `claude -p` run's id (find_record)
     rule = rule_for(cfg.compact, s.name, name)
@@ -966,24 +966,40 @@ def decide(cfg, s, ag, project, data, now, halted, busy, is_attached, send, inde
         # A new conversation starts afresh, except the one our own /clear started. The pane's earlier
         # conversations stay listed: a /reload-plugins typed in one still counts (activate.agent_loaded_at).
         past = [x for x in e.get("past_sids") or [] if x not in (sid, e.get("sid"))] + ([e["sid"]] if e.get("sid") else [])
-        e = e if (e.get("inflight") or {}).get("kind") == "clear" else {}
+        # The name stays remembered: right after a server restart the conversation may not be known yet.
+        kept = {"named": e["named"]} if e.get("named") else {}
+        e = e if (e.get("inflight") or {}).get("kind") == "clear" else kept
         e["sid"], e["past_sids"] = sid, past[-PAST_SIDS:]
-    if not ag.get("name") and (e.get("inflight") or {}).get("kind") == "clear" and e.get("agent") not in (None, pane):
-        # Herdr may drop a pane's agent name with the conversation our /clear ended: the name this pane had before
-        # it comes back, and only that one (a pane without a name and no /clear of ours is left as it is). Until
-        # the rename works, the entry keeps that name, so a later tick tries again; a failure is logged once.
-        rule = rule_for(cfg.compact, s.name, e["agent"])
-        if send and not rule["dry_run"]:
+    # A pane gets its agent name back in two cases, and only that very name: Herdr dropped it with the
+    # conversation our /clear ended, or a server restart dropped it (a name set with `agent rename` does not
+    # survive one; the pane id and the conversation do, the terminal is new).
+    named, terminal = e.get("named") or {}, ag.get("terminal_id") or ""
+    ids = {i for i in (sid, herdr_sid) if i}     # either one identifies the conversation
+    lost = since = None
+    if ag.get("name"):
+        if terminal:      # without a terminal id a restart cannot be told apart, so there is nothing to remember
+            e["named"] = {"name": ag["name"], "terminal": terminal, "ids": sorted(ids)}
+    elif (e.get("inflight") or {}).get("kind") == "clear" and e.get("agent") not in (None, pane):
+        lost, since = e["agent"], "/clear"
+    elif named.get("terminal") == terminal:
+        e.pop("named", None)      # no name in the same terminal: somebody took it off, so it stays off
+    elif terminal and named.get("terminal") and ids & set(named["ids"]):
+        lost, since = named["name"], "a Herdr server restart"
+    if lost:
+        # Until the rename works, the entry keeps the name, so a later tick tries again; a failure is logged once.
+        rule = rule_for(cfg.compact, s.name, lost)
+        allowed = since == "/clear" or not (halted or rule["exclude"])
+        if send and allowed and not rule["dry_run"]:
             try:
-                herdr.call(s.name, "agent", "rename", pane, e["agent"], timeout=15)
-                name = e["agent"]
+                herdr.call(s.name, "agent", "rename", pane, lost, timeout=15)
+                name = e["agent"] = lost
                 e.pop("name_restore_logged", None)
                 log({"at": iso(now), "session": s.name, "pane": pane, "agent": name, "claude_session": sid,
-                     "action": "name_restored", "reason": "the pane had no agent name after /clear"})
+                     "action": "name_restored", "reason": f"the pane had no agent name after {since}"})
             except herdr.HerdrError as err:
                 if not e.get("name_restore_logged"):
                     e["name_restore_logged"] = True
-                    log({"at": iso(now), "session": s.name, "pane": pane, "agent": e["agent"],
+                    log({"at": iso(now), "session": s.name, "pane": pane, "agent": lost,
                          "claude_session": sid, "action": "name_restore_failed", "reason": str(err)[:300]})
     else:
         e["agent"] = name
