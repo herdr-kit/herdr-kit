@@ -5,6 +5,20 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.70.1
+
+A pane keeps its agent name across a Herdr server restart. No config change.
+
+- compact: a server restart drops every agent name set with `herdr agent rename`, so such an agent got no mail and its
+  name's compact rules no longer applied. The daemon now gives the name back to the same pane with the same
+  conversation (log `name_restored`). A name you removed yourself stays removed; nothing is renamed under `dry_run`,
+  `exclude`, `enabled = false` or a HALT file. The daemon must have seen the name once before the restart.
+- Rollback: `hk compact install --release v0.70.0` (an install from archives: `hk compact install --release-file` with
+  the 0.70.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer
+  clone: set `auto_update = false` under `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout
+  --detach v0.70.0` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked archive: run `sh <0.70.0
+  folder>/install.sh --in-place` from a terminal. 0.70.0 ignores the `named` entry in the daemon's state.
+
 ## 0.70.0
 
 Fewer wakes from the repo-hygiene watch: the repositories without a running owner go into one digest. No config change.
