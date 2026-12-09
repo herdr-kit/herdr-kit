@@ -115,6 +115,13 @@ for 5 minutes or has not acted for 5 minutes (a config error keeps it alive but 
 KeepAlive cannot see); `hk doctor` shows the same check. It also alarms when a project folder from the config is gone (the daemon loads the config without
 checking paths); `hk handoff` refuses to move that project's agent.
 
+**Agent names.** Herdr can drop a pane's agent name at a `/clear`, and a server restart drops every name set with
+`herdr agent rename` (a name given by `herdr agent start` stays). The daemon gives that same name back (log
+`name_restored`) after a `/clear` it sent itself, or after a restart: the pane id and the conversation are the ones
+it had under that name, and the terminal is new. A name you remove yourself stays removed, a pane the daemon never saw
+with a name gets none, and after a restart nothing is renamed under `dry_run`, `exclude`, `enabled = false` or a HALT
+file. A refused rename is logged once (`name_restore_failed`) and tried again.
+
 **Agents without a record** (`size_source`, global or per rule): by default (`"record_or_transcript"`)
 an agent without a context record is sized from its own transcript: the input, cache read
 and cache write tokens of its last main-thread turn, or the size after a compact that followed it. The

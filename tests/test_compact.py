@@ -51,7 +51,7 @@ agents = ["reviewer"]
             return config.load()
 
         def agent(self, status="idle", ctx=350_000, seq=1, focused=False, warm=True, left=None, updated=T0 - 600,
-                  sid="sid-1", record=True, name="reviewer", **rec):
+                  sid="sid-1", record=True, name="reviewer", terminal="term-1", **rec):
             left = left if left is not None else (3000 if warm else -3000)
             if record:
                 (records / f"{sid}.json").write_text(json.dumps({
@@ -63,7 +63,8 @@ agents = ["reviewer"]
                             "workspaces": [{"id": "w1", "label": "rk", "tabs": [], "panes": []}],
                             "agents": [{"name": name, "agent": "claude", "pane_id": "w1:p1", "workspace_id": "w1",
                                         "agent_status": status, "state_change_seq": seq, "focused": focused,
-                                        "agent_session": {"value": sid}}]}}})
+                                        "agent_session": {"value": sid},
+                                        **({"terminal_id": terminal} if terminal else {})}]}}})
 
         alarms_sent = alarms
         fake = fake_herdr
@@ -410,6 +411,97 @@ def test_a_pane_without_a_name_is_not_named_by_guess(env):
     env.agent(sid="sid-2", ctx=40_000, updated=T0 + 85, name=None)
     run(cfg, T0 + 90)
     assert not [c for c in env.fake.calls() if c["args"][:2] == ["agent", "rename"]]
+
+
+def renames(env):
+    return [c["args"] for c in env.fake.calls() if c["args"][:2] == ["agent", "rename"]]
+
+
+def restarted(env, **kw):
+    """The pane after a Herdr server restart: same pane id, a new terminal, no agent name."""
+    env.agent(**{"name": None, "terminal": "term-2", **kw})
+
+
+def test_a_name_lost_at_a_server_restart_is_given_back(env):
+    cfg = env.config()
+    env.agent()
+    run(cfg, T0)
+    restarted(env)
+    row = run(cfg, T0 + 90)[0]
+    assert renames(env) == [["agent", "rename", "w1:p1", "reviewer"]]
+    assert row["agent"] == "reviewer"
+    assert [(e["agent"], e["reason"]) for e in env.log() if e["action"] == "name_restored"] == [
+        ("reviewer", "the pane had no agent name after a Herdr server restart")]
+
+
+def test_a_name_taken_off_by_hand_stays_off_also_after_a_restart(env):
+    cfg = env.config()
+    env.agent()
+    run(cfg, T0)
+    env.agent(name=None)                        # the same terminal: somebody removed the name
+    run(cfg, T0 + 30)
+    restarted(env)
+    run(cfg, T0 + 90)
+    assert not renames(env)
+
+
+@pytest.mark.parametrize("meanwhile", ["", "sid-2"])
+def test_a_restart_waits_for_the_pane_s_own_conversation(env, meanwhile):
+    cfg = env.config()
+    env.agent()
+    run(cfg, T0)
+    restarted(env, sid=meanwhile, record=False)     # not known yet, or somebody else's
+    run(cfg, T0 + 30)
+    assert not renames(env)
+    restarted(env)
+    run(cfg, T0 + 60)
+    assert renames(env) == [["agent", "rename", "w1:p1", "reviewer"]]
+
+
+@pytest.mark.parametrize("after", ["sid-1", "sid-9"])
+def test_either_of_the_conversation_s_two_ids_identifies_it(env, after):
+    cfg = env.config()
+    env.agent(conversation_id="sid-9")          # Herdr says sid-1, the record says sid-9
+    run(cfg, T0)
+    restarted(env, sid=after)
+    run(cfg, T0 + 90)
+    assert renames(env) == [["agent", "rename", "w1:p1", "reviewer"]]
+
+
+def test_without_a_terminal_id_nothing_is_renamed(env):
+    cfg = env.config()
+    env.agent(terminal=None)
+    run(cfg, T0)
+    env.agent(name=None, terminal=None)
+    run(cfg, T0 + 90)
+    assert not renames(env)
+
+
+def test_a_refused_restart_rename_is_logged_once_and_tried_again(env):
+    cfg = env.config()
+    env.agent()
+    run(cfg, T0)
+    restarted(env)
+    env.fake.set({**env.fake.state(), "rename_fails": 2})       # e.g. another pane holds the name
+    for later in (30, 60, 90):
+        run(cfg, T0 + later)
+    assert [e["action"] for e in env.log() if e["action"].startswith("name_")] == ["name_restore_failed",
+                                                                                  "name_restored"]
+
+
+@pytest.mark.parametrize("how", ["dry_run", "exclude", "disabled", "halt"])
+def test_no_restart_rename_when_the_daemon_must_not_act(env, how):
+    extra = '[[compact.rule]]\nagents = ["reviewer"]\nexclude = true' if how == "exclude" else ""
+    keys = {"dry_run": {"dry_run": True}, "disabled": {"enabled": False}}.get(how, {})
+    cfg = env.config(extra=extra, **keys)
+    env.agent()
+    run(cfg, T0)
+    if how == "halt":
+        os.makedirs(os.path.dirname(cfg.compact["halt_file"]), exist_ok=True)
+        open(cfg.compact["halt_file"], "w").close()
+    restarted(env)
+    run(cfg, T0 + 90)
+    assert not renames(env)
 
 
 def test_a_pane_keeps_its_earlier_conversations(env):
