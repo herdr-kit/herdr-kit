@@ -541,7 +541,7 @@ def exit_agent(cfg, p, a, rule):
     False when it stays up: refused, not gone within the wait, or the prompt was not delivered."""
     r = {"session": p["from"], "agent": a["agent"], "pane": a["pane"], "cdir": a["cdir"], "sid": a["sid"]}
     try:
-        herdr.call(p["from"], "agent", "prompt", a["agent"], "/exit", timeout=15)
+        herdr.prompt(p["from"], a["agent"], "/exit", timeout=15)
     except herdr.HerdrError as err:
         handoff.log(p, a, "migrate_warning", f"/exit not sent: {err}")
         return False

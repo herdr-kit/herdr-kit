@@ -12,6 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import inputbox
 from .config import DEFAULT_SESSION
 
 
@@ -138,6 +139,24 @@ def call(session, *args, check=True, timeout=30):
         return json.loads(out) if out.startswith("{") else out
     except json.JSONDecodeError:
         return out
+
+
+class InputHeld(HerdrError):
+    """The pane's input box holds the operator's unsent text (or a dialog): nothing was typed."""
+
+
+SCREEN_LINES = 200      # enough for the bottom of the pane with a tall draft; the operator's scroll position is no matter
+
+
+def prompt(session, target, text, check=True, timeout=15):
+    """The one way herdr-kit types a prompt into an agent's pane: `herdr agent prompt`, unless the input box is not
+    empty (InputHeld). A screen that cannot be read or recognised does not hold the prompt back: a change in how the
+    agent draws itself must not stop compaction and handoff without a word."""
+    screen = call(session, "agent", "read", target, "--source", "recent", "--lines", str(SCREEN_LINES),
+                  "--format", "ansi", check=False, timeout=timeout)
+    if isinstance(screen, str) and inputbox.state(screen) in inputbox.HELD:
+        raise InputHeld(f"the input box of {target} holds unsent text or a dialog; nothing was typed")
+    return call(session, "agent", "prompt", target, text, check=check, timeout=timeout)
 
 
 def result(session, *args, **kw):

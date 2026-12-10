@@ -679,6 +679,26 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
     return rows
 
 
+HELD_ALARM_SECONDS = 30 * 60    # a draft left this long in a pane that waits for a daemon prompt raises one alarm
+HELD_GAP_SECONDS = 10 * 60      # no held prompt for this long: the next one is a new draft
+
+
+def input_held(e, base, kind, now):
+    """A daemon prompt the pane did not take, because of unsent text in its input box: the state stays as it was, so
+    the next tick tries again. Logged once per draft; after HELD_ALARM_SECONDS one alarm, since a forgotten draft
+    would otherwise hold compaction back without a word. Returns the row's reason."""
+    held = e.get("held")
+    if not held or now - held["last"] > HELD_GAP_SECONDS:
+        held = e["held"] = {"since": now}
+        log({"at": iso(now), **base, "action": "input_held", "reason": f"{kind}: unsent text in the input box"})
+    held["last"] = now
+    if not held.get("alarmed") and now - held["since"] >= HELD_ALARM_SECONDS:
+        held["alarmed"] = True
+        alarm(base["session"], f"hk compact: {base['agent']} has had unsent text in its input box for "
+                               f"{int((now - held['since']) // 60)} min; its {kind} prompt waits")
+    return f"{kind} held: unsent text in the input box"
+
+
 INBOX_NUDGE_TRIES = 3          # a failing prompt is tried this often for the same messages, then left to the next turn
 INBOX_NUDGE_RETRY = 120        # seconds before the first retry, doubled at each
 
@@ -687,15 +707,33 @@ def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):
     """An idle agent takes no turn, so a message in its mailbox that warrants one (`msgpolicy.nudges`) would wait for
     good: prompt it with those messages once the oldest has waited `[inbox] idle_nudge_minutes`. Holds back for what
     holds back every other prompt of the daemon: an excluded agent or conversation, a /clear or compact in flight,
-    a focused pane in use (skip_focused), a dry run, and an agent that changed state since the listing."""
+    a focused pane in use (skip_focused), a dry run, and an agent that changed state since the listing. A wake that
+    found unsent text in the input box (`inbox.held`) is owed: it goes as soon as the box is empty, to a working
+    agent too (as the wake would have), whatever `idle_nudge_minutes` says. Unsent text uses up no try."""
     minutes = cfg.inbox["idle_nudge_minutes"]
     name = ag.get("name")
     from . import inbox
-    if (minutes <= 0 or not name or not inbox.AGENT_RE.fullmatch(name) or row["action"] != "none" or ag.get("agent_status") not in IDLE
+    status = ag.get("agent_status")
+    if (not name or not inbox.AGENT_RE.fullmatch(name) or row["action"] != "none" or status not in (*IDLE, "working")
             or e.get("inflight") or row["reason"] in ("excluded", NESTED_UNKNOWN)):
         return
     rule = rule_for(cfg.compact, s.name, name)
     if rule["exclude"] or rule["dry_run"]:
+        return
+    base = {"session": s.name, "pane": ag["pane_id"], "agent": name}
+    owed = inbox.held(s.name, name, pool=pool_for(cfg, s.name))
+    if owed:
+        try:
+            count, error = inbox.nudge(s.name, name, owed, inbox.language())
+        except herdr.InputHeld:
+            return
+        if error:       # not the operator's text: the messages wait like any other from here
+            inbox.release(owed)
+            log({"at": iso(now), **base, "action": "inbox_nudge_failed", "reason": error[:300], "final": True})
+        elif count:
+            log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count, "reason": "held wake"})
+        return
+    if minutes <= 0 or status not in IDLE:
         return
     items = inbox.due(s.name, name, minutes, datetime.fromtimestamp(now, timezone.utc), cfg.msg_policy,
                       pool=pool_for(cfg, s.name))
@@ -707,13 +745,15 @@ def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):
     if tried.get("ids") == ids and (tried["tries"] >= INBOX_NUDGE_TRIES
                                     or now - tried["at"] < INBOX_NUDGE_RETRY * 2 ** (tried["tries"] - 1)):
         return
-    base = {"session": s.name, "pane": ag["pane_id"], "agent": name}
     if focus_holds(cfg, rule, ag, is_attached, input_idle, e, base, now):
         return
     fresh = herdr.result(s.name, "agent", "get", ag["pane_id"], check=False).get("agent") or {}
     if fresh.get("agent_status") not in IDLE or fresh.get("state_change_seq") != ag.get("state_change_seq"):
         return
-    count, error = inbox.nudge(s.name, name, items, inbox.language())
+    try:
+        count, error = inbox.nudge(s.name, name, items, inbox.language())
+    except herdr.InputHeld:
+        return
     if error:
         n = (tried["tries"] if tried.get("ids") == ids else 0) + 1
         e["inbox_nudge"] = {"ids": ids, "tries": n, "at": now}
@@ -1044,7 +1084,9 @@ def decide(cfg, s, ag, project, data, now, halted, busy, is_attached, send, inde
         text = fill(rule["resume_template"], {**f["values"], "now": datetime.now()})
         if send and not rule["dry_run"]:
             try:
-                herdr.call(s.name, "agent", "prompt", name, text, timeout=15)
+                herdr.prompt(s.name, name, text, timeout=15)
+            except herdr.InputHeld:
+                return out(reason=input_held(e, {"session": s.name, "pane": pane, "agent": name}, "resume", now))
             except herdr.HerdrError as err:
                 log({"at": iso(now), "session": s.name, "pane": pane, "agent": name, "action": "resume_failed",
                      "reason": str(err)[:300]})
@@ -1326,7 +1368,10 @@ def continue_after_compact(cfg, s, name, pane, sid, project, e, status, now, hal
         return out("would_continue", reason)
     e.pop("continue")
     try:
-        herdr.call(s.name, "agent", "prompt", name, text, timeout=15)
+        herdr.prompt(s.name, name, text, timeout=15)
+    except herdr.InputHeld:
+        e["continue"] = p
+        return out(reason=input_held(e, {"session": s.name, "pane": pane, "agent": name}, "continue", now))
     except herdr.HerdrError as err:
         log({**entry, "action": "continue_failed", "reason": str(err)[:300], "text": text})
         alarm(s.name, f"hk compact: continue prompt to {name} after /compact not sent ({err}); the agent waits idle")
@@ -1427,7 +1472,10 @@ def act(s, ag, e, mode, base, now, rule, action, text, reason, row, send, cdir, 
             row.update(action="none", reason="agent changed state just before sending")
             return row
         try:
-            herdr.call(s.name, "agent", "prompt", ag.get("name") or ag["pane_id"], text, timeout=15)
+            herdr.prompt(s.name, ag.get("name") or ag["pane_id"], text, timeout=15)
+        except herdr.InputHeld:
+            row.update(action="none", reason=input_held(e, base, action, now))
+            return row
         except herdr.HerdrError as err:
             log({"at": iso(now), **base, "action": f"{action}_failed", "reason": str(err)[:300], "text": text})
             if action == "prepare":

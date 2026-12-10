@@ -799,7 +799,8 @@ def test_the_messages_are_filed_before_the_prompt_goes_in(home, fake_herdr, monk
     from herdr_kit import herdr
     drop("s1", "alice", 50, "first")
     seen = []
-    monkeypatch.setattr(herdr, "call", lambda *a, **k: seen.append(inbox.pending("s1", "alice")))
+    monkeypatch.setattr(herdr, "call", lambda sname, *a, **k: seen.append(inbox.pending("s1", "alice"))
+                        if a[:2] == ("agent", "prompt") else "")
     assert inbox.nudge("s1", "alice", inbox.due("s1", "alice", 15, now_utc(), POLICY))[0] == 1
     assert seen == [[]]
 

@@ -302,8 +302,11 @@ def start_prompt():
     from . import handoff_progress
     if name in handoff_progress.plan_agents(handoff_progress.load(sname) or {}):
         return          # a handoff starts it with its own first prompt (2026-10-28)
-    if started(sname, name, proc, lambda: herdr.call(sname, "agent", "prompt", name, text)):
-        print(f"start prompt -> {name} (process {proc}): {text}")
+    try:
+        if started(sname, name, proc, lambda: herdr.prompt(sname, name, text)):
+            print(f"start prompt -> {name} (process {proc}): {text}")
+    except herdr.InputHeld as err:      # not recorded as started: the agent's next idle event tries again
+        print(f"start prompt not sent to {name}: {err}")
 
 
 def started(sname, name, proc, send=None, directory=None):

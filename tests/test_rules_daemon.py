@@ -81,7 +81,7 @@ def test_compact_refreshes_before_sending(cfg, monkeypatch, tmp_path):
     order = []
     monkeypatch.setattr(daemon, "before_reload", lambda cfg, path, now=None: order.append(("refresh", path)))
     monkeypatch.setattr(herdr, "result", lambda *a, **k: {"agent": {"agent_status": "idle", "state_change_seq": 1}})
-    monkeypatch.setattr(herdr, "call", lambda *a, **k: order.append(("prompt", a[-1])))
+    monkeypatch.setattr(herdr, "call", lambda *a, **k: "ansi" in a or order.append(("prompt", a[-1])))
     monkeypatch.setattr(compact, "log", lambda e: None)
     s = cfg.sessions[0]
     ag = {"pane_id": "w1:p1", "name": "dev", "agent_status": "idle", "state_change_seq": 1,
@@ -100,7 +100,7 @@ def test_refresh_error_does_not_block_compact(cfg, monkeypatch, tmp_path):
         raise OSError("disk full")
     monkeypatch.setattr(refresh, "refresh", boom)
     monkeypatch.setattr(herdr, "result", lambda *a, **k: {"agent": {"agent_status": "idle", "state_change_seq": 1}})
-    monkeypatch.setattr(herdr, "call", lambda *a, **k: order.append(a[-1]))
+    monkeypatch.setattr(herdr, "call", lambda *a, **k: "ansi" in a or order.append(a[-1]))
     monkeypatch.setattr(compact, "log", logged.append)
     s = cfg.sessions[0]
     ag = {"pane_id": "w1:p1", "name": "dev", "agent_status": "idle", "state_change_seq": 1,
@@ -192,7 +192,7 @@ def test_compact_refreshes_before_the_idle_check(cfg, monkeypatch, tmp_path):
         order.append("idle check")
         return {"agent": {"agent_status": "idle", "state_change_seq": 1}}
     monkeypatch.setattr(herdr, "result", result)
-    monkeypatch.setattr(herdr, "call", lambda *a, **k: order.append("prompt"))
+    monkeypatch.setattr(herdr, "call", lambda *a, **k: "ansi" in a or order.append("prompt"))
     monkeypatch.setattr(compact, "log", lambda e: None)
     ag = {"pane_id": "w1:p1", "name": "dev", "agent_status": "idle", "state_change_seq": 1,
           "cwd": str(tmp_path / "app")}

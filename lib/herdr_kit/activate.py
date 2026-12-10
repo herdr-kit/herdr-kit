@@ -395,7 +395,7 @@ def reload_one(sname, agent):
     """Type /reload-plugins and wait for the "Reloaded:" line. Returns (ok, detail)."""
     wait = VERIFY_SECONDS
     before = pane_text(sname, agent).count(RELOADED)
-    herdr.call(sname, "agent", "prompt", agent, "/reload-plugins", timeout=15)
+    herdr.prompt(sname, agent, "/reload-plugins", timeout=15)
     deadline = time.monotonic() + wait       # monotonic: a wall clock step must not end the wait; one read always
     while True:
         time.sleep(2)

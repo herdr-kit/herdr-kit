@@ -274,7 +274,9 @@ def unknown_agent(sname, agent):
 
 def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, queue=False, as_=None, cfg=None):
     """Write a message to `to`'s mailbox; with `wake` also prompt the recipient. Returns (message, error or None):
-    a failed wake leaves the message unread, so the recipient still gets it at its next turn. `system`: a message
+    a failed wake leaves the message unread, so the recipient still gets it at its next turn. A wake that finds unsent
+    text in the recipient's input box types nothing and is not an error: the message gets `held`, is marked for the
+    daemon (`held()`), and goes with the next prompt typed there or once the box is empty. `system`: a message
     from herdr-kit itself (the daemon's watches): the calling pane, if any, is not the sender, so `whoami` is not asked
     and the pane-sender rule does not apply; `sender` is a plain name. A send to a Herdr session whose server is not
     running, or to a session neither Herdr nor the config has, is refused unless `queue` (or `system`): its mailbox
@@ -328,7 +330,11 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
         return msg, None
     text = render([msg], lang, header="inbox.wake")
     try:
-        herdr.call(sname, "agent", "prompt", agent, text, timeout=15)
+        herdr.prompt(sname, agent, text, timeout=15)
+    except herdr.InputHeld:
+        path.with_suffix(HELD).touch()
+        msg["held"] = True
+        return msg, None
     except (herdr.HerdrError, OSError) as e:
         return msg, str(e)
     claim(path)
@@ -390,6 +396,27 @@ def pending(sname, agent, pool=None):
     """[(path, message)] unread, oldest first, in the mailbox of the session's pool (`pool` says which when the caller
     knows it). A file that is not a message is left where it is."""
     return scan(box(sname, agent, pool))[0]
+
+
+HELD = ".held"     # next to a message whose wake found unsent text: a file of its own, so no reader's claim races it
+
+
+def held(sname, agent, pool=None):
+    """[(path, message)] unread messages whose wake is still owed, oldest first; marks of read messages are removed."""
+    d = box(sname, agent, pool)
+    marks = {p.stem: p for p in d.glob("*" + HELD)} if d.is_dir() else {}
+    if not marks:
+        return []
+    items = [(p, m) for p, m in scan(d)[0] if p.stem in marks]
+    for stem in set(marks) - {p.stem for p, _ in items}:
+        marks[stem].unlink(missing_ok=True)
+    return items
+
+
+def release(items):
+    """Give up the owed wake of `items`: they wait like any other message."""
+    for p, _ in items:
+        p.with_suffix(HELD).unlink(missing_ok=True)
 
 
 def scan(d):
@@ -564,7 +591,7 @@ def unclaim(path, mtime=None):
 def nudge(sname, agent, items, lang=i18n.DEFAULT):
     """Prompt sname/agent with the `items` that fit one prompt. The messages are filed as read before the prompt goes
     in, so the agent's own inbox hook cannot deliver them a second time, and put back when the prompt fails. Returns
-    (messages delivered, error or None)."""
+    (messages delivered, error or None); unsent text in the input box raises herdr.InputHeld instead."""
     chosen, left, big = fit(items, lang)
     times = {}
     for p, _ in chosen:
@@ -577,10 +604,12 @@ def nudge(sname, agent, items, lang=i18n.DEFAULT):
         return 0, None
     text = render([m for _, m in got], lang, header="inbox.wake", more=left, too_big=big)
     try:
-        herdr.call(sname, "agent", "prompt", agent, text, timeout=15)
+        herdr.prompt(sname, agent, text, timeout=15)
     except (herdr.HerdrError, OSError) as e:
         for p, _ in got:
             unclaim(p, times.get(p))
+        if isinstance(e, herdr.InputHeld):
+            raise
         return 0, str(e)
     return len(got), None
 
