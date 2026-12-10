@@ -523,7 +523,7 @@ def finish_crashed(cfg, sname, dry_run=False):
             if not hooked or has_work(a, wound.get(name) or {}, section=cfg.restart["state_section"]):
                 text, ident = resume_prompt(cfg, p, a, wound, moved)
                 texts[name] = text = with_skill(cfg, a, text)
-                herdr.call(sname, "agent", "prompt", name, text, timeout=15)
+                herdr.prompt(sname, name, text, timeout=15)
                 report[name].update(ident=ident, sent=time.time())
                 handoff_progress.mark(p, name, "prompted")
             else:
@@ -775,7 +775,7 @@ def cancel(cfg, p, name, why):
               "now": datetime.now(), "state_section": cfg.restart["state_section"], "from_session": p["from"],
               "to_session": p["to"], "why": why}       # the placeholders config.HANDOFF_TEMPLATE_KEYS allows
     try:
-        herdr.call(p["from"], "agent", "prompt", name, compact.fill(cfg.handoff["cancel_template"], values),
+        herdr.prompt(p["from"], name, compact.fill(cfg.handoff["cancel_template"], values),
                    timeout=15)
     except herdr.HerdrError:
         pass
@@ -818,7 +818,7 @@ def precompact(cfg, p):
         if not isinstance(ctx, int) or ctx < rule["soft"] or compact.cache_state(rec, now, rule["prewarm_minutes"]) == "cold":
             continue
         try:
-            herdr.call(p["from"], "agent", "prompt", a["agent"], "/compact " + COMPACT_FOCUS, timeout=15)
+            herdr.prompt(p["from"], a["agent"], "/compact " + COMPACT_FOCUS, timeout=15)
         except herdr.HerdrError as err:
             log(p, a, "handoff_warning", f"/compact not sent: {err}")
             continue
@@ -866,7 +866,7 @@ def wind_down(cfg, p):
                            "crons": None, "work": None, "status": None, "holds": []}
         sent = time.time()
         try:
-            herdr.call(p["from"], "agent", "prompt", a["agent"],
+            herdr.prompt(p["from"], a["agent"],
                        compact.fill(notice, values) + "\n" + i18n.message("crons.list_first", cfg.ui["language"]),
                        timeout=15)
         except herdr.HerdrError as err:
@@ -1532,7 +1532,7 @@ def start_all(cfg, p, dst, ws, wound, moved, report):
         if what == "present":
             log(p, a, "handoff_present", f"a session already runs in {detail}: not started again", session=p["to"])
             if text:
-                herdr.call(p["to"], "agent", "prompt", name, text, timeout=15)
+                herdr.prompt(p["to"], name, text, timeout=15)
             what = "started"
         if what == "started":
             row.update(started="yes", began=time.time())
@@ -1915,7 +1915,7 @@ def collect(cfg, p, dst, wound, waiting, texts, report, problems):
             elif time.time() - sent >= RESEND_MINUTES * 60 and name not in resent:
                 resent.add(name)
                 try:
-                    herdr.call(p["to"], "agent", "prompt", name, texts[name], timeout=15)
+                    herdr.prompt(p["to"], name, texts[name], timeout=15)
                     log(p, a, "handoff_resend", f"no RESUMED within {RESEND_MINUTES} min; continue prompt sent again",
                         session=p["to"])
                 except herdr.HerdrError as err:
@@ -1972,7 +1972,7 @@ def check_crons(cfg, p, cdir, wound, resumed, report, problems):
         a = resumed[name][0]
         text = i18n.message("crons.missing", lang).replace("{crons}", crons.render(missing, crons_file(p, name)))
         try:
-            herdr.call(p["to"], "agent", "prompt", name, text, timeout=15)
+            herdr.prompt(p["to"], name, text, timeout=15)
         except herdr.HerdrError as err:
             log(p, a, "handoff_warning", f"missing crons not named: {err}", session=p["to"])
             return False

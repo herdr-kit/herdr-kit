@@ -529,7 +529,7 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
     try:
         sent = time.time()
         prepare = texts["prepare_fresh_template" if new_conversation else "prepare_template"]
-        herdr.call(r["session"], "agent", "prompt", agent, compact.fill(prepare, {**values, "why": why})
+        herdr.prompt(r["session"], agent, compact.fill(prepare, {**values, "why": why})
                    + "\n" + i18n.message("crons.list_first", cfg.ui["language"]), timeout=15)
         log(r, "restart_prepare", f"id {ident}; {why}; {mode}; cwd {cwd}; claude {shlex.join(args)}")
         rx = re.compile(rf"READY-FOR-RESTART\s+id={ident}\s+state=(\S+)|(DEFER)-RESTART\s+id={ident}")
@@ -550,7 +550,7 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
         log(r, "restart_crons", "no CronList after the prepare prompt: session crons not checked" if expected is None
             else f"{len(expected)} session cron(s) in CronList: " + (", ".join(f"{j['id']} {j['cron']}" for j in expected)
                                                                        or "none"))
-        herdr.call(r["session"], "agent", "prompt", agent, "/exit", timeout=15)
+        herdr.prompt(r["session"], agent, "/exit", timeout=15)
         log(r, "restart_exit", f"id {ident}")
         return relaunch(cfg, r, rule, args, cwd, values, ident, expected, new_conversation)
     finally:
@@ -589,7 +589,7 @@ def relaunch(cfg, r, rule, args, cwd, values, ident, expected=None, new_conversa
         named = (i18n.message("crons.recreate", lang).replace("{crons}", crons.render(expected, crons_file(r)))
                  if expected else "")
         sent = time.time()
-        herdr.call(r["session"], "agent", "prompt", agent,
+        herdr.prompt(r["session"], agent,
                    compact.fill(template, values) + named + compact.fill(tail, values),
                    timeout=15)
         rx = re.compile(rf"RESUMED\s+id={ident}")
@@ -670,7 +670,7 @@ def check_crons(cfg, r, expected, rx, sent):
     def send(name, missing):
         text = i18n.message("crons.missing", cfg.ui["language"]).replace("{crons}", crons.render(missing, crons_file(r)))
         try:
-            herdr.call(r["session"], "agent", "prompt", r["agent"], text, timeout=15)
+            herdr.prompt(r["session"], r["agent"], text, timeout=15)
         except herdr.HerdrError as err:
             log(r, "restart_crons", f"missing crons not named: {err}")
             return False

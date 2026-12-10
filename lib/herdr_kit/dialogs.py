@@ -218,4 +218,11 @@ def observe(cfg, sname, agents, data, now, halted, send):
         text = i18n.message(f"dialogs.{REPORTS[d['kind']]}", cfg.ui["language"]).format(
             agent=name, session=sname, pane=pane, reason=clean(d["reason"] or d["question"] or "?", TEXT_CHARS),
             question=clean(d["question"], TEXT_CHARS), command=clean(excerpt, REPORT_CHARS), corpus=st["corpus"])
-        herdr.call(sname, "agent", "prompt", to, text, check=False, timeout=15)
+        try:
+            herdr.prompt(sname, to, text, check=False, timeout=15)
+        except herdr.InputHeld:     # the dialog is reported once: through the mailbox, which owes the wake
+            from . import inbox
+            try:
+                inbox.send(f"{sname}/{to}", text, sender="herdr-kit", wake=True, system=True)
+            except inbox.InboxError:
+                pass

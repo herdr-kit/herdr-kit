@@ -267,6 +267,8 @@ def flow(env, monkeypatch, ready="READY-FOR-RESTART id={id} state={state}", resu
     ident = {}
 
     def call(sname, *args, **kw):
+        if args[:2] == ("agent", "read") and "ansi" in args:
+            return ""      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
         calls.append(args)
         if args[:2] == ("agent", "prompt"):
             m = re.search(r"id=([0-9a-f]{6})", args[3])

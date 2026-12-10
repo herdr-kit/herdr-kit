@@ -127,6 +127,8 @@ class Fake:
             self.vanished.add((next(n for n, v in self.sessions.items() if v is s), a["name"]))
 
     def call(self, sname, *args, check=True, timeout=30):
+        if args[:2] == ("agent", "read") and "ansi" in args:
+            return ""      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
         self.calls.append((sname, args))
         if args[:2] == ("session", "list"):
             return {"sessions": [{"name": n, "running": v["running"], "session_dir": self.dirs.get(n, "")}

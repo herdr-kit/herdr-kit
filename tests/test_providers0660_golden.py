@@ -1735,6 +1735,8 @@ def restart_world(site, monkeypatch):
     monkeypatch.setattr(compact, "alarm", lambda s, text: logged.append({"action": "ALARM", "reason": text}))
 
     def call(sname, *args, **kw):
+        if args[:2] == ("agent", "read") and "ansi" in args:
+            return ""           # herdr.prompt looks at the input box first (tests/test_inputbox.py); not 0.65.0's call
         calls.append([sname, list(args)])
         if args[:2] == ("agent", "prompt"):
             if m := re.search(r"id=([0-9a-f]{6})", args[3]):

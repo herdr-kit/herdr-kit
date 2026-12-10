@@ -2353,3 +2353,98 @@ def test_a_task_scan_forgets_each_call_once_its_result_is_read(tmp_path):
     f.write_text("".join(calls) + background_line("bkeep0001", "toolu_bg"))
     scan = compact.scan_tasks(f)
     assert scan.uses == {} and list(scan.tasks) == ["bkeep0001"]
+
+
+DRAFT_SCREEN = "\n".join(["─" * 40, "❯\xa0half a sente", "─" * 40])
+
+
+def typing(env, text=DRAFT_SCREEN):
+    """The operator's unsent text on the agent's screen ("" clears it)."""
+    data = env.fake.state()
+    data["sessions"]["s1"]["agents"][0]["screen"] = text
+    env.fake.set(data)
+
+
+def test_a_compact_prompt_waits_for_an_empty_input_box(env):
+    cfg = env.config()
+    env.agent()
+    typing(env)
+    run(cfg, T0)
+    row = run(cfg, T0 + 61)[0]
+    assert row["action"] == "none" and "input box" in row["reason"]
+    run(cfg, T0 + 90)
+    assert env.prompts() == [] and actions(env).count("input_held") == 1
+    typing(env, "")
+    assert run(cfg, T0 + 120)[0]["action"] == "prepare"
+    assert len(env.prompts()) == 1 and "prepare_failed" not in actions(env)
+
+
+def test_a_draft_left_for_half_an_hour_raises_one_alarm(env):
+    cfg = env.config()
+    env.agent()
+    typing(env)
+    run(cfg, T0)
+    for step in range(11):
+        run(cfg, T0 + 61 + 240 * step)
+    alarms = [a for a in env.alarms_sent if "input box" in a]
+    assert len(alarms) == 1 and "reviewer" in alarms[0]
+
+
+def test_a_continue_prompt_held_by_a_draft_is_sent_later(env):
+    cfg = env.config()
+    env.write_default_state(T0 - 100)
+    env.agent(ctx=600_000, warm=False)
+    run(cfg, T0)
+    assert run(cfg, T0 + 61)[0]["action"] == "compact"
+    env.boundary(T0 + 70, pre=600_000)
+    run(cfg, T0 + 80)
+    typing(env)
+    assert run(cfg, T0 + 90)[0]["action"] == "none"
+    assert continues(env) == [] and "continue_failed" not in actions(env)
+    typing(env, "")
+    assert run(cfg, T0 + 100)[0]["action"] == "continue"
+    assert len(continues(env)) == 1
+
+
+def test_a_resume_after_clear_held_by_a_draft_is_sent_later(env):
+    cfg = env.config()
+    env.agent()
+    run(cfg, T0)
+    run(cfg, T0 + 61)
+    env.write_default_state(T0 + 70)
+    env.ready(T0 + 75, "clear")
+    assert run(cfg, T0 + 80)[0]["action"] == "clear"
+    env.agent(sid="sid-2", ctx=40_000, updated=T0 + 85)
+    typing(env)
+    assert run(cfg, T0 + 90)[0]["action"] == "none"
+    assert "resume_failed" not in actions(env) and env.prompts()[-1] == "/clear"
+    typing(env, "")
+    assert run(cfg, T0 + 100)[0]["action"] == "resume"
+
+
+@pytest.mark.parametrize("status", ["idle", "working"])
+def test_a_held_wake_goes_in_as_soon_as_the_box_is_empty(env, status):
+    from herdr_kit import inbox
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    env.agent(status, ctx=1000)
+    typing(env)
+    inbox.send("s1/reviewer", "OPEN-045?", sender="herdr-kit", wake=True, system=True)
+    run(cfg, T0)
+    assert nudges(env) == []
+    typing(env, "")
+    run(cfg, T0 + 30)
+    run(cfg, T0 + 60)
+    assert len(nudges(env)) == 1 and inbox.pending("s1", "reviewer") == []
+
+
+def test_a_nudge_held_by_a_draft_uses_up_no_try(env):
+    cfg = env.config(extra=NUDGE)
+    env.agent("idle", ctx=1000)
+    inbox_message("OPEN-045?", T0 - 20 * 60)
+    typing(env)
+    for step in range(10):
+        run(cfg, T0 + 200 * step)
+    assert nudges(env) == [] and "inbox_nudge_failed" not in actions(env)
+    typing(env, "")
+    run(cfg, T0 + 2100)
+    assert len(nudges(env)) == 1
