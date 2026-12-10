@@ -5,6 +5,25 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.70.2
+
+herdr-kit no longer types a prompt into text you have not sent. No config change.
+
+- every prompt herdr-kit types (`inbox send --wake`, the idle nudge, compaction, restart, handoff, migrate, plugin
+  reload, dialog reports, start prompts) first looks at the pane's input box. Unsent text, the `!` shell mode or an
+  open dialog: nothing is typed. Before, the prompt was appended to your half-written sentence and both were submitted.
+  A screen herdr-kit does not recognise (another agent, a new layout) takes the prompt as before.
+- `inbox send --wake` over unsent text succeeds with "not woken": the message goes with the next prompt typed there,
+  and the daemon sends it as soon as the box is empty.
+- compact: a held prompt is tried again at the next tick (log `input_held`); a draft left for 30 minutes raises one
+  alarm.
+
+- Rollback: `hk compact install --release v0.70.1` (an install from archives: `hk compact install --release-file` with
+  the 0.70.1 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer
+  clone: set `auto_update = false` under `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout
+  --detach v0.70.1` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked archive: run `sh <0.70.1
+  folder>/install.sh --in-place` from a terminal. 0.70.1 ignores the `.held` marks in the mailboxes.
+
 ## 0.70.1
 
 A pane keeps its agent name across a Herdr server restart. No config change.

@@ -25,6 +25,12 @@ hk inbox list [--json]                                 # every mailbox: unread, 
 ```
 
 Use `--wake` only for what the recipient must act on now: a review request, a verdict, an order from a person.
+
+No prompt of herdr-kit is typed into text you have not sent. Before typing, it reads the pane: unsent text in the input
+box, the `!` shell mode or an open dialog means nothing is typed (a screen it does not recognise takes the prompt).
+`--wake` then reports "not woken" and succeeds; the message goes with the next prompt typed in that pane, and the daemon
+sends it as soon as the box is empty. Compaction waits the same way and raises one alarm after 30 minutes. A raw
+`herdr agent prompt` is outside herdr-kit and is not checked.
 Messages live in `$HERDR_KIT_INBOX_DIR` or `~/.local/state/herdr-kit/inbox/<session>/<agent>/` (for a session of a pool
 other than `default`: `~/.local/state/herdr-kit/pools/<pool>/inbox/<session>/<agent>/`), one JSON file each
 (`id`, `at`, `from`, `pane`, `to`, `wake`, `body`). `send` takes a message only when it fits in one prompt on its
