@@ -253,12 +253,14 @@ def check_read_only(args):
         raise refused
 
 
-def default_runner():
-    """A runner that calls the real gh (fixed path, timeout) and returns the parsed JSON."""
+def default_runner(check=None):
+    """A runner that calls the real gh (fixed path, timeout) and returns the parsed JSON. `check` is the allowlist
+    every call must pass before gh starts (raises GhError): this module's `check_read_only` unless another is given."""
     gh = shutil.which("gh") or next((p for p in idlewatch.GH_FALLBACKS if shutil.which(p)), None)
+    check = check or check_read_only
 
     def run(args):
-        check_read_only(args)
+        check(args)
         if not gh:
             raise GhError("gh is not installed")
         try:
