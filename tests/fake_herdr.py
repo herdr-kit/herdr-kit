@@ -35,6 +35,9 @@ if args[:2] == ["plugin", "install"]:
     json.dump(state, open(save_path, "w"))
     print(json.dumps({"id": "x", "result": {}}))
     sys.exit(0)
+if args == ["agent", "read", "--help"]:
+    print(state.get("read_help", "      --format <FORMAT>\n          [possible values: text, ansi]"))
+    sys.exit(0)
 s = state["sessions"].setdefault(session, {"running": True, "workspaces": [], "agents": []})
 cmd = args[:2]
 if args[:2] == ["session", "list"]:

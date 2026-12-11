@@ -148,14 +148,44 @@ class InputHeld(HerdrError):
 SCREEN_LINES = 200      # enough for the bottom of the pane with a tall draft; the operator's scroll position is no matter
 
 
-def prompt(session, target, text, check=True, timeout=15):
-    """The one way herdr-kit types a prompt into an agent's pane: `herdr agent prompt`, unless the input box is not
-    empty (InputHeld). A screen that cannot be read or recognised does not hold the prompt back: a change in how the
-    agent draws itself must not stop compaction and handoff without a word."""
+def guard_on():
+    """`[features] input_guard` of the config on disk. On when there is no config or it does not load."""
+    from . import config as config_mod
+    try:
+        cfg = config_mod.pool_config_cached()
+        return cfg is None or cfg.feature("input_guard") is not False
+    except Exception:       # noqa: BLE001 - a broken config must not lift the guard
+        return True
+
+
+def guard_input(session, target, timeout=15):
+    """Raise InputHeld when the input box of `target` is not empty (unsent text, the `!` mode or a dialog). A screen
+    that cannot be read or recognised does not hold the prompt back: a change in how the agent draws itself must not
+    stop compaction and handoff without a word. Nothing is read with `[features] input_guard = false`."""
+    if not guard_on():
+        return
     screen = call(session, "agent", "read", target, "--source", "recent", "--lines", str(SCREEN_LINES),
                   "--format", "ansi", check=False, timeout=timeout)
     if isinstance(screen, str) and inputbox.state(screen) in inputbox.HELD:
         raise InputHeld(f"the input box of {target} holds unsent text or a dialog; nothing was typed")
+
+
+def reads_ansi(timeout=10):
+    """Whether this Herdr can read a pane with its colours (`agent read --format ansi`), which the input-box check
+    needs. Asked of `agent read --help`: the Herdr version that added it is not documented."""
+    try:
+        out = call(None, "agent", "read", "--help", check=False, timeout=timeout)
+    except (OSError, HerdrError):
+        return False
+    return isinstance(out, str) and re.search(r"\bansi\b", out) is not None
+
+
+def prompt(session, target, text, check=True, timeout=15, guarded=False):
+    """The one way herdr-kit types a prompt into an agent's pane: `herdr agent prompt`, unless the input box is not
+    empty (InputHeld, see guard_input). `guarded`: the caller already called guard_input, the screen is not read
+    again."""
+    if not guarded:
+        guard_input(session, target, timeout=timeout)
     return call(session, "agent", "prompt", target, text, check=check, timeout=timeout)
 
 

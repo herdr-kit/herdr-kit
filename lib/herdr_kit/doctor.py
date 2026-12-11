@@ -57,6 +57,7 @@ UNLOCKS = {
     "gh": "CI status of each workspace in the sidebar",
     "notifier": "clickable desktop notifications",
     "project_files": "a project's own tabs, agents and start prompts from its .herdr/ folder",
+    "input_guard": "prompts that wait while you are typing in the agent's input box",
 }
 RECORDS_FIX = ("have a context-records writer write into [context] state_dir (format: docs/context-records.md in "
                "the herdr-kit folder), for example context-steward-plugin in Claude Code: "
@@ -276,6 +277,13 @@ def collect(fix, out, who=None):
         cfg = None
 
     if v is not None:
+        if cfg is not None and cfg.feature("input_guard") is False:
+            check(OPTIONAL, "input box not checked ([features] input_guard = false)", id="input_guard")
+        elif herdr.reads_ansi():
+            check(OK, "input box checked before every prompt", id="input_guard")
+        else:
+            check(WARN, "herdr cannot read a pane with its colours: prompts are typed without looking at the input box",
+                  "herdr update", id="input_guard")
         want, why = setup.plugin_target()
         st = setup.plugin_status()
         if st != "linked" and fix:

@@ -152,6 +152,7 @@ REGISTRY = (
     Key("handoff.conversation", "daemon", "whether a handoff starts new conversations in the target or resumes them"),
     Key("handoff.start_batch", "daemon", "ignored since 0.39.0 (every agent starts at once); kept so an older config loads"),
     Key("activate", "daemon", "which plugin updates are activated in running agents"),
+    Key("features.input_guard", "daemon", "whether a prompt waits while the input box holds unsent text or a dialog"),
     Key("context.state_dir", "daemon", "where the compact daemon reads agents' context records"),
     Key("project.agents", "daemon", NAMES),
     Key("hq.agent_name", "daemon", NAMES),

@@ -1332,3 +1332,24 @@ def test_doctor_warns_about_a_dead_light_slot_holder(env, capsys, tmp_path):
     env.config(f'[lanes]\nlock_dir = "{lock_dir}"\n')
     code, out = env.run(capsys)
     assert "  ! lane_lock: the holder of light slot 0, 'ghost'" in out and "abort --lane light" in out
+
+
+READ_HELP_ANSI = "Options:\n      --format <FORMAT>\n          [possible values: text, ansi]\n"
+READ_HELP_OLD = "Options:\n      --source <SOURCE>\n      --lines <N>\n"
+
+
+def test_doctor_warns_when_herdr_cannot_read_ansi(env, capsys, fake_herdr):
+    fake_herdr.set({"sessions": {}, "read_help": READ_HELP_OLD})
+    _, by = env.json(capsys)
+    row = by["input_guard"]
+    assert row["state"] == "warn" and row["fix"] == "herdr update"
+    assert row["what"] == "herdr cannot read a pane with its colours: prompts are typed without looking at the input box"
+    fake_herdr.set({"sessions": {}, "read_help": READ_HELP_ANSI})
+    _, by = env.json(capsys)
+    assert by["input_guard"]["state"] == "ok" and by["input_guard"]["what"] == "input box checked before every prompt"
+    env.config("[features]\ninput_guard = false\n")
+    _, by = env.json(capsys)
+    assert by["input_guard"]["state"] == "optional"
+    assert by["input_guard"]["what"] == "input box not checked ([features] input_guard = false)"
+    asked = [c["args"] for c in fake_herdr.calls() if c["args"][:2] == ["agent", "read"]]
+    assert asked and set(map(tuple, asked)) == {("agent", "read", "--help")}

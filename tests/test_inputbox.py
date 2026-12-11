@@ -139,3 +139,50 @@ def test_the_command_line_says_the_wake_was_held_and_succeeds(fake_herdr, capsys
     cli.main(["inbox", "send", "s1/bob", "--wake", "--from", "operator", "verdict"])
     out = capsys.readouterr().out
     assert "not woken" in out and "unsent text" in out and "s1/bob" in out
+
+
+def reads(fake_herdr):
+    return [c["args"] for c in fake_herdr.calls() if c["args"][:2] == ["agent", "read"]]
+
+
+def test_input_guard_off_types_over_a_draft(fake_herdr, write_config):
+    write_config("[features]\ninput_guard = false\n")
+    agents(fake_herdr, DRAFT)
+    herdr.prompt("s1", "bob", "hello")
+    assert prompts(fake_herdr) == [["agent", "prompt", "bob", "hello"]]
+    assert reads(fake_herdr) == []
+
+
+def test_input_guard_key_defaults_on_and_rejects_a_non_bool(home, write_config):
+    from herdr_kit import config
+    assert config.FEATURE_DEFAULTS["input_guard"] is True
+    write_config('[features]\ninput_guard = "yes"\n')
+    with pytest.raises(config.ConfigError) as e:
+        config.load()
+    assert "features.input_guard = 'yes': use true or false" in str(e.value)
+    write_config("[features]\ninput_guard = false\n")                   # control: a bool loads
+    assert config.load().feature("input_guard") is False
+
+
+def test_guard_input_raises_before_anything_is_typed(fake_herdr):
+    agents(fake_herdr, DRAFT)
+    with pytest.raises(herdr.InputHeld, match="bob"):
+        herdr.guard_input("s1", "bob")
+    assert prompts(fake_herdr) == []
+    agents(fake_herdr, EMPTY)
+    assert herdr.guard_input("s1", "bob") is None                      # control: an empty box passes
+
+
+def test_a_guarded_prompt_does_not_read_the_screen_again(fake_herdr):
+    agents(fake_herdr, EMPTY)
+    herdr.guard_input("s1", "bob")
+    herdr.prompt("s1", "bob", "hello", guarded=True)
+    assert len(reads(fake_herdr)) == 1
+    assert prompts(fake_herdr) == [["agent", "prompt", "bob", "hello"]]
+
+
+def test_guard_input_is_on_when_the_config_does_not_load(fake_herdr, write_config):
+    write_config("[features\n")
+    agents(fake_herdr, DRAFT)
+    with pytest.raises(herdr.InputHeld):
+        herdr.guard_input("s1", "bob")
