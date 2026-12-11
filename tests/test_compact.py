@@ -2655,6 +2655,41 @@ def test_an_owed_start_prompt_of_a_gone_process_is_dropped(env, change):
     run(cfg, T0)
     assert starts(env) == [] and hooks.owed_starts("s1") == {}
     assert held_logs(env) == []
+    assert dropped(env) == [("reviewer", "another process is in the pane" if change == "process"
+                             else "the agent is gone from the session")]
+
+
+def dropped(env):
+    return [(e["agent"], e["reason"]) for e in env.log() if e["action"] == "start_prompt_dropped"]
+
+
+def test_an_owed_start_prompt_survives_a_listing_without_the_agent_s_name(env):
+    """Herdr lists the pane without its name after a /clear of the daemon (decide gives it back later in the tick):
+    the agent is still there, so its owed start prompt is kept."""
+    from herdr_kit import hooks
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)
+    unnamed = [{"name": None, "pane_id": "w1:p1", "agent": "claude"}]
+    assert list(compact.owed_starts("s1", unnamed)) == ["reviewer"]
+    assert list(hooks.owed_starts("s1")) == ["reviewer"] and dropped(env) == []
+    assert compact.owed_starts("s1", [{"name": "other", "pane_id": "w1:p1", "agent": "claude"}]) == {}
+    assert hooks.owed_starts("s1") == {}                       # another agent in that pane: the reviewer is gone
+    assert dropped(env) == [("reviewer", "the agent is gone from the session")]
+
+
+def test_an_owed_start_prompt_goes_after_a_tick_without_the_agent_s_name(env):
+    from herdr_kit import hooks
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)
+    env.agent("idle", ctx=1000, name=None)                     # the same process, its name not listed for a moment
+    run(cfg, T0)
+    assert starts(env) == [] and list(hooks.owed_starts("s1")) == ["reviewer"]
+    env.agent("idle", ctx=1000)
+    typing(env, "")
+    run(cfg, T0 + 30)
+    assert starts(env) == ["/rk-start"] and dropped(env) == []
 
 
 def test_an_owed_start_prompt_waits_out_a_workspace_list_herdr_did_not_answer(env, monkeypatch):
