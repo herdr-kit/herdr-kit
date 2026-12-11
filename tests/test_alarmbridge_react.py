@@ -249,9 +249,9 @@ def test_a_blocked_escalation_is_retried_not_recorded(tmp_path, monkeypatch, rea
     key = "send failed" if reason.startswith("send") else reason
     for minutes in (120, 125, 130):
         res = w.tick(cfg, NOW + minutes * M)
-        assert {"key": ISSUE_KEY, "reason": key} in res["blocked"]
+        assert {"key": ISSUE_KEY, "reason": key, "what": "escalation", "agent": "agent-a"} in res["blocked"]
     rec = w.rec(ISSUE_KEY)
-    assert rec["escalated"] is None and key in rec["blocked"] and rec["woken"] == [NOW, NOW + 60 * M]
+    assert rec["escalated"] is None and key in rec["blocked"]["escalation"] and rec["woken"] == [NOW, NOW + 60 * M]
     (line,) = w.actions("alarm_escalation_blocked")
     assert (line["key"], line["reason"], line["agent"]) == (ISSUE_KEY, key, "agent-a")
     assert len(to_agent(w, "agent-a")) == 2 and w.actions("alarm_escalated") == []         # no rewake once it is due
@@ -292,7 +292,8 @@ def test_a_blocked_rewake_is_not_recorded(tmp_path, monkeypatch):
     w, cfg = woken(tmp_path, monkeypatch)
     w.present = set()
     res = w.tick(cfg, NOW + 60 * M)
-    assert len(w.sent) == 1 and res["blocked"] == [{"key": ISSUE_KEY, "reason": "nobody running"}]
+    assert len(w.sent) == 1 and res["blocked"] == [{"key": ISSUE_KEY, "reason": "nobody running", "what": "wake",
+                                                   "agent": "agent-a"}]
     assert w.rec(ISSUE_KEY)["woken"] == [NOW] and w.actions("alarm_rewoken") == []
     (line,) = w.actions("alarm_wake_blocked")
     assert line["reason"] == "nobody running"
@@ -475,6 +476,76 @@ def test_pair_is_fixed_only_when_both_members_are(tmp_path, monkeypatch):
     assert "stale" not in fixed
     w.tick(cfg, NOW + 200 * M)
     assert len(w.sent) == 2
+
+
+def test_a_pair_with_its_run_fixed_escalates_for_its_open_issue(tmp_path, monkeypatch):
+    w = rworld(tmp_path, monkeypatch, [issue(7, body=run_url(501))], runs=[wrun(501, NOW - H)])
+    cfg = make_cfg()
+    w.tick(cfg)
+    set_runs(w, wrun(502, NOW + M, NOW + 5 * M, conclusion="success"), wrun(501, NOW - H))
+    w.tick(cfg, NOW + 10 * M)
+    assert w.rec(RUN_KEY)["fixed"] == NOW + 5 * M and w.rec(ISSUE_KEY)["fixed"] is None
+    w.tick(cfg, NOW + 60 * M)
+    res = w.tick(cfg, NOW + 120 * M)                   # the issue stays open: the incident escalates through it
+    assert [(m["to"], m["keys"], m["mode"]) for m in res["sent"]] == [("sess/agent-hq", [ISSUE_KEY], "escalation")]
+    (escalated,) = w.actions("alarm_escalated")
+    assert (escalated["key"], escalated["to"]) == (ISSUE_KEY, "sess/agent-hq")
+    assert w.rec(ISSUE_KEY)["escalated"] == NOW + 120 * M == w.rec(RUN_KEY)["escalated"]
+    assert len(w.sent) == 3 and w.actions("alarm_fixed") == []
+    w.tick(cfg, NOW + 200 * M)
+    assert len(w.sent) == 3
+
+
+def test_a_reaction_after_a_stale_member_is_logged_as_stale(tmp_path, monkeypatch):
+    t0 = NOW - 15 * DAY
+    w = rworld(tmp_path, monkeypatch, [issue(7, age_h=15 * 24 + 1, body=run_url(501))], runs=[wrun(501, t0 - H)])
+    ab.save_state(w.path, {"last_run": 0, "alarms": {}, "baseline": {"acme": {"done": t0 - DAY, "count": 0,
+                                                                                "backlog": 0}}})
+    cfg = make_cfg()
+    w.tick(cfg, t0)
+    w.tick(cfg, NOW)
+    assert w.rec(RUN_KEY)["closed"] == "stale" and w.rec(ISSUE_KEY)["stale_member"] == RUN_KEY
+    w.timelines[7] = [ev("commented", "alice", NOW + M)]
+    touch(w, 7, NOW + M)
+    w.tick(cfg, NOW + 5 * M)
+    (line,) = w.actions("alarm_reacted")
+    assert line["key"] == ISSUE_KEY and line["stale"] is True and "backlog" not in line
+
+
+@pytest.mark.parametrize("reason", ["send failed", "wall"])
+def test_a_blocked_escalation_is_logged_after_a_blocked_rewake_for_the_same_reason(tmp_path, monkeypatch, reason):
+    cfg = walled_cfg() if reason == "wall" else make_cfg()
+    w = rworld(tmp_path, monkeypatch, [issue(7)])
+    w.sessions = {"agent-a": "s1", "agent-hq": "s2"} if reason == "wall" else {}
+    w.tick(cfg)
+    assert len(w.sent) == 1
+    if reason == "wall":
+        w.present = {"agent-hq"}                       # the owner stopped; notify runs behind the wall
+    else:
+        w.answer = lambda to, body, wake: (None, "x")
+    w.tick(cfg, NOW + 60 * M)
+    w.tick(cfg, NOW + 120 * M)
+    w.tick(cfg, NOW + 125 * M)
+    (wake,) = w.actions("alarm_wake_blocked")
+    (esc,) = w.actions("alarm_escalation_blocked")
+    assert (wake["reason"], esc["reason"]) == (reason, reason)
+    rec = w.rec(ISSUE_KEY)
+    assert rec["blocked"] == {"wake": {reason: NOW + 60 * M}, "escalation": {reason: NOW + 120 * M}}
+    assert rec["escalated"] is None and rec["woken"] == [NOW]
+
+
+def test_a_mixed_message_marks_each_rewoken_alarm(tmp_path, monkeypatch):
+    w, cfg = woken(tmp_path, monkeypatch)
+    w.issues.append(issue(8, age_h=-50 / 60))           # opened after the first wake of #7
+    res = w.tick(cfg, NOW + 60 * M)
+    (msg,) = res["sent"]
+    assert msg["mode"] == "new" and sorted(msg["keys"]) == [ISSUE_KEY, "issue:acme/widgets#8"]
+    text = w.sent[1][1]
+    assert text.startswith("[wake:ALARM] 2 alarm(s): ")
+    (seven,) = [x for x in text.splitlines() if ISSUE_KEY + "," in x]
+    (eight,) = [x for x in text.splitlines() if "key issue:acme/widgets#8" in x]
+    assert seven.startswith("- again: acme/widgets #7") and eight.startswith("- acme/widgets #8")
+    assert [e["key"] for e in w.actions("alarm_rewoken")] == [ISSUE_KEY]
 
 
 def test_a_pair_whose_run_went_stale_is_fixed_as_stale(tmp_path, monkeypatch):

@@ -291,12 +291,13 @@ def test_nobody_running_is_blocked_then_delivered(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, [issue(7)], present=())
     cfg = make_cfg()
     res = w.tick(cfg)
-    assert w.sent == [] and res["blocked"] == [{"key": "issue:acme/widgets#7", "reason": "nobody running"}]
+    assert w.sent == [] and res["blocked"] == [{"key": "issue:acme/widgets#7", "reason": "nobody running", "what": "wake",
+                                             "agent": "agent-a"}]
     rec = w.rec("issue:acme/widgets#7")
-    assert rec["woken"] == [] and rec["blocked"] == {"nobody running": NOW}
+    assert rec["woken"] == [] and rec["blocked"] == {"wake": {"nobody running": NOW}}
     w.tick(cfg, NOW + 5 * 60)
     assert len(w.actions("alarm_wake_blocked")) == 1 and w.actions("alarm_wake_blocked")[0]["reason"] == "nobody running"
-    assert w.rec("issue:acme/widgets#7")["blocked"] == {"nobody running": NOW}
+    assert w.rec("issue:acme/widgets#7")["blocked"] == {"wake": {"nobody running": NOW}}
     w.present = {"agent-a"}
     w.tick(cfg, NOW + 10 * 60)
     (to, text, wake), = w.sent
@@ -311,8 +312,8 @@ def test_a_wake_across_the_wall_is_blocked(tmp_path, monkeypatch):
     cfg = walled_cfg()
     assert ab.owner_pools(cfg, "agent-a") == ["p1"] and ab.owner_pools(cfg, "agent-x") == [] and ab.owner_pools(cfg, None) == []
     res = w.tick(cfg)
-    assert w.sent == [] and res["blocked"] == [{"key": "issue:acme/widgets#7", "reason": "wall"}]
-    assert w.rec("issue:acme/widgets#7")["blocked"] == {"wall": NOW}
+    assert w.sent == [] and res["blocked"] == [{"key": "issue:acme/widgets#7", "reason": "wall", "what": "wake", "agent": "agent-a"}]
+    assert w.rec("issue:acme/widgets#7")["blocked"] == {"wake": {"wall": NOW}}
     (line,) = w.actions("alarm_wake_blocked")
     assert line["reason"] == "wall" and line["pool"] == "p1" and line["agent"] == "agent-a"
     w.present.add("agent-a")
@@ -339,7 +340,7 @@ def test_a_failed_send_is_not_recorded(tmp_path, monkeypatch, how):
     cfg = make_cfg()
     res = w.tick(cfg)
     rec = w.rec("issue:acme/widgets#7")
-    assert rec["woken"] == [] and rec["blocked"] == {"send failed": NOW} and res["sent"] == [] and res["failed"]
+    assert rec["woken"] == [] and rec["blocked"] == {"wake": {"send failed": NOW}} and res["sent"] == [] and res["failed"]
     (failed,) = w.actions("alarm_bridge_failed")
     assert failed["step"] == "send" and failed["to"] == "sess/agent-a"
     assert len(w.actions("alarm_wake_blocked")) == 1

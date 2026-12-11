@@ -240,6 +240,7 @@ def test_the_root_gone_re_roots_the_pair(tmp_path, monkeypatch):
     rec = w.rec(ISSUE_KEY)
     assert rec["linked"] is None and rec["woken"] == [NOW] and len(w.actions("alarm_woken")) == 1
     assert rec["escalated"] == NOW + 25 * H                       # escalated in this pass, through the new root
+    assert len(w.sent) == 2 and w.actions("alarm_rewoken") == [] and len(w.actions("alarm_escalated")) == 1
 
 
 def test_group_share_and_mark_fixed(monkeypatch):
@@ -288,6 +289,7 @@ def test_a_red_run_first_seen_after_max_age_wakes_before_it_can_go_stale(tmp_pat
     assert not w.rec(RUN_KEY).get("closed")
     w.tick(cfg, NOW + 14 * DAY + 60)
     assert w.rec(RUN_KEY)["closed"] == "stale" and len(w.actions("alarm_woken")) == 1
+    assert len(w.sent) == 2 and w.actions("alarm_rewoken") == [] and len(w.actions("alarm_escalated")) == 1
 
 
 def test_an_old_reopened_issue_wakes_and_never_goes_stale(tmp_path, monkeypatch):
