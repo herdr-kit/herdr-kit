@@ -629,9 +629,16 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
                 continue
             labels = {w["workspace_id"]: w["label"]
                       for w in herdr.result(s.name, "workspace", "list", check=False).get("workspaces", [])}
-            agents = [ag for ag in herdr.result(s.name, "agent", "list", check=False).get("agents", [])
+            listed = herdr.result(s.name, "agent", "list", check=False).get("agents")
+            agents = [ag for ag in listed or []
                       if providers.acts(cfg, ag.get("agent"), "compact") and ag.get("pane_id")]
             dialogs.observe(cfg, s.name, agents, data, now, halted, send)
+            owed = {}
+            if send and watches and not stopped:
+                try:
+                    owed = owed_starts(s.name, listed)
+                except Exception as e:    # noqa: BLE001 - the owed start prompts must never stop the compact tick
+                    log({"at": iso(now), "action": "start_prompt_error", "session": s.name, "error": str(e)[:300]})
             for ag in agents:
 
                 def is_attached(name=s.name):
@@ -654,6 +661,13 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
                         inbox_nudge(cfg, s, ag, row, data[f"{s.name}/{ag['pane_id']}"], is_attached, input_idle, now)
                     except Exception as e:    # noqa: BLE001 - the inbox nudge must never stop the compact tick
                         log({"at": iso(now), "action": "inbox_error", "session": s.name, "agent": row["agent"],
+                             "error": str(e)[:300]})
+                if ag.get("name") in owed and row["action"] not in TYPED:      # after the owed wake, as the hook would
+                    try:
+                        owed_start(cfg, s, ag, data[f"{s.name}/{ag['pane_id']}"], owed[ag["name"]],
+                                   labels.get(ag.get("workspace_id"), ""), now)
+                    except Exception as e:    # noqa: BLE001 - the owed start prompt must never stop the compact tick
+                        log({"at": iso(now), "action": "start_prompt_error", "session": s.name, "agent": row["agent"],
                              "error": str(e)[:300]})
             if getattr(cfg, "rules", None):
                 managed[s.name] = agents
@@ -747,6 +761,48 @@ def owed_wake(cfg, s, ag, e, now):
         input_sent(e)
         log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count, "reason": "held wake"})
     return bool(count)
+
+
+def owed_starts(sname, listed):
+    """The start prompts of `sname` that unsent text in the input box held back (hooks.owed_starts), less those of
+    agents gone from the session's `listed` agents (None: Herdr did not answer, nothing is dropped)."""
+    from . import hooks
+    owed = hooks.owed_starts(sname)
+    if listed is not None:
+        here = {ag.get("name") for ag in listed}
+        for name in [n for n in owed if n not in here]:
+            hooks.forget_start(sname, name)
+            del owed[name]
+    return owed
+
+
+def owed_start(cfg, s, ag, e, owed, project, now):
+    """A start prompt held back by unsent text in the input box goes once the box is empty, by the hook's own rules
+    (hooks.send_start: once per agent process, while the agent is idle or done, never to an agent a handoff starts).
+    Like owed_wake, only the HALT file stops it, not `enabled = false`, `dry_run` or `exclude`, and it waits while a
+    /clear or compact is in flight. Dropped when another process is in the pane (the hook gives that one its own) or
+    the project no longer gives the agent a start prompt. A box still not empty is `input_held`."""
+    from . import hooks
+    name, pane = ag["name"], ag["pane_id"]
+    if not start_prompt_of(cfg, project, name):
+        hooks.forget_start(s.name, name)
+        return
+    proc = hooks.agent_process(s.name, pane)
+    if owed.get("pane") != pane or (proc and proc != owed.get("process")):
+        hooks.forget_start(s.name, name)
+        return
+    if not proc and ag.get("terminal_id") != owed.get("process"):
+        return      # Herdr did not say which process is in the pane: wait
+    if e.get("inflight") or ag.get("agent_status") not in IDLE:
+        return
+    base = {"session": s.name, "pane": pane, "agent": name}
+    result = hooks.send_start(cfg, s.name, pane, ag)
+    if result == "held":
+        input_held(e, base, "start", now)
+    elif result == "sent":
+        input_sent(e)
+        log({"at": iso(now), **base, "action": "start_prompt", "reason": "held start prompt",
+             "text": start_prompt_of(cfg, project, name)})
 
 
 def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):

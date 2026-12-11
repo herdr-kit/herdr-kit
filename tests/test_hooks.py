@@ -67,6 +67,25 @@ def test_start_prompt_waits_while_working_and_skips_agents_without_one(home, wri
     assert prompts(fake_herdr) == [["app-lead", "/lead-start"]]
 
 
+DRAFT = "\n".join(["─" * 40, "❯\xa0half a sente", "─" * 40])
+
+
+def test_a_start_prompt_held_by_a_draft_is_owed(home, write_config, fake_herdr, monkeypatch, capsys):
+    setup(home, write_config, fake_herdr, monkeypatch)
+    set_agent(fake_herdr, screen=DRAFT)
+    fire(monkeypatch, "w1:p1")
+    assert prompts(fake_herdr) == []
+    assert "start prompt not sent to app-lead" in capsys.readouterr().out
+    sent = home / "plugin-state" / "start-prompts.json"
+    assert not sent.exists() or "s1/app-lead" not in json.loads(sent.read_text())
+    owed = hooks.owed_starts("s1")
+    assert list(owed) == ["app-lead"] and owed["app-lead"]["pane"] == "w1:p1" and owed["app-lead"]["process"] == "100"
+    set_agent(fake_herdr, screen="")              # the next idle event sends it and settles the debt
+    fire(monkeypatch, "w1:p1")
+    assert prompts(fake_herdr) == [["app-lead", "/lead-start"]]
+    assert hooks.owed_starts("s1") == {}
+
+
 def test_start_prompts_must_name_an_agent(home, write_config):
     from herdr_kit import config
     write_config(CONFIG.format(path=home).replace('"App-Lead" = "/lead-start"', '"Nobody" = "/x"'))
