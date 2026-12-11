@@ -108,7 +108,8 @@ that agent works on a task it gave: `hk compact hold <agent> --for 30m --reason 
 HQ's release never lifts the agent's own. Past `hard_threshold` only the agent's own hold counts, and
 only for 60 minutes from its first hold in a row: a hold from another pane, or one renewed again and
 again, does not keep a hard compact away for ever. `hk compact halt` (a HALT file) or
-`enabled = false` stops every action; `dry_run = true` only logs. `hk compact install` also installs
+`enabled = false` stops every action; `dry_run = true` only logs. An owed wake or start prompt is not a compact action:
+only the HALT file stops it (see Prompts held by a draft below). `hk compact install` also installs
 a watchdog (launchd agent `….compact.watchdog` / systemd timer, every 10 minutes): `hk compact watchdog`
 reads the heartbeat the daemon writes after every pass and raises one alarm when the daemon is silent
 for 5 minutes or has not acted for 5 minutes (a config error keeps it alive but idle, which launchd's
@@ -121,6 +122,18 @@ checking paths); `hk handoff` refuses to move that project's agent.
 it had under that name, and the terminal is new. A name you remove yourself stays removed, a pane the daemon never saw
 with a name gets none, and after a restart nothing is renamed under `dry_run`, `exclude`, `enabled = false` or a HALT
 file. A refused rename is logged once (`name_restore_failed`) and tried again.
+
+**Prompts held by a draft.** Every prompt the daemon types first reads the pane: unsent text in the input box, the `!`
+shell mode or an open dialog holds it, and the next tick tries again. A held prompt is logged once per draft
+(`input_held`, its reason naming the prompt: `wake`, `start`, `compact`, `clear`, `resume` or `continue`); a draft
+deleted and typed again within 10 minutes is the same draft, and one left for 30 minutes raises one alarm. Two prompts
+are owed rather than compact actions: a `hk inbox send --wake` that found a draft (log `inbox_nudge`, reason `held
+wake`) and a project's start prompt the Herdr hook could not type (log `start_prompt`, reason `held start prompt`).
+They go as soon as the box is empty whatever `enabled = false`, `dry_run` or `exclude` say, since they are the sender's
+wake and the hook's prompt; only a HALT file stops them. They wait a tick after another daemon prompt to the same pane
+and while a /clear or compact is in flight. An owed start prompt also waits until the agent is idle or done, goes once
+per agent process, and is dropped when another process is in the pane or the project no longer gives the agent a start
+prompt. `[features] input_guard = false` turns the check off.
 
 **Agents without a record** (`size_source`, global or per rule): by default (`"record_or_transcript"`)
 an agent without a context record is sized from its own transcript: the input, cache read
