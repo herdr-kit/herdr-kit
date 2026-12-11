@@ -93,3 +93,29 @@ def test_the_changelog_entry_says_rollout_and_rollback():
 def test_only_a_delivered_escalation_ends_the_rewakes():
     assert "Only a delivered escalation ends the rewakes" in flat(section())
     assert "only a delivered escalation ends them" in flat(changelog_entry(public_changelog(), "## 0.71.0"))
+
+
+def test_the_ends_of_a_removed_org_and_of_a_failed_read_are_what_the_code_does():
+    text = flat(section())
+    for needle in ("An organisation taken out of `orgs`", "reason `org removed`", "`would drop <key>: org removed`",
+                   "A failed repository list ends nothing of that organisation in that pass",
+                   "reads no issue as gone", "ends no alarm as `repo gone`",
+                   "run alarms are still read, so they can be fixed, end as `workflow gone` or go stale"):
+        assert needle in text, needle
+    assert "`incomplete_results`) ends nothing of that organisation" not in text
+
+
+def test_the_head_and_the_log_fields_are_what_the_code_writes():
+    text = flat(section())
+    assert "The head names the listed alarm raised first, a backlog one too" in text
+    assert "The head names the first alarm the message lists" not in text
+    assert "every line of the bridge carries `at`, `action` and `pool`" in text
+    assert 'The lines of an organisation or of the whole pass carry `"pool": null`' in text
+    assert "with the step `repos` or `search` (with `org`), `agents`, `pass` or `daemon`" in text
+    assert "a line with a null pool is a person's only" in text
+
+
+def test_the_changelog_names_the_commands_that_print_json():
+    entry = flat(changelog_entry(public_changelog(), "## 0.71.0"))
+    assert "`list`, `report` and `tick` print JSON with `--json`" in entry
+    assert "where it prints a table" not in entry

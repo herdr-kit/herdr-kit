@@ -32,8 +32,8 @@ An alarm on GitHub wakes the agent that owns it: an open alarm issue or a failed
   (24) before it are backlog, woken once with no rewake or escalation and left out of the medians. One `alarm_baseline`
   line per organisation logs the count.
 - Command: `hk alarms list`, `hk alarms report [--days N]` (alarm to reaction and alarm to fix: count, median,
-  maximum, per owner), `hk alarms ack KEY` and `hk alarms tick --dry-run`, each with `--json` where it prints a table.
-  With more than one pool each shows only the alarms of the caller's pools.
+  maximum, per owner), `hk alarms ack KEY` and `hk alarms tick --dry-run`; `list`, `report` and `tick` print JSON with
+  `--json`. With more than one pool each shows only the alarms of the caller's pools.
 - Config: `[alarm_bridge]` with `enabled`, `every_minutes`, `orgs`, `label`, `authors`, `ignore_actors`, `workflows`,
   `rewake_minutes`, `escalate_minutes`, `max_age_days`, `backlog_hours`, `notify`, `skip_repos` and
   `[[alarm_bridge.owner]]` entries (`repo`, optional `workflow`, `agent`); every key is `user` class. State:
