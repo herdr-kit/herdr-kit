@@ -49,7 +49,8 @@ def issue(n, repo="acme/widgets", age_h=1.0, login="github-actions[bot]", title=
 
 class World:
     """A fake gh (keyed on the joined argument list, every call checked by the allowlist), a fake inbox send, a fake
-    agent listing and the log lines."""
+    agent listing and the log lines. `workflows` ({repo: [workflow]}) and `runs` ({(repo, workflow id): [run]}) answer
+    the run source in GitHub's REST shape; `fail_runs` holds the (repo, workflow id) whose run read fails."""
 
     def __init__(self, tmp_path, monkeypatch, issues=(), repos=("widgets", "gadgets"), present=("agent-a", "agent-hq"),
                  state=True):
@@ -59,6 +60,7 @@ class World:
         self.answer = lambda to, body, wake: ({"id": f"m{len(self.sent)}"}, None)
         self.fail_list = False
         self.sessions = {}
+        self.workflows, self.runs, self.fail_runs, self.branches = {}, {}, set(), {}
         monkeypatch.setattr(compact, "log", self.logs.append)
         monkeypatch.setattr(ab, "log", self.logs.append)
         monkeypatch.setattr(rh, "log", self.logs.append)
@@ -75,14 +77,25 @@ class World:
                     "name,isArchived,deleteBranchOnMerge,defaultBranchRef"):
             if self.fail_list:
                 raise rh.GhError("gh repo list: exit 1")
-            return [{"name": r, "isArchived": False, "deleteBranchOnMerge": True, "defaultBranchRef": {"name": "main"}}
-                    for r in self.repos]
+            return [{"name": r, "isArchived": False, "deleteBranchOnMerge": True,
+                     "defaultBranchRef": {"name": self.branches.get(r, "main")}} for r in self.repos]
         q = urllib.parse.quote_plus(f"org:{org} label:agent-alert is:issue is:open")
         m = re.fullmatch(rf"api search/issues\?q={re.escape(q)}&per_page=100&page=(\d+)", line)
         if m:
             page = int(m.group(1))
             rows = self.issues[(page - 1) * 100:page * 100]
             return {"total_count": len(self.issues), "incomplete_results": False, "items": rows}
+        m = re.fullmatch(r"api repos/([\w.-]+/[\w.-]+)/actions/workflows\?per_page=100&page=(\d+)", line)
+        if m:
+            page = int(m.group(2))
+            rows = self.workflows.get(m.group(1), [])
+            return {"total_count": len(rows), "workflows": rows[(page - 1) * 100:page * 100]}
+        m = re.fullmatch(r"api repos/([\w.-]+/[\w.-]+)/actions/workflows/(\d+)/runs\?branch=([\w./-]+)"
+                         r"&exclude_pull_requests=true&per_page=20", line)
+        if m:
+            if (m.group(1), int(m.group(2))) in self.fail_runs:
+                raise rh.GhError("gh api: exit 1")
+            return {"total_count": 0, "workflow_runs": self.runs.get((m.group(1), int(m.group(2))), [])[:20]}
         raise AssertionError(f"unexpected gh call {line}")
 
     def send(self, to, body, wake):
