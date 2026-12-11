@@ -270,6 +270,41 @@ def recent_runs(run, repo, wf_id, branch) -> list[dict]:
     return out
 
 
+def read_timeline(run, repo, number) -> list[dict]:
+    """The events of issue `number` of `repo`, as [{"event", "actor", "at"}] (`actor` normalised by `actor`, from
+    `actor.login`, else `user.login`); an event without a `created_at` (a commit) is left out. Raises GhError on an
+    answer of another shape."""
+    answer = run(["api", f"repos/{repo}/issues/{number}/timeline?per_page={PER_PAGE}", "--paginate"])
+    if not isinstance(answer, list):
+        raise GhError("gh api issues/timeline: unexpected output")
+    out = []
+    try:
+        for e in answer:
+            if not e.get("created_at"):
+                continue
+            who = (e.get("actor") or {}).get("login") or (e.get("user") or {}).get("login")
+            out.append({"event": str(e.get("event") or ""), "actor": actor(who),
+                        "at": repohygiene.parse_ts(e["created_at"])})
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise GhError(f"gh api issues/timeline: unexpected answer ({type(err).__name__}: {err})") from err
+    return out
+
+
+def read_issue(run, repo, number) -> dict:
+    """Issue `number` of `repo` as {"state", "closed_at" (epoch seconds or None), "closed_by" (normalised, "" when
+    unknown), "labels": [name]}. Raises GhError on an answer of another shape."""
+    answer = run(["api", f"repos/{repo}/issues/{number}"])
+    try:
+        if answer["state"] not in ("open", "closed"):
+            raise ValueError(f"state {answer['state']!r}")
+        return {"state": answer["state"],
+                "closed_at": repohygiene.parse_ts(answer["closed_at"]) if answer.get("closed_at") else None,
+                "closed_by": actor((answer.get("closed_by") or {}).get("login")),
+                "labels": [str(x["name"] if isinstance(x, dict) else x) for x in answer.get("labels") or []]}
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise GhError(f"gh api issues: unexpected answer ({type(err).__name__}: {err})") from err
+
+
 # --- owners, pools, recipients ----------------------------------------------------------------------------------------
 
 def owner_for(cfg, repo, workflow, origins):
@@ -317,6 +352,20 @@ def recipient(cfg, rec, found):
             continue
         return f"{session}/{agent.get('name') or name}", None
     return None, ("wall" if walled else "nobody running")
+
+
+def escalation_recipient(cfg, rec, found):
+    """("session/agent", None) for the escalation of `rec`: `notify` only, running, and on a multi-pool config in a
+    session of one of the alarm's pools. Else (None, reason): `no notify`, `notify not running` or `wall`."""
+    name = cfg.alarm_bridge["notify"]
+    if not name:
+        return None, "no notify"
+    if name not in found:
+        return None, "notify not running"
+    session, agent = found[name]
+    if pools_mod.multi(cfg) and pools_mod.pool_of(cfg, session) not in alarm_pools(cfg, rec):
+        return None, "wall"
+    return f"{session}/{agent.get('name') or name}", None
 
 
 def _note(rec, to, found):
@@ -413,11 +462,16 @@ def share(alarms, key, **fields) -> None:
 
 
 def _join(alarms, root, other) -> None:
-    """The incident of `other` becomes part of the incident whose root is `root`, with the root's shared fields."""
+    """The incident of `other` becomes part of the incident whose root is `root`, with the root's shared fields; a
+    reaction or an escalation only `other` had is kept for the whole incident."""
+    kept = {name: alarms[other].get(name) for name in ("reacted", "escalated")
+            if alarms[other].get(name) and not alarms[root].get(name)}
     for k in group(alarms, other):
         alarms[k]["linked"] = root
         for name in SHARED:
             alarms[k][name] = json.loads(json.dumps(alarms[root].get(name)))
+    if kept:
+        share(alarms, root, **kept)
 
 
 def _detach(alarms, key) -> None:
@@ -433,7 +487,8 @@ def _detach(alarms, key) -> None:
 
 def mark_fixed(alarms, key, at, now, how, cfg=None, emit=None) -> None:
     """The member `key` is fixed at `at` (`alarm_member_fixed`); when it was the last open member of its incident, one
-    `alarm_fixed` for the root, `seconds` from the earliest `raised` and never negative."""
+    `alarm_fixed` for the root, `seconds` from the earliest `raised` and never negative, with `backlog: true` when a
+    member is backlog and `stale: true` when a member of the incident ended as stale (its time is no fix time)."""
     emit = emit or log
     rec = alarms[key]
     rec["fixed"] = at
@@ -446,16 +501,22 @@ def mark_fixed(alarms, key, at, now, how, cfg=None, emit=None) -> None:
                  "pool": _pool(cfg, root), "seconds": max(0, at - group_raised(alarms, key)), "how": how}
         if any(alarms[k].get("backlog") for k in members):
             entry["backlog"] = True
+        if any(alarms[k].get("stale_member") for k in members):
+            entry["stale"] = True
         emit(entry)
 
 
 def drop(alarms, key, reason, now, cfg=None, emit=None) -> None:
     """Ends the alarm `key` without a fix: `stale` keeps the record with `closed = "stale"` (`alarm_stale`), any other
     reason (`repo gone`, `workflow gone`, `unlabelled`) removes it (`alarm_dropped`). The rest of its incident goes on
-    under a new root."""
+    under a new root; after a stale member it keeps `stale_member`, so its fix is logged as stale."""
     emit = emit or log
     rec = alarms[key]
     entry = {"at": iso(now), "key": key, "agent": rec.get("owner"), "pool": _pool(cfg, rec)}
+    if reason == "stale":
+        for k in group(alarms, key):
+            if k != key:
+                alarms[k]["stale_member"] = key
     _detach(alarms, key)
     if reason == "stale":
         rec["closed"] = "stale"
@@ -464,6 +525,53 @@ def drop(alarms, key, reason, now, cfg=None, emit=None) -> None:
     else:
         del alarms[key]
         emit({**entry, "action": "alarm_dropped", "reason": reason})
+
+
+REACTION_EVENTS = {"commented", "assigned", "labeled", "cross-referenced", "closed"}
+
+
+def timeline_reaction(events, since, ignore):
+    """(at, event, actor) of the first issue event after `since` that is a reaction: one of REACTION_EVENTS by an actor
+    outside `ignore` (both normalised by `actor`, so both bot shapes match); None when there is none."""
+    ignore = {actor(a) for a in ignore}
+    for e in sorted(events, key=lambda e: e["at"]):
+        who = actor(e["actor"])
+        if e["at"] > since and e["event"] in REACTION_EVENTS and who and who not in ignore:
+            return e["at"], e["event"], who
+    return None
+
+
+def run_reaction(runs, alarm, since, ignore):
+    """(at, how, actor) of the first run, in any status, started after `since` by an actor outside `ignore` that is a
+    rerun of a failed run of `alarm` (`run_attempt` > 1, `how` "rerun") or a `workflow_dispatch` of its workflow (`how`
+    "dispatch"); None when there is none. A push (fix-forward) is no reaction: its success is the fix."""
+    ignore = {actor(a) for a in ignore}
+    failed = set(alarm.get("run_ids") or [alarm.get("run_id")])
+    for r in sorted(runs, key=lambda r: (r["started"], r["id"])):
+        who = actor(r["actor"])
+        if r["started"] <= since or not who or who in ignore:
+            continue
+        if r["id"] in failed and r["attempt"] > 1:
+            return r["started"], "rerun", who
+        if r["event"] == "workflow_dispatch":
+            return r["started"], "dispatch", who
+    return None
+
+
+def mark_reacted(alarms, key, at, how, by, now, cfg=None, emit=None) -> bool:
+    """The incident of `key` reacted at `at` (`how`, `by`): recorded in every member and logged once, as
+    `alarm_reacted` for the root (`seconds` from the earliest `raised`, never negative). False when it had reacted."""
+    if alarms[key].get("reacted"):
+        return False
+    share(alarms, key, reacted={"at": at, "how": how, "by": by})
+    members = group(alarms, key)
+    root = alarms[members[0]]
+    entry = {"at": iso(now), "action": "alarm_reacted", "key": members[0], "agent": root.get("owner"),
+             "pool": _pool(cfg, root), "seconds": max(0, at - group_raised(alarms, key)), "how": how, "by": by}
+    if any(alarms[k].get("backlog") for k in members):
+        entry["backlog"] = True
+    (emit or log)(entry)
+    return True
 
 
 def link(alarms) -> None:
@@ -568,19 +676,38 @@ def _gated(cfg, state, now):
     return isinstance(last, (int, float)) and now - last < cfg.alarm_bridge["every_minutes"] * 60
 
 
-def _due(alarms):
-    """The keys whose first wake is due, one per incident: an incident (a root and its members) that nobody was woken
-    for, without a reaction, not stale, with at least one open member. It is woken through its root while the root is
-    open, else through its first open member (a pair whose run turned green before the wake was delivered still wakes
-    for its open issue); the wake is recorded in every member."""
-    out = []
+def _incidents(alarms):
+    """(root record, the key to wake through, members) of every incident without a reaction that is not stale and has
+    an open member. The key is the root while it is open, else its first open member (a pair whose run turned green
+    still wakes, rewakes and escalates for its open issue); what is delivered is recorded in every member."""
     for key, rec in alarms.items():
-        if rec.get("linked") in alarms or rec.get("woken") or rec.get("reacted") or rec.get("closed"):
+        if rec.get("linked") in alarms or rec.get("reacted") or rec.get("closed"):
             continue
-        members = [k for k in group(alarms, key) if _open(alarms[k])]
-        if members:
-            out.append(members[0])
-    return out
+        members = group(alarms, key)
+        live = [k for k in members if _open(alarms[k])]
+        if live:
+            yield rec, live[0], members
+
+
+def _due(alarms):
+    """The keys whose first wake is due, one per incident (`_incidents`): an incident nobody was woken for."""
+    return [k for rec, k, _ in _incidents(alarms) if not rec.get("woken")]
+
+
+def _later(cfg, alarms, now):
+    """(rewakes, escalations): the keys of the woken incidents (`_incidents`) that are neither escalated nor backlog,
+    whose escalation is due (`escalate_minutes` since the first wake), else whose rewake is due (`rewake_minutes` since
+    the last). An escalated incident is never woken again; one whose escalation is due is not rewoken while it waits."""
+    st = cfg.alarm_bridge
+    again, escalate = [], []
+    for rec, k, members in _incidents(alarms):
+        if not rec.get("woken") or rec.get("escalated") or any(alarms[m].get("backlog") for m in members):
+            continue
+        if now - rec["woken"][0] >= st["escalate_minutes"] * 60:
+            escalate.append(k)
+        elif now - rec["woken"][-1] >= st["rewake_minutes"] * 60:
+            again.append(k)
+    return again, escalate
 
 
 def _org(key):
@@ -630,8 +757,10 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     "failed": [str], "busy": bool}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
     the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). An
     organisation stays in its baseline (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A pass
-    reads the issues, then the runs of the wanted workflows (`discover`, `recent_runs`, `apply_runs`), ends the stale
-    and vanished alarms (`drop`), joins each issue to its run (`link`) and only then wakes. A `dry_run` ignores
+    reads the issues (with the timeline of each whose `updated_at` changed, and the issue itself when it left a complete
+    search: `_read_issues`), then the runs of the wanted workflows (`discover`, `recent_runs`, `run_reaction`,
+    `apply_runs`), ends the stale and vanished alarms (`drop`), joins each issue to its run (`link`) and only then
+    wakes, rewakes and escalates (`_wake`). A `dry_run` ignores
     `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's lines: `sent`
     lists what would go out. A pass that raises still stamps `last_run`, so a failing pass runs once per
     `every_minutes`, not per daemon tick."""
@@ -686,10 +815,78 @@ def _list_repos(run, org, skip):
     return {f"{org}/{r['name']}": str((r.get("defaultBranchRef") or {}).get("name") or "") for r in rows}, whole
 
 
+def _timeline(cfg, alarms, key, events, now, note) -> None:
+    """What the timeline of the open issue alarm `key` adds since it was last read (`seen`): an `ignore_actors` comment
+    is a recurrence, the first reaction after the first wake is its reaction, a close (the issue was reopened since, or
+    the search has not caught up) fixes it, at the first close."""
+    rec = alarms[key]
+    ignore = {actor(a) for a in cfg.alarm_bridge["ignore_actors"]}
+    seen = rec.get("seen") or 0
+    new = [e for e in events if e["at"] > seen]
+    rec["recurrences"] = rec.get("recurrences", 0) + sum(1 for e in new if e["event"] == "commented"
+                                                          and actor(e["actor"]) in ignore)
+    rec["seen"] = max([seen] + [e["at"] for e in events])
+    if rec.get("woken"):
+        hit = timeline_reaction(events, rec["woken"][0], ignore)
+        if hit:
+            mark_reacted(alarms, key, *hit, now, cfg=cfg, emit=note)
+    closes = [e["at"] for e in new if e["event"] == "closed"]
+    if closes:
+        mark_fixed(alarms, key, min(closes), now, "closed", cfg=cfg, emit=note)
+
+
+def _gone(cfg, alarms, run, key, now, note) -> None:
+    """The open issue alarm `key` is missing from a complete search: closed fixes it at `closed_at` (and is its reaction
+    when someone outside `ignore_actors` closed it after the first wake), open with the label keeps it (the search has
+    not caught up), open without it ends it (`unlabelled`). An issue that cannot be read is kept and read again in the
+    next pass."""
+    rec = alarms[key]
+    try:
+        got = read_issue(run, rec["repo"], rec["number"])
+    except GhError as err:
+        note({"at": iso(now), "action": "alarm_bridge_failed", "step": "issue", "key": key, "error": str(err)[:300]})
+        return
+    if got["state"] == "closed":
+        at = got["closed_at"] if got["closed_at"] is not None else now
+        ignore = {actor(a) for a in cfg.alarm_bridge["ignore_actors"]}
+        by = got["closed_by"]
+        if rec.get("woken") and at > rec["woken"][0] and by and by not in ignore:
+            mark_reacted(alarms, key, at, "closed", by, now, cfg=cfg, emit=note)
+        mark_fixed(alarms, key, at, now, "closed", cfg=cfg, emit=note)
+    elif cfg.alarm_bridge["label"].lower() not in {x.lower() for x in got["labels"]}:
+        drop(alarms, key, "unlabelled", now, cfg=cfg, emit=note)
+
+
+def _read_issues(cfg, alarms, run, current, complete, listed, now, note) -> None:
+    """The issue side of one pass, for every open issue alarm: in this pass's search (`current`: {key: row}) with a new
+    `updated_at`, its timeline is read once (`_timeline`; a read that fails is tried again next pass); missing from a
+    complete search of its org (`complete`) while its repository is listed, the issue itself is read (`_gone`). An org
+    whose search failed or came back incomplete closes nothing."""
+    for key in sorted(alarms):
+        rec = alarms.get(key)
+        if rec is None or rec.get("kind") != "issue" or not _open(rec):
+            continue
+        row = current.get(key)
+        if row is not None:
+            if row["updated"] == rec.get("updated"):
+                continue
+            try:
+                events = read_timeline(run, rec["repo"], rec["number"])
+            except GhError as err:
+                note({"at": iso(now), "action": "alarm_bridge_failed", "step": "timeline", "key": key,
+                      "error": str(err)[:300]})
+                continue
+            _timeline(cfg, alarms, key, events, now, note)
+            rec["updated"] = row["updated"]
+        elif _org(key) in complete and rec.get("repo") in listed.get(_org(key), {}):
+            _gone(cfg, alarms, run, key, now, note)
+
+
 def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken):
     """The run source of one pass: the wanted workflows of every listed repository (`repos`: {repo: default branch}),
-    the newest runs of each on the default branch, applied to their alarm. Appends the keys of new records to `taken`;
-    returns the keys of the alarms whose runs could not be read (left as they are)."""
+    the newest runs of each on the default branch: a rerun or a dispatch after the first wake is the open alarm's
+    reaction (`run_reaction`), then they are applied to the alarm (`apply_runs`). Appends the keys of new records to
+    `taken`; returns the keys of the alarms whose runs could not be read (left as they are)."""
     discover(cfg, state, run, repos, now, emit=note)
     known, unread = state["repos"], set()
     for repo in sorted(repos):
@@ -706,6 +903,10 @@ def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
                 unread.add(key)
                 continue
             before = alarms.get(key)
+            if before is not None and _open(before) and before.get("woken") and not before.get("reacted"):
+                hit = run_reaction(runs, before, before["woken"][0], cfg.alarm_bridge["ignore_actors"])
+                if hit:
+                    mark_reacted(alarms, key, *hit, now, cfg=cfg, emit=note)
             apply_runs(cfg, alarms, repo, wf, entry["branch"], runs, now, origins=origins(),
                        since=since.get(repo.split("/", 1)[0]), emit=note)
             if alarms.get(key) is not before:
@@ -739,6 +940,89 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
         del known[repo]
 
 
+def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> None:
+    """The messages of one pass, sent after every read: one per recipient for its first wakes and rewakes together
+    (`again` when it holds only rewakes; recipient re-evaluated each time), and one to `notify` for every due
+    escalation. A wake, rewake or escalation is recorded (in every member of its incident) only when its message is in
+    the mailbox; a blocked one, or one whose send wrote nothing, is marked blocked, logged once per alarm per reason,
+    and tried again in the next pass. `save` runs after each delivered message."""
+    due = _due(alarms)
+    again, escalate = _later(cfg, alarms, now)
+    if not (due or again or escalate):
+        return
+    try:
+        found = (agents or (lambda: idlewatch.running_agents(cfg)))()
+    except Exception as err:     # noqa: BLE001 - nobody is known to run or not: no wake and no blocked mark
+        note({"at": iso(now), "action": "alarm_bridge_failed", "step": "agents",
+              "error": f"{type(err).__name__}: {err}"[:300]})
+        return
+    modes = {**{k: "new" for k in due}, **{k: "again" for k in again}}
+
+    def by_raised(keys):
+        return sorted(keys, key=lambda k: (alarms[k]["raised"], k))
+
+    def blocked(key, reason, action):
+        rec = alarms[key]
+        out["blocked"].append({"key": key, "reason": reason})
+        if reason not in (rec.get("blocked") or {}):
+            share(alarms, key, blocked={**(rec.get("blocked") or {}), reason: now})
+            emit({"at": iso(now), "action": action, "key": key, "agent": rec.get("owner"),
+                  "pool": alarm_pools(cfg, rec)[0], "reason": reason})
+
+    def deliver(to, rows, mode):
+        text, keys = compose(rows, mode, cfg)
+        if dry_run:
+            out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
+            return
+        try:
+            msg, error = send(to, text, True)
+        except Exception as err:     # noqa: BLE001 - nothing was written: tried again in the next pass
+            msg, error = None, f"{type(err).__name__}: {err}"
+        pool = alarm_pools(cfg, alarms[keys[0]])[0] if keys else config_mod.DEFAULT_POOL
+        if msg is None:
+            note({"at": iso(now), "action": "alarm_bridge_failed", "step": "send",
+                  "error": str(error or "no message written")[:300], "to": to, "pool": pool})
+            for k in keys:
+                blocked(k, "send failed", "alarm_escalation_blocked" if mode == "escalation" else "alarm_wake_blocked")
+            return
+        for k in keys:            # in the mailbox: recorded in every member of its incident, never sent again
+            rec = alarms[k]
+            if mode == "escalation":
+                share(alarms, k, escalated=now, blocked={})
+                action = "alarm_escalated"
+            else:
+                share(alarms, k, woken=[*(rec.get("woken") or []), now], to=[*(rec.get("to") or []), to], blocked={})
+                action = "alarm_woken" if modes[k] == "new" else "alarm_rewoken"
+            emit({"at": iso(now), "action": action, "key": k, "agent": rec.get("owner"),
+                  "pool": alarm_pools(cfg, rec)[0], "to": to})
+        if error:                 # the wake itself is the inbox's job now (held mark, owed wake, idle nudge)
+            emit({"at": iso(now), "action": "alarm_bridge_failed", "step": "send", "error": str(error)[:300], "to": to,
+                  "pool": pool, "delivered": "mailbox"})
+        out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
+        save()                    # a crash after this cannot forget a delivered message
+
+    wakes, escalations = {}, {}
+    for key in by_raised(modes):
+        rec = alarms[key]
+        to, why = recipient(cfg, rec, found)
+        if to is None:
+            blocked(key, why, "alarm_wake_blocked")
+            continue
+        wakes.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found)})
+    for key in by_raised(escalate):
+        rec = alarms[key]
+        to, why = escalation_recipient(cfg, rec, found)
+        if to is None:
+            blocked(key, why, "alarm_escalation_blocked")
+            continue
+        escalations.setdefault(to, []).append({**rec, "key": key, "note": f"owner {rec['owner']}" if rec.get("owner")
+                                               else "no owner"})
+    for to in sorted(wakes):
+        deliver(to, wakes[to], "new" if any(modes[r["key"]] == "new" for r in wakes[to]) else "again")
+    for to in sorted(escalations):
+        deliver(to, escalations[to], "escalation")
+
+
 def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     st = cfg.alarm_bridge
     emit = (lambda entry: None) if dry_run else log
@@ -747,7 +1031,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     alarms = state.get("alarms") if isinstance(state.get("alarms"), dict) else {}
     old_skipped = state.get("skipped") if isinstance(state.get("skipped"), dict) else {}
     authors = {actor(a) for a in st["authors"]}
-    skipped, complete_orgs, cache, taken = {}, set(), [], []
+    skipped, complete_orgs, cache, taken, current = {}, set(), [], [], {}
 
     def origins():
         if not cache:
@@ -789,6 +1073,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             if row["repo"] not in names:           # archived, skipped, or not the org's
                 continue
             key = f"issue:{row['repo']}#{row['number']}"
+            current[key] = row
             if actor(row["author"]) not in authors:            # anyone may set a label: only `authors` raise alarms
                 skipped[key] = old_skipped.get(key, now)
                 if key not in old_skipped:
@@ -802,8 +1087,11 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             if rec is not None:
                 _detach(alarms, key)
             alarms[key] = _issue_record(cfg, row, since.get(org), now, origins)     # new, or reopened after a fix
+            if rec is not None:            # what the fixed alarm read of the timeline (its close) is not read again
+                alarms[key]["seen"] = max(alarms[key]["seen"], rec.get("seen") or 0, rec.get("fixed") or 0)
             taken.append(key)
     skipped.update({k: v for k, v in old_skipped.items() if _org(k) not in complete_orgs and k not in skipped})
+    _read_issues(cfg, alarms, run, current, complete_orgs, listed, now, note)
 
     repos = {repo: branch for names in listed.values() for repo, branch in names.items() if branch}
     unread = _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
@@ -825,54 +1113,6 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
         if not dry_run:
             save_state(path, {**state, "last_run": now, "alarms": alarms, "skipped": skipped, "baseline": base})
 
-    def blocked(key, reason, action="alarm_wake_blocked"):
-        rec = alarms[key]
-        out["blocked"].append({"key": key, "reason": reason})
-        if reason not in (rec.get("blocked") or {}):
-            share(alarms, key, blocked={**(rec.get("blocked") or {}), reason: now})
-            emit({"at": iso(now), "action": action, "key": key, "agent": rec.get("owner"),
-                  "pool": alarm_pools(cfg, rec)[0], "reason": reason})
-
-    due = sorted(_due(alarms), key=lambda k: (alarms[k]["raised"], k))
-    groups = {}
-    found = None
-    if due:
-        try:
-            found = (agents or (lambda: idlewatch.running_agents(cfg)))()
-        except Exception as err:     # noqa: BLE001 - nobody is known to run or not: no wake and no blocked mark
-            failed("agents", f"{type(err).__name__}: {err}")
-    if found is not None:
-        for key in due:
-            rec = alarms[key]
-            to, why = recipient(cfg, rec, found)
-            if to is None:
-                blocked(key, why)
-                continue
-            groups.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found)})
-    for to in sorted(groups):
-        text, keys = compose(groups[to], "new", cfg)
-        if dry_run:
-            out["sent"].append({"to": to, "keys": keys, "mode": "new", "text": text})
-            continue
-        try:
-            msg, error = send(to, text, True)
-        except Exception as err:     # noqa: BLE001 - nothing was written: tried again in the next pass
-            msg, error = None, f"{type(err).__name__}: {err}"
-        pool = alarm_pools(cfg, alarms[keys[0]])[0] if keys else config_mod.DEFAULT_POOL
-        if msg is None:
-            failed("send", error or "no message written", to=to, pool=pool)
-            for k in keys:
-                blocked(k, "send failed")
-            continue
-        for k in keys:            # in the mailbox: recorded as woken (in every member of its incident), never sent again
-            rec = alarms[k]
-            share(alarms, k, woken=[*(rec.get("woken") or []), now], to=[*(rec.get("to") or []), to], blocked={})
-            emit({"at": iso(now), "action": "alarm_woken", "key": k, "agent": rec.get("owner"),
-                  "pool": alarm_pools(cfg, rec)[0], "to": to})
-        if error:                 # the wake itself is the inbox's job now (held mark, owed wake, idle nudge)
-            emit({"at": iso(now), "action": "alarm_bridge_failed", "step": "send", "error": str(error)[:300], "to": to,
-                  "pool": pool, "delivered": "mailbox"})
-        out["sent"].append({"to": to, "keys": keys, "mode": "new", "text": text})
-        save()                    # a crash after this cannot forget a delivered wake
+    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save)
     save()
     return out
