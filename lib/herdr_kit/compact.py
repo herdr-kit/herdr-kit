@@ -579,7 +579,8 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
     attached = attached or hooks_attached
     st = cfg.compact
     now = time.time() if now is None else now
-    halted = not st["enabled"] or Path(st["halt_file"]).exists()
+    stopped = Path(st["halt_file"]).exists()       # HALT: the daemon types nothing at all
+    halted = not st["enabled"] or stopped
     try:    # watches keep running while compact is halted: halt stops compact actions, not monitoring
         from . import watch
         if watches:       # `hk compact once --dry-run` must not start real watches
@@ -641,7 +642,14 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
                              index, input_idle)
                 busy = busy or row["action"] == "compact"
                 rows.append(row)
-                if send and watches and not halted:
+                woke = False
+                if send and watches and not stopped:
+                    try:
+                        woke = owed_wake(cfg, s, ag, data[f"{s.name}/{ag['pane_id']}"], now)
+                    except Exception as e:    # noqa: BLE001 - the owed wake must never stop the compact tick
+                        log({"at": iso(now), "action": "inbox_error", "session": s.name, "agent": row["agent"],
+                             "error": str(e)[:300]})
+                if send and watches and not halted and not woke:     # one inbox prompt per tick
                     try:
                         inbox_nudge(cfg, s, ag, row, data[f"{s.name}/{ag['pane_id']}"], is_attached, input_idle, now)
                     except Exception as e:    # noqa: BLE001 - the inbox nudge must never stop the compact tick
@@ -699,41 +707,63 @@ def input_held(e, base, kind, now):
     return f"{kind} held: unsent text in the input box"
 
 
+def input_sent(e):
+    """A daemon prompt went in: the input box was empty, so the next draft is a new one (its own log and alarm)."""
+    e.pop("held", None)
+
+
 INBOX_NUDGE_TRIES = 3          # a failing prompt is tried this often for the same messages, then left to the next turn
 INBOX_NUDGE_RETRY = 120        # seconds before the first retry, doubled at each
+
+
+def owed_wake(cfg, s, ag, e, now):
+    """A wake that found unsent text in the input box (`inbox.held`) is owed: it goes as soon as the box is empty, to
+    a working agent too (as the wake would have), whatever `idle_nudge_minutes` says. The sender chose to wake this
+    agent, and the wake itself checks no compact rule, so neither does this: only the HALT file stops it, not
+    `enabled = false`, `dry_run` or `exclude`. It does not wait for focus either (the wake never did): the empty box
+    is the operator check. It waits while a /clear or compact is in flight. A box still not empty is `input_held`
+    (logged once per draft, one alarm after HELD_ALARM_SECONDS). True when the wake was typed."""
+    from . import inbox
+    name = ag.get("name")
+    if (not name or not inbox.AGENT_RE.fullmatch(name) or ag.get("agent_status") not in (*IDLE, "working")
+            or e.get("inflight")):
+        return False
+    owed = inbox.held(s.name, name, pool=pool_for(cfg, s.name))
+    if not owed:
+        return False
+    base = {"session": s.name, "pane": ag["pane_id"], "agent": name}
+    try:
+        count, error = inbox.nudge(s.name, name, owed, inbox.language())
+    except herdr.InputHeld:
+        input_held(e, base, "wake", now)
+        return False
+    if error:       # not the operator's text: the messages wait like any other from here
+        inbox.release(owed)
+        log({"at": iso(now), **base, "action": "inbox_nudge_failed", "reason": error[:300], "final": True})
+    elif count:
+        input_sent(e)
+        log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count, "reason": "held wake"})
+    return bool(count) and not error
 
 
 def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):
     """An idle agent takes no turn, so a message in its mailbox that warrants one (`msgpolicy.nudges`) would wait for
     good: prompt it with those messages once the oldest has waited `[inbox] idle_nudge_minutes`. Holds back for what
     holds back every other prompt of the daemon: an excluded agent or conversation, a /clear or compact in flight,
-    a focused pane in use (skip_focused), a dry run, and an agent that changed state since the listing. A wake that
-    found unsent text in the input box (`inbox.held`) is owed: it goes as soon as the box is empty, to a working
-    agent too (as the wake would have), whatever `idle_nudge_minutes` says. Unsent text uses up no try."""
+    a focused pane in use (skip_focused), a dry run, and an agent that changed state since the listing. Messages whose
+    wake is owed are owed_wake's. Unsent text in the input box uses up no try."""
     minutes = cfg.inbox["idle_nudge_minutes"]
     name = ag.get("name")
     from . import inbox
     status = ag.get("agent_status")
-    if (not name or not inbox.AGENT_RE.fullmatch(name) or row["action"] != "none" or status not in (*IDLE, "working")
+    if (minutes <= 0 or not name or not inbox.AGENT_RE.fullmatch(name) or row["action"] != "none" or status not in IDLE
             or e.get("inflight") or row["reason"] in ("excluded", NESTED_UNKNOWN)):
         return
     rule = rule_for(cfg.compact, s.name, name)
     if rule["exclude"] or rule["dry_run"]:
         return
     base = {"session": s.name, "pane": ag["pane_id"], "agent": name}
-    owed = inbox.held(s.name, name, pool=pool_for(cfg, s.name))
-    if owed:
-        try:
-            count, error = inbox.nudge(s.name, name, owed, inbox.language())
-        except herdr.InputHeld:
-            return
-        if error:       # not the operator's text: the messages wait like any other from here
-            inbox.release(owed)
-            log({"at": iso(now), **base, "action": "inbox_nudge_failed", "reason": error[:300], "final": True})
-        elif count:
-            log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count, "reason": "held wake"})
-        return
-    if minutes <= 0 or status not in IDLE:
+    if inbox.held(s.name, name, pool=pool_for(cfg, s.name)):
         return
     items = inbox.due(s.name, name, minutes, datetime.fromtimestamp(now, timezone.utc), cfg.msg_policy,
                       pool=pool_for(cfg, s.name))
@@ -762,6 +792,7 @@ def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):
         return
     e.pop("inbox_nudge", None)
     if count:
+        input_sent(e)
         log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count})
 
 
@@ -1091,6 +1122,7 @@ def decide(cfg, s, ag, project, data, now, halted, busy, is_attached, send, inde
                 log({"at": iso(now), "session": s.name, "pane": pane, "agent": name, "action": "resume_failed",
                      "reason": str(err)[:300]})
                 return out(reason=f"resume prompt failed: {err}")
+            input_sent(e)
         f["resume_at"] = now
         log({"at": iso(now), "session": s.name, "pane": pane, "agent": name, "claude_session": sid,
              "ctx_before": f["ctx_before"], "ctx_after": None, "phase": f["phase"], "dry_run": rule["dry_run"],
@@ -1376,6 +1408,7 @@ def continue_after_compact(cfg, s, name, pane, sid, project, e, status, now, hal
         log({**entry, "action": "continue_failed", "reason": str(err)[:300], "text": text})
         alarm(s.name, f"hk compact: continue prompt to {name} after /compact not sent ({err}); the agent waits idle")
         return out(reason=f"continue prompt failed: {err}")
+    input_sent(e)
     log({**entry, "action": "continue", "reason": reason, "text": text})
     return out("continue", "after /compact")
 
@@ -1484,6 +1517,7 @@ def act(s, ag, e, mode, base, now, rule, action, text, reason, row, send, cdir, 
                 mode["compact_at"] = now
             row.update(action="none", reason=f"send failed: {err}")
             return row
+        input_sent(e)
     name = f"would_{action}" if dry else action
     log({"at": iso(now), **base, "action": name, "reason": reason, "text": text})
     if action == "prepare":

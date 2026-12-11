@@ -204,6 +204,48 @@ def test_a_nudge_over_a_draft_puts_the_messages_back_and_says_so(fake_herdr):
     assert [m["body"] for _, m in inbox.held("s1", "bob")] == ["verdict"]
 
 
+def test_a_nudge_over_a_draft_claims_nothing(fake_herdr):
+    from herdr_kit import inbox
+    agents(fake_herdr, DRAFT)
+    wake()
+    [(path, _)] = inbox.held("s1", "bob")
+    before = path.stat()
+    with pytest.raises(herdr.InputHeld):
+        inbox.nudge("s1", "bob", inbox.held("s1", "bob"))
+    after = path.stat()                                 # never moved to read/ and back: the same file, untouched
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert not (path.parent / "read" / path.name).exists()
+    assert prompts(fake_herdr) == []
+
+
+def test_a_put_back_that_fails_is_reported_not_swallowed(fake_herdr, monkeypatch):
+    from herdr_kit import inbox
+    agents(fake_herdr, DRAFT)
+    wake()
+    [(path, _)] = items = inbox.held("s1", "bob")
+    agents(fake_herdr, EMPTY)
+
+    def broken(*a, **kw):
+        def no_rename(*a, **kw):
+            raise OSError("read-only file system")
+        monkeypatch.setattr(inbox.os, "rename", no_rename)        # the claim went; the put-back cannot
+        raise herdr.HerdrError("herdr agent prompt bob timed out")
+    monkeypatch.setattr(herdr, "prompt", broken)
+    count, error = inbox.nudge("s1", "bob", items)
+    assert count == 0 and "timed out" in error
+    assert "left in read/" in error and path.name in error
+    assert (path.parent / "read" / path.name).exists()
+
+
+def test_a_put_back_reports_whether_it_went(home, tmp_path):
+    from herdr_kit import inbox
+    d = tmp_path / "box"
+    (d / "read").mkdir(parents=True)
+    (d / "read" / "1-aa.json").write_text("{}")
+    assert inbox.unclaim(d / "1-aa.json") is True and (d / "1-aa.json").exists()
+    assert inbox.unclaim(d / "2-bb.json") is False
+
+
 def test_the_command_line_says_the_wake_was_held_and_succeeds(fake_herdr, capsys):
     from herdr_kit import cli
     agents(fake_herdr, DRAFT)
