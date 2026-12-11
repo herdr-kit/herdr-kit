@@ -40,16 +40,27 @@ def _cells(line):
     return out
 
 
+def _rules(lines):
+    return [i for i, line in enumerate(lines) if SGR.sub("", line).strip().startswith(RULE)]
+
+
+def _dialog(lines):
+    text = SGR.sub("", "\n".join(lines))
+    return any(mark in text for mark in DIALOG)
+
+
 def state(screen):
     """"empty", "draft" (unsent text, or the shell mode, where a prompt would run as a command), "menu" (a dialog
-    instead of the box) or "unknown" (no Claude Code box: another agent, a shell, a layout this does not know).
-    Dim text is a placeholder or a suggestion, not the operator's."""
+    instead of the box, or below an old one) or "unknown" (no Claude Code box: another agent, a shell, a layout this
+    does not know). Dim text is a placeholder or a suggestion, not the operator's."""
     lines = screen.split("\n")
-    rules = [i for i, line in enumerate(lines) if SGR.sub("", line).strip().startswith(RULE)]
+    rules = _rules(lines)
     for top, bottom in zip(reversed(rules[:-1]), reversed(rules[1:]), strict=True):
         box = [_cells(line) for line in lines[top + 1:bottom]]
         if not box or not box[0] or box[0][0][0] not in (PROMPT, SHELL):
             continue
+        if _dialog(lines[bottom + 1:]):         # the box scrolled up with the transcript, a dialog stands below it
+            return "menu"
         if box[0][0][0] == SHELL:
             return "draft"
         rest = box[0][1:] + [cell for line in box[1:] for cell in line]
@@ -58,5 +69,13 @@ def state(screen):
         if not typed or (placeholder and all(typed)):       # all inverse beside dim text: the cursor on a placeholder
             return "empty"
         return "draft"
-    tail = SGR.sub("", "\n".join(lines[-DIALOG_LINES:]))
-    return "menu" if any(mark in tail for mark in DIALOG) else "unknown"
+    return "menu" if _dialog(lines[-DIALOG_LINES:]) else "unknown"
+
+
+def cut(screen):
+    """Whether the read may start inside a box taller than itself: one rule only, in the last DIALOG_LINES lines,
+    with text above it (the bottom of a long draft). A deeper read shows the whole box."""
+    lines = screen.split("\n")
+    rules = _rules(lines)
+    return (len(rules) == 1 and rules[0] >= len(lines) - DIALOG_LINES
+            and any(SGR.sub("", line).strip() for line in lines[:rules[0]]))
