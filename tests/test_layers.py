@@ -249,6 +249,7 @@ ADDED_KEYS = {("compact", "continue_after_compact"): lambda lang: True,
               ("compact", "restart_min_idle_minutes"): lambda lang: 15,
               ("compact", "providers"): lambda lang: ["claude"],                                 # 0.66.0
               ("features", "migrate_same_profile"): lambda lang: True,                         # 0.66.2
+              ("features", "input_guard"): lambda lang: True,                                  # 0.70.3
               ("restart", "prepare_fresh_template"): lambda lang: i18n.message("restart.prepare_fresh", lang),
               ("restart", "fresh_template"): lambda lang: i18n.message("restart.resume_new", lang),
               ("restart", "fresh_tail_template"): lambda lang: i18n.message("restart.resume_new_tail", lang)}

@@ -162,6 +162,7 @@ table:
 | `activate` | daemon | full | which plugin updates are activated in running agents |
 | `compact` | daemon | full | automatic compact acts on running agents (thresholds, rules, prompts) |
 | `context.state_dir` | daemon | full | where the compact daemon reads agents' context records |
+| `features.input_guard` | daemon | full | whether a prompt waits while the input box holds unsent text or a dialog |
 | `handoff` | daemon | full | handoff prompts act on running agents |
 | `handoff.conversation` | daemon | full | whether a handoff starts new conversations in the target or resumes them |
 | `handoff.start_batch` | daemon | full | ignored since 0.39.0 (every agent starts at once); kept so an older config loads |

@@ -449,7 +449,8 @@ class Config:
 
 
 FEATURE_DEFAULTS = {"hq": False, "notifications": True, "ci_status": "auto", "window_title": True,
-                    "keybindings": True, "auto_update": True, "context": True, "migrate_same_profile": True}
+                    "keybindings": True, "auto_update": True, "context": True, "migrate_same_profile": True,
+                    "input_guard": True}
 # state_dir: where agents' context records are read (docs/context-records.md); a writer is configured to write there.
 CONTEXT_DEFAULTS = {"state_dir": "~/.local/state/herdr-kit/context", "large_tokens": 100_000, "refresh_seconds": 15}
 CONTEXT_TAB = "Context"
@@ -1795,9 +1796,10 @@ def _load(path, check_paths, project_files=True):
     unknown = set(raw.get("features", {})) - set(FEATURE_DEFAULTS)
     if unknown:
         errors.append(f"[features]: unknown key(s) {', '.join(sorted(unknown))}")
-    if not isinstance(features["migrate_same_profile"], bool):
-        errors.append(f"features.migrate_same_profile = {features['migrate_same_profile']!r}: use true or false")
-        features["migrate_same_profile"] = FEATURE_DEFAULTS["migrate_same_profile"]
+    for name in ("migrate_same_profile", "input_guard"):
+        if not isinstance(features[name], bool):
+            errors.append(f"features.{name} = {features[name]!r}: use true or false")
+            features[name] = FEATURE_DEFAULTS[name]
     notifications = {"on": ["blocked", "done"], "terminal": "auto", **raw.get("notifications", {})}
     bad_states = [s for s in notifications["on"] if s not in STATES]
     if bad_states:

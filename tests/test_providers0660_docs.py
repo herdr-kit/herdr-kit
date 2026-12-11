@@ -188,7 +188,8 @@ def test_known_limits_cover_the_cross_wall_table_and_no_new_command():
     assert "`hk profile add --providers`" in flat(entry())                            # the flag is deferred, not added
     # the registry gains no pattern: `compact` is classed as a whole, so the two new keys are the class of their parents
     old_keys = set(json.loads(KEYS_0_64_0.read_text(encoding="utf-8")))
-    assert {k.pattern for k in keys.REGISTRY} - old_keys == {"profile.providers", "features.migrate_same_profile"}   # the second: 0.66.2
+    assert {k.pattern for k in keys.REGISTRY} - old_keys == {"profile.providers", "features.migrate_same_profile",   # the second: 0.66.2
+                                                             "features.input_guard"}                               # 0.70.3
     assert keys.classify("compact.providers") == keys.classify("compact.restart_precheck_required")
     assert keys.classify("compact.rule.providers") == keys.classify("compact.rule.dry_run")
     assert keys.classify("compact.providers")[0] != keys.classify("profile.providers")[0]       # control: classes differ

@@ -30,7 +30,11 @@ No prompt of herdr-kit is typed into text you have not sent. Before typing, it r
 box, the `!` shell mode or an open dialog means nothing is typed (a screen it does not recognise takes the prompt).
 `--wake` then reports "not woken" and succeeds; the message goes with the next prompt typed in that pane, and the daemon
 sends it as soon as the box is empty. Compaction waits the same way and raises one alarm after 30 minutes. A raw
-`herdr agent prompt` is outside herdr-kit and is not checked.
+`herdr agent prompt` is outside herdr-kit and is not checked. `[features] input_guard = false` turns the check off (the
+default is `true`): prompts are then typed without reading the pane, as before 0.70.2. An older release rejects an
+unknown `[features]` key, so install this release on every machine that reads the config before writing the key.
+`hk doctor` shows the check in its `input_guard` row, and warns when Herdr cannot read a pane with its colours
+(`herdr agent read --format ansi`): then prompts are typed without looking at the input box, and `herdr update` fixes it.
 Messages live in `$HERDR_KIT_INBOX_DIR` or `~/.local/state/herdr-kit/inbox/<session>/<agent>/` (for a session of a pool
 other than `default`: `~/.local/state/herdr-kit/pools/<pool>/inbox/<session>/<agent>/`), one JSON file each
 (`id`, `at`, `from`, `pane`, `to`, `wake`, `body`). `send` takes a message only when it fits in one prompt on its

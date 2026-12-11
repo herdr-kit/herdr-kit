@@ -36,6 +36,7 @@ window_title = true       # terminal title "<session> (<claude account>): <works
 keybindings = true        # managed shortcut block in ~/.config/herdr/config.toml
 auto_update = true
 context = true            # "Context" tab in the hq workspace (needs hq = true)
+input_guard = true        # prompts wait while the input box holds unsent text or a dialog
 
 [context]
 # state_dir = "~/.local/state/herdr-kit/context"  # per-conversation records: <claude session id>.json

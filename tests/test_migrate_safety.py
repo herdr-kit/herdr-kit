@@ -565,7 +565,7 @@ def test_the_ghost_row_is_a_read_it_writes_nothing_in_herdr(w, capsys):
     assert rows(out, GHOST)
     assert [c for c in w.fake.calls[before:] if c[1][:2] not in {("session", "list"), ("agent", "list"), ("pane", "list"),
                                                                   ("workspace", "list"), ("tab", "list"),
-                                                                  ("pane", "process-info")}] == []
+                                                                  ("pane", "process-info"), ("agent", "read")}] == []
 
 
 def test_a_ledger_that_cannot_be_read_is_a_warning_naming_the_file_and_the_way_out(w, capsys):
