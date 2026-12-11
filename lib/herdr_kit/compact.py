@@ -643,13 +643,13 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
                 busy = busy or row["action"] == "compact"
                 rows.append(row)
                 woke = False
-                if send and watches and not stopped:
+                if send and watches and not stopped and row["action"] not in TYPED:     # one prompt per tick
                     try:
                         woke = owed_wake(cfg, s, ag, data[f"{s.name}/{ag['pane_id']}"], now)
                     except Exception as e:    # noqa: BLE001 - the owed wake must never stop the compact tick
                         log({"at": iso(now), "action": "inbox_error", "session": s.name, "agent": row["agent"],
                              "error": str(e)[:300]})
-                if send and watches and not halted and not woke:     # one inbox prompt per tick
+                if send and watches and not halted and not woke:
                     try:
                         inbox_nudge(cfg, s, ag, row, data[f"{s.name}/{ag['pane_id']}"], is_attached, input_idle, now)
                     except Exception as e:    # noqa: BLE001 - the inbox nudge must never stop the compact tick
@@ -687,6 +687,7 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
     return rows
 
 
+TYPED = ("prepare", "compact", "clear", "resume", "continue")    # row actions for which decide typed a prompt
 HELD_ALARM_SECONDS = 30 * 60    # a draft left this long in a pane that waits for a daemon prompt raises one alarm
 HELD_GAP_SECONDS = 10 * 60      # no held prompt for this long: the next one is a new draft
 
@@ -722,7 +723,8 @@ def owed_wake(cfg, s, ag, e, now):
     agent, and the wake itself checks no compact rule, so neither does this: only the HALT file stops it, not
     `enabled = false`, `dry_run` or `exclude`. It does not wait for focus either (the wake never did): the empty box
     is the operator check. It waits while a /clear or compact is in flight. A box still not empty is `input_held`
-    (logged once per draft, one alarm after HELD_ALARM_SECONDS). True when the wake was typed."""
+    (logged once per draft, one alarm after HELD_ALARM_SECONDS). True when the wake was tried (typed or failed): the
+    tick then types no other inbox prompt into the pane. The tick does not call it after decide typed a prompt."""
     from . import inbox
     name = ag.get("name")
     if (not name or not inbox.AGENT_RE.fullmatch(name) or ag.get("agent_status") not in (*IDLE, "working")
@@ -740,10 +742,11 @@ def owed_wake(cfg, s, ag, e, now):
     if error:       # not the operator's text: the messages wait like any other from here
         inbox.release(owed)
         log({"at": iso(now), **base, "action": "inbox_nudge_failed", "reason": error[:300], "final": True})
-    elif count:
+        return True
+    if count:
         input_sent(e)
         log({"at": iso(now), **base, "action": "inbox_nudge", "messages": count, "reason": "held wake"})
-    return bool(count) and not error
+    return bool(count)
 
 
 def inbox_nudge(cfg, s, ag, row, e, is_attached, input_idle, now):
