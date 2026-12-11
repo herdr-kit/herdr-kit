@@ -140,3 +140,8 @@ def test_every_key_has_a_trust_level():
             "escalate_minutes", "max_age_days", "backlog_hours", "notify", "skip_repos", "owner", "owner.repo",
             "owner.workflow", "owner.agent"))):
         assert f"| `{key}` | user | never |" in table, key
+
+
+def test_workflows_and_skip_repos_are_stored_stripped(home, write_config):
+    ab = load(write_config, home, '[alarm_bridge]\nworkflows = [" Prod Redeploy "]\nskip_repos = ["acme/attic  "]\n').alarm_bridge
+    assert ab["workflows"] == ["Prod Redeploy"] and ab["skip_repos"] == ["acme/attic"]

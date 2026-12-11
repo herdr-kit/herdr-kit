@@ -1530,7 +1530,7 @@ def load_alarm_bridge(raw, errors):
         if key in st:
             v = st[key]
             if isinstance(v, list) and all(isinstance(o, str) and o.strip() for o in v):
-                out[key] = list(v)
+                out[key] = [o.strip() for o in v]          # validated stripped, so stored stripped: " x" would never match
             else:
                 errors.append(f"alarm_bridge.{key}: use a list of {what}")
     items = st.get("owner", [])
