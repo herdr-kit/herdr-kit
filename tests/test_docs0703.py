@@ -53,3 +53,17 @@ def test_the_compact_reference_says_what_holds_back_an_owed_prompt():
     owed = owed[:owed.index("**", len("**Prompts held by a draft.**"))]
     assert "only a HALT file stops them" in owed
     assert "`enabled = false`, `dry_run` or `exclude`" in owed
+
+
+def test_the_compact_reference_names_every_held_prompt_and_when_an_owed_one_waits():
+    from herdr_kit import compact
+    text = flat((ROOT / "docs" / "reference" / "compact.md").read_text(encoding="utf-8"))
+    owed = text[text.index("**Prompts held by a draft.**"):]
+    owed = owed[:owed.index("**", len("**Prompts held by a draft.**"))]
+    for kind in ("wake", "start", *compact.TYPED):            # every kind input_held is logged with
+        assert f"`{kind}`" in owed, kind
+    assert "after another daemon prompt" not in owed           # an owed start goes in the tick of an owed wake
+    assert "a tick after a compact prompt" in owed
+    assert "`start_prompt_dropped`" in owed
+    entry = flat(changelog_entry(CHANGELOG, f"## {VERSION}"))
+    assert "after another daemon prompt" not in entry and "`start_prompt_dropped`" in entry

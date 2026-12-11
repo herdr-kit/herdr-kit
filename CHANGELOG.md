@@ -12,10 +12,11 @@ key, `[features] input_guard`.
 
 - `inbox send --wake` over unsent text: the owed wake is now logged (`input_held`), raises one alarm after 30 minutes
   and goes once the box is empty even with compact `enabled = false`, `dry_run` or `exclude` (it is the sender's wake,
-  not a compact action). Only a HALT file holds it. It waits a tick after another daemon prompt to the same pane.
+  not a compact action). Only a HALT file holds it. It waits a tick after a compact prompt to the same pane.
 - a project's start prompt that found unsent text is no longer dropped: the daemon types it once the box is empty
-  (log `start_prompt`, reason `held start prompt`), under the same switches as the owed wake. It is dropped when another
-  process is in the pane or the project no longer gives the agent a start prompt.
+  (log `start_prompt`, reason `held start prompt`), under the same switches as the owed wake. It is dropped, with a
+  `start_prompt_dropped` log line, when the agent is gone from the session, another process is in the pane or the
+  project no longer gives the agent a start prompt.
 - `hk restart` stops at unsent text (`restart_stopped`) and leaves the agent running; `hk activate reload` skips that
   agent and the reload stays owed; `hk handoff` and `hk migrate` keep their notice until the box is empty, up to
   `--wait-minutes`, then log one `handoff_warning` and raise one alarm: a handoff moves the agent without READY, a
