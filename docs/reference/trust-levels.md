@@ -215,6 +215,24 @@ table:
 | `spawn_policy.risk_effort` | permissions | full | the subagent model policy decides what subagents cost |
 | `spawn_policy.risk_model` | permissions | full | the subagent model policy decides what subagents cost |
 | `spawn_policy.risk_zones` | permissions | full | the subagent model policy decides what subagents cost |
+| `alarm_bridge` | user | never | the daemon wakes the owner of an open alarm issue or a failed deploy run |
+| `alarm_bridge.authors` | user | never | the logins whose labelled issues count as alarms |
+| `alarm_bridge.backlog_hours` | user | never | how old an alarm open at the first pass must be to count as backlog |
+| `alarm_bridge.enabled` | user | never | turns the alarm bridge on |
+| `alarm_bridge.escalate_minutes` | user | never | how long an alarm may stay without a reaction before notify is told |
+| `alarm_bridge.every_minutes` | user | never | how often alarm issues and deploy runs are read |
+| `alarm_bridge.ignore_actors` | user | never | the logins whose comments and actions are not a reaction |
+| `alarm_bridge.label` | user | never | the label that marks an alarm issue |
+| `alarm_bridge.max_age_days` | user | never | how old a run alarm may get before it ends as stale |
+| `alarm_bridge.notify` | user | never | the agent that gets escalations and the alarms of an owner who is not running |
+| `alarm_bridge.orgs` | user | never | the GitHub organisations or users whose alarms are read (empty: those of repo_hygiene) |
+| `alarm_bridge.owner` | user | never | which agent is woken for the alarms of which repositories |
+| `alarm_bridge.owner.agent` | user | never | the agent woken for the alarms of an owner entry |
+| `alarm_bridge.owner.repo` | user | never | the repository pattern of an owner entry |
+| `alarm_bridge.owner.workflow` | user | never | the workflow pattern of an owner entry (none: every workflow) |
+| `alarm_bridge.rewake_minutes` | user | never | how often an alarm without a reaction is woken again |
+| `alarm_bridge.skip_repos` | user | never | repositories whose alarms are not read |
+| `alarm_bridge.workflows` | user | never | the workflows whose failed runs on the default branch are alarms |
 | `dialogs` | user | never | the permission-dialog sensor: reads blocked agents' panes, writes a file, prompts an agent |
 | `dialogs.corpus` | user | never | the file the dialogs are written to |
 | `dialogs.report_to` | user | never | the agent of the same session that gets one line per dialog |
