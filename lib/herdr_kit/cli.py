@@ -1207,20 +1207,23 @@ def cmd_alarms(a):
     res = ab.tick(cfg, dry_run=True)
     sent, hidden_sent = pools_mod.visible(cfg, who, res["sent"], lambda m: pools_mod.pool_of(cfg, m["to"].split("/", 1)[0]))
     blocked, hidden_blocked = pools_mod.visible(cfg, who, res["blocked"], lambda b: pools_of({"owner": b["agent"]}))
+    dropped, hidden_dropped = pools_mod.visible(cfg, who, res["dropped"], lambda d: pools_of({"owner": d["agent"]}))
     failed = res["failed"] if who.kind == "human" or not pools_mod.multi(cfg) else []
     if a.json:
-        print(json.dumps({**res, "sent": sent, "blocked": blocked, "failed": failed,
-                          "hidden": hidden_sent + hidden_blocked}, indent=2))
+        print(json.dumps({**res, "sent": sent, "blocked": blocked, "dropped": dropped, "failed": failed,
+                          "hidden": hidden_sent + hidden_blocked + hidden_dropped}, indent=2))
         return 0
     for msg in sent:
         print(f"would send to {msg['to']}:\n{msg['text']}\n")
     for b in blocked:
         print(f"blocked {b['key']} ({b['what']}): {b['reason']}")
+    for d in dropped:
+        print(f"would drop {d['key']}: {d['reason']}")
     for f in failed:
         print(f"failed: {f}")
     print(f"{len(sent)} message(s) would be sent, {len(blocked)} delivery(ies) blocked, {len(res['failed'])} read(s) "
           "failed (dry run: nothing sent, no state written)")
-    for n, noun in ((hidden_sent, "message"), (hidden_blocked, "alarm")):
+    for n, noun in ((hidden_sent, "message"), (hidden_blocked + hidden_dropped, "alarm")):
         if n:
             print(pools_mod.hidden_line(n, noun))
     return 0

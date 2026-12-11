@@ -358,3 +358,31 @@ def test_an_unknown_caller_is_refused_on_a_multi_pool_config(home, write_config,
     for argv in (["alarms", "list"], ["alarms", "report"], ["alarms", "ack", "issue:acme/widgets#7"]):
         code, out, err = run(argv, capsys)
         assert code == 3
+
+
+def test_tick_dry_run_shows_an_agent_only_its_pools(home, write_config, capsys, monkeypatch):
+    write_config(POOLS.format(home=home))
+    (home / "w").mkdir()
+    w = World(home / "w", monkeypatch, [issue(7), issue(3, repo="acme/gadgets")], state=False)
+    w.fail_list = True
+    monkeypatch.setattr(ab, "runner", lambda: w.run)
+    monkeypatch.setattr(idlewatch, "running_agents", lambda cfg: {"agentaa": ("sess-a", {"name": "agentaa"}),
+                                                                  "agentbb": ("sess-b", {"name": "agentbb"})})
+    as_agent(monkeypatch, "sess-b")
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--json"], capsys)
+    assert code == 0 and json.loads(out)["failed"] == []             # the org's failed read: a person's only
+    w.fail_list = False
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--json"], capsys)
+    doc = json.loads(out)
+    assert [m["to"] for m in doc["sent"]] == ["sess-b/agentbb"] and doc["hidden"] == 1
+    assert "widgets" not in out and "agentaa" not in out and "gadgets#3" in out
+    now = time.time()
+    write_state({"issue:acme/widgets#7": rec("issue:acme/widgets#7", now, owner="agentaa"),
+                 "issue:acme/gadgets#3": rec("issue:acme/gadgets#3", now, owner="agentbb")})
+    write_config(POOLS.format(home=home).replace('orgs = ["acme"]', 'orgs = ["other"]'))
+    code, out, _ = run(["alarms", "tick", "--dry-run"], capsys)      # an org removed: what would end, behind the wall
+    assert code == 0 and "would drop issue:acme/gadgets#3: org removed" in out and "widgets" not in out
+    assert "1 alarm of another pool hidden" in out and len(ab.load_state(ab.state_path())["alarms"]) == 2
+    monkeypatch.delenv("HERDR_ENV")
+    code, out, _ = run(["alarms", "tick", "--dry-run"], capsys)      # positive control: a person sees both
+    assert "would drop issue:acme/widgets#7: org removed" in out and "would drop issue:acme/gadgets#3" in out

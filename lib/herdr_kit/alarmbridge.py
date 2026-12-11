@@ -212,7 +212,7 @@ def search_issues(run, org, label, now=None, quiet=False):
     why = "incomplete_results" if incomplete else ("truncated" if total > read else None)
     if why and not quiet:
         log({"at": iso(time.time() if now is None else now), "action": "alarm_search_incomplete", "org": org, "why": why,
-             "total": total, "read": read})
+             "total": total, "read": read, "pool": None})
     return rows, why is None
 
 
@@ -337,6 +337,12 @@ def owner_pools(cfg, agent):
 def alarm_pools(cfg, rec):
     """The pools an alarm belongs to: its owner's, or `default` for an alarm without an owner or of an unknown one."""
     return owner_pools(cfg, rec.get("owner")) or [config_mod.DEFAULT_POOL]
+
+
+def repo_pool(cfg, repo, workflow, origins):
+    """The pool of a log line about `repo` (and `workflow`, a file name, or None) that is no alarm's: the first pool of
+    the agent an alarm of it would belong to (`owner_for`), `default` without one, as for its alarms."""
+    return alarm_pools(cfg, {"owner": owner_for(cfg, repo, workflow, origins)})[0]
 
 
 def recipient(cfg, rec, found):
@@ -512,8 +518,8 @@ def mark_fixed(alarms, key, at, now, how, cfg=None, emit=None) -> None:
 
 def drop(alarms, key, reason, now, cfg=None, emit=None) -> None:
     """Ends the alarm `key` without a fix: `stale` keeps the record with `closed = "stale"` (`alarm_stale`), any other
-    reason (`repo gone`, `workflow gone`, `unlabelled`) removes it (`alarm_dropped`). The rest of its incident goes on
-    under a new root; after a stale member it keeps `stale_member`, so its fix is logged as stale."""
+    reason (`repo gone`, `workflow gone`, `unlabelled`, `org removed`) removes it (`alarm_dropped`). The rest of its
+    incident goes on under a new root; after a stale member it keeps `stale_member`, so its fix is logged as stale."""
     emit = emit or log
     rec = alarms[key]
     entry = {"at": iso(now), "key": key, "agent": rec.get("owner"), "pool": _pool(cfg, rec)}
@@ -641,11 +647,13 @@ def apply_runs(cfg, alarms, repo, wf, branch, runs, now, origins=None, since=Non
         mark_fixed(alarms, key, newest["updated"], now, "success", cfg=cfg, emit=emit)
 
 
-def discover(cfg, state, run, repos, now, emit=None) -> None:
+def discover(cfg, state, run, repos, now, emit=None, origins=None) -> None:
     """The run sources of this pass's repositories (`repos`: {repo: default branch}), read once per DISCOVER_EVERY into
     `state["repos"][repo]` = {"at", "branch", "workflows": [the wanted ones]}. A read that fails keeps the old entry and
-    is tried again in the next pass; a default branch outside `_BRANCH` leaves the repository out (`workflows` None)."""
+    is tried again in the next pass; a default branch outside `_BRANCH` leaves the repository out (`workflows` None).
+    Its lines carry the pool of the repository's owner (`repo_pool`; `origins()`: `repohygiene.project_origins`)."""
     emit = emit or log
+    origins = origins or (lambda: repohygiene.project_origins(cfg))
     known = state.get("repos") if isinstance(state.get("repos"), dict) else {}
     state["repos"] = known
     for repo in sorted(repos):
@@ -657,13 +665,13 @@ def discover(cfg, state, run, repos, now, emit=None) -> None:
         if not _BRANCH.fullmatch(branch):
             known[repo] = {"at": now, "branch": branch, "workflows": None}
             emit({"at": iso(now), "action": "alarm_bridge_failed", "step": "branch", "repo": repo,
-                  "error": "default branch outside [A-Za-z0-9._/-]"})
+                  "pool": repo_pool(cfg, repo, None, origins()), "error": "default branch outside [A-Za-z0-9._/-]"})
             continue
         try:
             found = list_workflows(run, repo)
         except GhError as err:
             emit({"at": iso(now), "action": "alarm_bridge_failed", "step": "workflows", "repo": repo,
-                  "error": str(err)[:300]})
+                  "pool": repo_pool(cfg, repo, None, origins()), "error": str(err)[:300]})
             if entry is not None:
                 entry["branch"] = branch
             continue
@@ -753,7 +761,8 @@ def tick_background(cfg, now=None):
         try:
             tick(cfg, now)
         except Exception as e:     # noqa: BLE001 - the alarm bridge must never stop the daemon
-            log({"at": iso(time.time()), "action": "alarm_bridge_failed", "step": "pass", "error": str(e)[:300]})
+            log({"at": iso(time.time()), "action": "alarm_bridge_failed", "step": "pass", "error": str(e)[:300],
+                 "pool": None})
 
     _worker[0] = threading.Thread(target=go, name="alarm-bridge", daemon=True)
     _worker[0].start()
@@ -761,18 +770,19 @@ def tick_background(cfg, now=None):
 
 
 def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False):
-    """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason",
-    "what": "wake" or "escalation", "agent": the owner}], "failed": [str], "busy": bool}. It runs when `enabled` and
-    `every_minutes` have passed since the last pass, under the exclusive lock of the state file (`busy` when another
-    pass or an ack holds it: nothing is read or sent). An organisation stays in its baseline (`_baseline`) until a pass
-    reads it whole (`alarm_baseline` logged then). A pass reads the issues (with the timeline of each whose
-    `updated_at` changed, and the issue itself when it left a complete search: `_read_issues`), then the runs of the
-    wanted workflows (`discover`, `recent_runs`, `run_reaction`, `apply_runs`), ends the stale and vanished alarms
-    (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). A `dry_run`
-    ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's lines:
-    `sent` lists what would go out. A pass that raises still stamps `last_run`, so a failing pass runs once per
-    `every_minutes`, not per daemon tick."""
-    out = {"sent": [], "blocked": [], "failed": [], "busy": False}
+    """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason", "what":
+    "wake" or "escalation", "agent": the owner}], "dropped": [{"key", "reason": "org removed", "agent": the owner}],
+    "failed": [str], "busy": bool}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
+    the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). The
+    alarms of an organisation no longer configured end first (`_forget`). An organisation stays in its baseline
+    (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A pass reads the issues (with the timeline
+    of each whose `updated_at` changed, and the issue itself when it left a complete search: `_read_issues`), then the
+    runs of the wanted workflows (`discover`, `recent_runs`, `run_reaction`, `apply_runs`), ends the stale and vanished
+    alarms (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). A
+    `dry_run` ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's
+    lines: `sent` lists what would go out, `dropped` what would end. A pass that raises still stamps `last_run`, so a
+    failing pass runs once per `every_minutes`, not per daemon tick."""
+    out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
         return out
     now = time.time() if now is None else now
@@ -792,6 +802,24 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
         except BaseException:
             save_state(path, {**load_state(path), "last_run": now})      # what the pass saved, and the interval
             raise
+
+
+def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
+    """The records of an organisation no longer in `orgs`: an open one ends (`alarm_dropped`, reason `org removed`, in
+    `out["dropped"]`; no wake, no escalation, no message), an ended one is deleted without a line, and its repositories
+    leave `state["repos"]` (its baseline is not carried over either: `_baseline` keeps only the orgs of `orgs`)."""
+    gone = [k for k in sorted(alarms) if _org(k) not in orgs]
+    for key in gone:
+        rec = alarms.get(key)
+        if rec is not None and _open(rec):
+            out["dropped"].append({"key": key, "reason": "org removed", "agent": rec.get("owner")})
+            drop(alarms, key, "org removed", now, cfg=cfg, emit=note)
+    for key in gone:
+        alarms.pop(key, None)
+    repos = state.get("repos")
+    if isinstance(repos, dict):
+        for repo in [r for r in repos if r.split("/", 1)[0] not in orgs]:
+            del repos[repo]
 
 
 def _baseline(state, orgs):
@@ -852,7 +880,8 @@ def _gone(cfg, alarms, run, key, now, note) -> None:
     try:
         got = read_issue(run, rec["repo"], rec["number"])
     except GhError as err:
-        note({"at": iso(now), "action": "alarm_bridge_failed", "step": "issue", "key": key, "error": str(err)[:300]})
+        note({"at": iso(now), "action": "alarm_bridge_failed", "step": "issue", "key": key, "agent": rec.get("owner"),
+              "pool": _pool(cfg, rec), "error": str(err)[:300]})
         return
     if got["state"] == "closed":
         at = got["closed_at"] if got["closed_at"] is not None else now
@@ -882,7 +911,7 @@ def _read_issues(cfg, alarms, run, current, complete, listed, now, note) -> None
                 events = read_timeline(run, rec["repo"], rec["number"])
             except GhError as err:
                 note({"at": iso(now), "action": "alarm_bridge_failed", "step": "timeline", "key": key,
-                      "error": str(err)[:300]})
+                      "agent": rec.get("owner"), "pool": _pool(cfg, rec), "error": str(err)[:300]})
                 continue
             _timeline(cfg, alarms, key, events, now, note)
             rec["updated"] = row["updated"]
@@ -895,7 +924,7 @@ def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
     the newest runs of each on the default branch: a rerun or a dispatch after the first wake is the open alarm's
     reaction (`run_reaction`), then they are applied to the alarm (`apply_runs`). Appends the keys of new records to
     `taken`; returns the keys of the alarms whose runs could not be read (left as they are)."""
-    discover(cfg, state, run, repos, now, emit=note)
+    discover(cfg, state, run, repos, now, emit=note, origins=origins)
     known, unread = state["repos"], set()
     for repo in sorted(repos):
         entry = known.get(repo) or {}
@@ -907,7 +936,7 @@ def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
                 runs = recent_runs(run, repo, wf["id"], entry["branch"])
             except GhError as err:
                 note({"at": iso(now), "action": "alarm_bridge_failed", "step": "runs", "error": str(err)[:300],
-                      "repo": repo, "workflow": wf["file"]})
+                      "repo": repo, "workflow": wf["file"], "pool": repo_pool(cfg, repo, wf["file"], origins())})
                 unread.add(key)
                 continue
             before = alarms.get(key)
@@ -965,7 +994,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
         found = (agents or (lambda: idlewatch.running_agents(cfg)))()
     except Exception as err:     # noqa: BLE001 - nobody is known to run or not: no wake and no blocked mark
         note({"at": iso(now), "action": "alarm_bridge_failed", "step": "agents",
-              "error": f"{type(err).__name__}: {err}"[:300]})
+              "error": f"{type(err).__name__}: {err}"[:300], "pool": None})
         return
     modes = {**{k: "new" for k in due}, **{k: "again" for k in again}}
     escalated = set()             # the keys whose escalation is in the mailbox (a dry run: would be) in this pass
@@ -1067,6 +1096,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     def failed(step, err, **extra):
         note({"at": iso(now), "action": "alarm_bridge_failed", "step": step, "error": str(err)[:300], **extra})
 
+    _forget(cfg, state, alarms, orgs_of(cfg), now, note, out)
     base = _baseline(state, orgs_of(cfg))
     since = {}                    # org: the start of its baseline, for the orgs in one in this pass
     listed = {}                   # org: {"org/repo": default branch} of a repository list read in this pass
@@ -1078,13 +1108,13 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
         try:
             names, all_repos = _list_repos(run, org, st["skip_repos"])
         except GhError as err:         # nothing of this org is inferred in this pass
-            failed("repos", err, org=org)
+            failed("repos", err, org=org, pool=None)
             continue
         listed[org] = names
         try:
             rows, complete = search_issues(run, org, st["label"], now=now, quiet=dry_run)
         except GhError as err:
-            failed("search", err, org=org)
+            failed("search", err, org=org, pool=None)
             continue
         if complete:
             complete_orgs.add(org)
@@ -1128,7 +1158,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
         if org in complete_orgs:
             base[org]["done"] = now
             emit({"at": iso(now), "action": "alarm_baseline", "org": org, "count": base[org]["count"],
-                  "backlog": base[org]["backlog"]})
+                  "backlog": base[org]["backlog"], "pool": None})
 
     def save():
         if not dry_run:

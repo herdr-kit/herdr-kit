@@ -73,19 +73,21 @@ class World:
         ab.check_read_only(args)
         line = " ".join(args)
         self.calls.append(line)
-        org = "acme"
-        if line == (f"repo list {org} --no-archived --limit {rh.REPO_LIMIT} --json "
-                    "name,isArchived,deleteBranchOnMerge,defaultBranchRef"):
+        m = re.fullmatch(rf"repo list ([\w.-]+) --no-archived --limit {rh.REPO_LIMIT} --json "
+                         "name,isArchived,deleteBranchOnMerge,defaultBranchRef", line)
+        if m:                                       # only `acme` has repositories; any other org is empty
             if self.fail_list:
                 raise rh.GhError("gh repo list: exit 1")
             return [{"name": r, "isArchived": False, "deleteBranchOnMerge": True,
-                     "defaultBranchRef": {"name": self.branches.get(r, "main")}} for r in self.repos]
-        q = urllib.parse.quote_plus(f"org:{org} label:agent-alert is:issue is:open")
-        m = re.fullmatch(rf"api search/issues\?q={re.escape(q)}&per_page=100&page=(\d+)", line)
+                     "defaultBranchRef": {"name": self.branches.get(r, "main")}} for r in self.repos
+                    if m.group(1) == "acme"]
+        q = re.escape(urllib.parse.quote_plus("org:ORG label:agent-alert is:issue is:open")).replace("ORG", r"([\w.-]+)")
+        m = re.fullmatch(rf"api search/issues\?q={q}&per_page=100&page=(\d+)", line)
         if m:
-            page = int(m.group(1))
-            rows = self.issues[(page - 1) * 100:page * 100]
-            return {"total_count": len(self.issues), "incomplete_results": False, "items": rows}
+            page = int(m.group(2))
+            rows = self.issues[(page - 1) * 100:page * 100] if m.group(1) == "acme" else []
+            return {"total_count": len(self.issues) if m.group(1) == "acme" else 0, "incomplete_results": False,
+                    "items": rows}
         m = re.fullmatch(r"api repos/([\w.-]+/[\w.-]+)/actions/workflows\?per_page=100&page=(\d+)", line)
         if m:
             page = int(m.group(2))
@@ -532,7 +534,7 @@ def test_the_daemon_runs_the_bridge_unless_halted():
             break
     else:
         raise AssertionError("no enclosing if")
-    assert any('"alarm_bridge_failed"' in x and '"daemon"' in x for x in lines[at:at + 4])
+    assert any('"alarm_bridge_failed"' in x and '"daemon"' in x and '"pool": None' in x for x in lines[at:at + 4])
 
 
 def test_background_tick_runs_once_at_a_time(monkeypatch):
@@ -568,3 +570,30 @@ def test_background_tick_does_nothing_while_off_or_without_orgs(monkeypatch):
     monkeypatch.setattr(ab, "_worker", [None])
     assert ab.tick_background(make_cfg(enabled=False)) is False
     assert ab.tick_background(make_cfg(orgs=[])) is False
+
+
+def test_an_org_removed_from_the_config_ends_its_alarms_and_its_state(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7), issue(8)])
+    cfg = make_cfg()
+    w.tick(cfg)
+    assert len(w.sent) == 1
+    state = w.state()
+    state["alarms"]["issue:acme/widgets#8"]["fixed"] = NOW          # an ended record of the org goes too, silently
+    ab.save_state(w.path, state)
+    assert set(w.state()["repos"]) == {"acme/widgets", "acme/gadgets"} and "acme" in w.state()["baseline"]
+    gone = make_cfg(orgs=["other"])
+    before, logs = w.path.read_bytes(), len(w.logs)
+    res = w.tick(gone, NOW + 5 * 60, dry_run=True)                  # a dry run says what it would drop, writes nothing
+    assert res["dropped"] == [{"key": "issue:acme/widgets#7", "reason": "org removed", "agent": "agent-a"}]
+    assert w.path.read_bytes() == before and len(w.logs) == logs and len(w.sent) == 1
+    res = w.tick(gone, NOW + 5 * 60)
+    assert res["dropped"] == [{"key": "issue:acme/widgets#7", "reason": "org removed", "agent": "agent-a"}]
+    assert [(e["key"], e["reason"], e["agent"], e["pool"]) for e in w.actions("alarm_dropped")] == [
+        ("issue:acme/widgets#7", "org removed", "agent-a", "default")]
+    state = w.state()
+    assert state["alarms"] == {}
+    assert not [r for r in state["repos"] if r.startswith("acme/")] and "acme" not in state["baseline"]
+    for later in (2 * H, 3 * H, 3 * 86400):                          # past the rewake and the escalation: nothing
+        w.tick(gone, NOW + later)
+    assert len(w.sent) == 1 and not w.actions("alarm_escalation_blocked") and not w.actions("alarm_wake_blocked")
+    assert ab.rows(gone, NOW + 3 * 86400, path=w.path) == [] and len(w.actions("alarm_dropped")) == 1

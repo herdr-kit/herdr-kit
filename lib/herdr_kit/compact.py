@@ -693,7 +693,7 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
                 from . import alarmbridge
                 alarmbridge.tick_background(cfg, now)
             except Exception as e:    # noqa: BLE001 - the alarm bridge must never stop the compact tick
-                log({"at": iso(now), "action": "alarm_bridge_failed", "step": "daemon", "error": str(e)[:300]})
+                log({"at": iso(now), "action": "alarm_bridge_failed", "step": "daemon", "error": str(e)[:300], "pool": None})
     if managed and rules_live and now - _rules_guards_at[0] >= 300:
         _rules_guards_at[0] = now
         try:     # sessions on older guards: restarted when idle, told when busy
