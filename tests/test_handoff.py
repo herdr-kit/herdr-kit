@@ -2334,6 +2334,16 @@ def test_notice_held_to_the_deadline_warns_once_and_alarms(env):
     assert [r["agent"] for r in rows("handoff_prepare")] == ["api"]
 
 
+def test_no_notice_is_typed_after_the_deadline(env, monkeypatch):
+    """A poll that ends past the deadline types no held notice: nobody waits for its READY any more."""
+    env.fake.input[("s1", "web")] = [DRAFT, ""]
+    monkeypatch.setattr(handoff.time, "sleep", lambda s: env.clock.__setitem__(0, env.clock[0] + 120))
+    assert env.run() is True                               # no READY: it moves as it is
+    assert [a for _, a, _ in env.fake.typed("s1")] == ["api"]
+    held = [r["reason"] for r in rows("handoff_warning") if r["agent"] == "web"]
+    assert len(held) == 1 and held[0].startswith("notice not sent: unsent text in the input box")
+
+
 def test_a_resend_held_by_a_draft_is_tried_again(env):
     env.resumed.discard("web")
     env.fake.input[("s2", "web")] = [DRAFT, ""]

@@ -920,7 +920,8 @@ def wind_down(cfg, p):
         if (len(done) == len(asked) and not pending) or time.time() >= deadline:
             break
         time.sleep(POLL)
-        notify()
+        if time.time() < deadline:      # past it, nobody waits for a READY: a held notice stays held
+            notify()
     for name, (a, _, _, _, since) in pending.items():       # no READY: a handoff moves it as it is, a migration not
         what = (f"notice not sent: unsent text in the input box for {(time.time() - since) / 60:.0f} min; "
                 + ("it stays" if migrating else "it moves without READY"))
