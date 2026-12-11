@@ -430,3 +430,23 @@ def test_the_header_names_an_alarm_the_message_lists(tmp_path, monkeypatch):
 def test_an_odd_workflow_answer_is_an_error(tmp_path, monkeypatch, bad):
     with pytest.raises(rh.GhError):
         ab.list_workflows(lambda args: bad, "acme/widgets")
+
+
+def test_an_undelivered_pair_whose_run_turns_green_wakes_through_its_open_issue(tmp_path, monkeypatch):
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - H)], [issue(7, body=run_url(501))])
+    w.present = set()
+    cfg = make_cfg(notify="")
+    w.tick(cfg)                                                    # nobody running: the pair is blocked, not woken
+    assert w.sent == [] and w.rec(ISSUE_KEY)["linked"] == RUN_KEY and w.rec(RUN_KEY)["woken"] == []
+    set_runs(w, wrun(502, NOW, conclusion="success"), wrun(501, NOW - H))
+    w.tick(cfg, NOW + 15 * 60)                                     # the run is fixed, the issue is still open
+    assert w.rec(RUN_KEY)["fixed"] and w.actions("alarm_fixed") == [] and w.sent == []
+    w.present = {"agent-a"}
+    res = w.tick(cfg, NOW + 20 * 60)
+    (to, text, wake), = w.sent
+    assert to == "sess/agent-a" and res["sent"][0]["keys"] == [ISSUE_KEY]
+    assert "https://github.com/acme/widgets/issues/7" in text and ISSUE_KEY in text
+    assert w.rec(ISSUE_KEY)["woken"] == [NOW + 20 * 60] and w.rec(RUN_KEY)["woken"] == [NOW + 20 * 60]
+    assert [e["key"] for e in w.actions("alarm_woken")] == [ISSUE_KEY]
+    w.tick(cfg, NOW + 25 * 60)
+    assert len(w.sent) == 1

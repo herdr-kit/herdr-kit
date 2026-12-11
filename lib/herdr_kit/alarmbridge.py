@@ -568,10 +568,19 @@ def _gated(cfg, state, now):
     return isinstance(last, (int, float)) and now - last < cfg.alarm_bridge["every_minutes"] * 60
 
 
-def _due(rec):
-    """A first wake is due: never woken, not fixed, not part of another alarm's incident, no reaction, not closed."""
-    return not rec.get("woken") and not rec.get("fixed") and not rec.get("linked") and not rec.get("reacted") \
-        and not rec.get("closed")
+def _due(alarms):
+    """The keys whose first wake is due, one per incident: an incident (a root and its members) that nobody was woken
+    for, without a reaction, not stale, with at least one open member. It is woken through its root while the root is
+    open, else through its first open member (a pair whose run turned green before the wake was delivered still wakes
+    for its open issue); the wake is recorded in every member."""
+    out = []
+    for key, rec in alarms.items():
+        if rec.get("linked") in alarms or rec.get("woken") or rec.get("reacted") or rec.get("closed"):
+            continue
+        members = [k for k in group(alarms, key) if _open(alarms[k])]
+        if members:
+            out.append(members[0])
+    return out
 
 
 def _org(key):
@@ -824,7 +833,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             emit({"at": iso(now), "action": action, "key": key, "agent": rec.get("owner"),
                   "pool": alarm_pools(cfg, rec)[0], "reason": reason})
 
-    due = sorted((k for k, r in alarms.items() if _due(r)), key=lambda k: (alarms[k]["raised"], k))
+    due = sorted(_due(alarms), key=lambda k: (alarms[k]["raised"], k))
     groups = {}
     found = None
     if due:
