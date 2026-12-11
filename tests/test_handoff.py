@@ -43,6 +43,8 @@ class Fake:
         self.raises = {}            # agent: the exception its start raises
         self.long_line = {}         # agent: how many more starts fail with agent_start_input_failed
         self.dirs = {}
+        self.input = {}             # (session, agent): the screens `agent read --format ansi` gives, one per read, the
+        #                             last one repeating; "" (an unrecognised screen: nothing held) without an entry
 
     def add(self, sname, running=True, agents=()):
         s = self.sessions.setdefault(sname, {"running": running, "workspaces": [], "agents": []})
@@ -78,6 +80,9 @@ class Fake:
         if args[:2] == ("session", "stop"):
             self.sessions[args[2]]["running"] = False
             return {}
+        if args[:2] == ("agent", "read") and "ansi" in args:       # herdr.prompt looks at the input box first
+            screens = self.input.get((sname, args[2])) or [""]
+            return screens.pop(0) if len(screens) > 1 else screens[0]
         s = self.sessions.setdefault(sname, {"running": True, "workspaces": [], "agents": []})
         cmd, out = args[:2], {}
         if cmd == ("agent", "list"):
@@ -2291,3 +2296,75 @@ def test_mail_that_reaches_from_during_the_move_goes_on_to_to(env):
     assert env.run() is True
     assert inbox.pending("s1", "web") == []
     assert "late note" in [m["body"] for _, m in inbox.pending("s2", "web")]
+
+
+# --- a draft in the input box holds a prompt back (0.70.3) --------------------------------------------------------
+
+DRAFT = "\n".join(["─" * 40, "❯\xa0half a sente", "─" * 40])
+
+
+def reads(env, sname, agent):
+    """How many times the input box of `agent` in `sname` was looked at."""
+    return sum(1 for s, a in env.fake.calls if s == sname and a[:3] == ("agent", "read", agent) and "ansi" in a)
+
+
+def rows(action):
+    return [x for x in map(json.loads, compact.log_path().read_text().splitlines()) if x["action"] == action]
+
+
+def test_a_notice_held_by_a_draft_is_sent_once_the_box_is_empty(env):
+    env.fake.input[("s1", "web")] = [DRAFT, DRAFT, ""]
+    os.utime(env.state, (env.clock[0] + 60, env.clock[0] + 60))     # written after the notice that went late
+    assert env.run() is True
+    assert [a for _, a, _ in env.fake.typed("s1")].count("web") == 1 and reads(env, "s1", "web") == 3
+    assert [r["agent"] for r in rows("handoff_prepare")] == ["api", "web"]
+    assert [r["agent"] for r in rows("handoff_ready")] == ["api", "web"]
+    warned = [r["reason"] for r in rows("handoff_warning") if r["agent"] == "web"]
+    assert not [w for w in warned if w.startswith("notice not sent") or "not written since the prepare prompt" in w]
+
+
+def test_notice_held_to_the_deadline_warns_once_and_alarms(env):
+    env.fake.input[("s1", "web")] = [DRAFT]
+    assert env.run() is True                               # no READY: it moves as it is
+    assert [a for _, a, _ in env.fake.typed("s1")] == ["api"] and sorted(env.fake.started("s2")) == ["api", "web"]
+    held = [r["reason"] for r in rows("handoff_warning") if r["agent"] == "web"]
+    assert len(held) == 1 and held[0].startswith("notice not sent: unsent text in the input box for 1 min")
+    alarms = [t for s, t in env.alarms if "unsent text" in t]
+    assert len(alarms) == 1 and "web" in alarms[0] and [s for s, t in env.alarms if "unsent text" in t] == ["s1"]
+    assert [r["agent"] for r in rows("handoff_prepare")] == ["api"]
+
+
+def test_a_resend_held_by_a_draft_is_tried_again(env):
+    env.resumed.discard("web")
+    env.fake.input[("s2", "web")] = [DRAFT, ""]
+    assert env.run() is False                              # still no RESUMED from web
+    assert [a for _, a, _ in env.fake.typed("s2")] == ["web"] and reads(env, "s2", "web") == 2
+    assert len(rows("handoff_resend")) == 1
+
+
+def test_a_present_agent_with_a_draft_does_not_break_the_run(env, monkeypatch):
+    real = reconcile.start_agents
+
+    def present(cfg, session, ws_id, proj, dry, only=None, **kw):
+        if only == {"web"}:
+            env.fake.sessions["s2"]["agents"].append({"name": "web", "agent": "claude", "pane_id": "w2:p1",
+                                                      "agent_status": "idle", "agent_session": {"value": "x"}})
+            return {"web": ("present", "w2:p1")}
+        return real(cfg, session, ws_id, proj, dry, only=only, **kw)
+    monkeypatch.setattr(reconcile, "start_agents", present)
+    env.fake.input[("s2", "web")] = [DRAFT, ""]
+    assert env.run() is True
+    assert env.fake.started("s2") == ["api"] and "handoff_failed" not in env.actions()
+    held = [r["reason"] for r in rows("handoff_warning") if r["agent"] == "web" and "unsent text" in r["reason"]]
+    assert len(held) == 1 and held[0].startswith(
+        f"resume prompt held: unsent text in the input box; typed again at {handoff.RESEND_MINUTES} min")
+    assert [a for _, a, _ in env.fake.typed("s2")] == ["web"] and len(rows("handoff_resend")) == 1
+
+
+def test_finish_crashed_names_a_held_prompt(env):
+    crashed(env, {"api": "resumed", "web": "started"}, running=("api", "web"))
+    env.fake.input[("s2", "web")] = [DRAFT]
+    assert handoff.finish_crashed(env.cfg(), "s2") is False
+    assert env.fake.typed("s2") == []
+    text = env.alarms[-1][1]
+    assert "web: resume prompt held: unsent text in the input box" in text and "InputHeld" not in text
