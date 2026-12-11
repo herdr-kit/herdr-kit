@@ -5,6 +5,35 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.70.3
+
+A prompt held back by your unsent text is no longer lost: it goes once the input box is empty. One additive config
+key, `[features] input_guard`.
+
+- `inbox send --wake` over unsent text: the owed wake is now logged (`input_held`), raises one alarm after 30 minutes
+  and goes once the box is empty even with compact `enabled = false`, `dry_run` or `exclude` (it is the sender's wake,
+  not a compact action). Only a HALT file holds it. It waits a tick after another daemon prompt to the same pane.
+- a project's start prompt that found unsent text is no longer dropped: the daemon types it once the box is empty
+  (log `start_prompt`, reason `held start prompt`), under the same switches as the owed wake. It is dropped when another
+  process is in the pane or the project no longer gives the agent a start prompt.
+- `hk restart` stops at unsent text (`restart_stopped`) and leaves the agent running; `hk activate reload` skips that
+  agent and the reload stays owed; `hk handoff` and `hk migrate` keep their notice until the box is empty, up to
+  `--wait-minutes`, then log one `handoff_warning` and raise one alarm: a handoff moves the agent without READY, a
+  migration leaves it where it is. A held resume prompt is typed again 15 minutes after the start, and `hk handoff
+  resume` types the one a crashed run left.
+- input box: a dialog below an older box that scrolled up now holds the prompt, and a draft taller than the screen read
+  is read again deeper. A screen read that fails or times out no longer fails the prompt; it is typed as before.
+- `[features] input_guard` (default `true`): `false` turns the input-box check off, as before 0.70.2. Install this
+  release on every machine that reads the config before writing the key.
+- doctor: an `input_guard` row says whether the input box is checked, and warns when Herdr cannot read a pane with its
+  colours (`herdr update` fixes it).
+- Rollback: remove `input_guard` from `[features]` first (0.70.2 rejects the key), then `hk compact install --release
+  v0.70.2` (an install from archives: `hk compact install --release-file` with the 0.70.2 archive, and its `SHA256SUMS`
+  and `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
+  `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.70.2` (with `HERDR_KIT_DIR`,
+  that folder). The command of an unpacked archive: run `sh <0.70.2 folder>/install.sh --in-place` from a terminal.
+  0.70.2 ignores `start-prompts-held.json`, so a start prompt held at that moment is not typed.
+
 ## 0.70.2
 
 herdr-kit no longer types a prompt into text you have not sent. No config change.
