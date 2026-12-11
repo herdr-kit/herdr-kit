@@ -2657,6 +2657,38 @@ def test_an_owed_start_prompt_of_a_gone_process_is_dropped(env, change):
     assert held_logs(env) == []
 
 
+def test_an_owed_start_prompt_waits_out_a_workspace_list_herdr_did_not_answer(env, monkeypatch):
+    from herdr_kit import herdr, hooks
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)
+    typing(env, "")
+    real = herdr.result
+
+    def no_workspaces(session, *args, **kw):
+        return {} if args[:2] == ("workspace", "list") else real(session, *args, **kw)
+    monkeypatch.setattr(herdr, "result", no_workspaces)
+    run(cfg, T0)
+    assert starts(env) == [] and list(hooks.owed_starts("s1")) == ["reviewer"]      # unknown project: kept
+    monkeypatch.setattr(herdr, "result", real)
+    run(cfg, T0 + 30)
+    assert starts(env) == ["/rk-start"] and hooks.owed_starts("s1") == {}
+
+
+def test_an_owed_start_prompt_recorded_by_terminal_goes_when_the_pgid_is_read(env):
+    from herdr_kit import hooks
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)                                        # the hook could not read the pgid: owed to term-1
+    assert hooks.owed_starts("s1")["reviewer"]["process"] == "term-1"
+    typing(env, "")
+    data = env.fake.state()
+    data["sessions"]["s1"]["agents"][0]["pgid"] = 100          # the same process, now read by its pgid
+    env.fake.set(data)
+    run(cfg, T0)
+    assert starts(env) == ["/rk-start"] and hooks.owed_starts("s1") == {}
+
+
 def test_owed_wake_and_start_prompt_go_once_each(env):
     cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n", project_extra=START)
     env.agent("idle", ctx=1000)

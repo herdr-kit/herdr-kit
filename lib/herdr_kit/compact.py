@@ -781,18 +781,22 @@ def owed_start(cfg, s, ag, e, owed, project, now):
     (hooks.send_start: once per agent process, while the agent is idle or done, never to an agent a handoff starts).
     Like owed_wake, only the HALT file stops it, not `enabled = false`, `dry_run` or `exclude`, and it waits while a
     /clear or compact is in flight. Dropped when another process is in the pane (the hook gives that one its own) or
-    the project no longer gives the agent a start prompt. A box still not empty is `input_held`."""
+    the project no longer gives the agent a start prompt; kept while Herdr does not say the pane's project or process.
+    A box still not empty is `input_held`."""
     from . import hooks
     name, pane = ag["name"], ag["pane_id"]
-    if not start_prompt_of(cfg, project, name):
+    if not project:
+        return      # Herdr did not say which project the pane is in: wait, nothing is dropped
+    if not start_prompt_of(cfg, project, name) or owed.get("pane") != pane:
         hooks.forget_start(s.name, name)
         return
-    proc = hooks.agent_process(s.name, pane)
-    if owed.get("pane") != pane or (proc and proc != owed.get("process")):
-        hooks.forget_start(s.name, name)
-        return
-    if not proc and ag.get("terminal_id") != owed.get("process"):
-        return      # Herdr did not say which process is in the pane: wait
+    if owed.get("process") != ag.get("terminal_id"):    # owed to a pgid, not to the terminal (hook fallback)
+        proc = hooks.agent_process(s.name, pane)
+        if not proc:
+            return  # Herdr did not say which process is in the pane: wait
+        if proc != owed.get("process"):
+            hooks.forget_start(s.name, name)
+            return
     if e.get("inflight") or ag.get("agent_status") not in IDLE:
         return
     base = {"session": s.name, "pane": pane, "agent": name}
