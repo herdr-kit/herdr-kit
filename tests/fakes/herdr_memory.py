@@ -17,7 +17,8 @@ process list and never clears a name):
 - `agent send-keys` is recorded in `Fake.keys` and applied (see above); `agent rename <agent|pane> --clear` takes the
   name off the record (`name` becomes None; the test accessor `Fake.agent(session, name)` still finds it by the old
   name), `agent rename <agent|pane> <name>` sets it; both are recorded in `calls`.
-- `agent read` returns the agent's `screen` (a string, as the real CLI prints; "" when it has none).
+- `agent read` returns the agent's `screen` (a string, as the real CLI prints; "" when it has none); with
+  `--format ansi` (the input-box look of `herdr.prompt`) it returns `Fake.input[agent]` instead, "" by default.
 - `pane list` (with or without `--workspace`) gives every pane its agent's `agent_session`. `Fake.session_survives_exit`
   (default True: the worst case for a move) says whether the pane of an agent that was ended by `/exit` still shows it;
   such a pane has no `agent` key, as a pane with a conversation Herdr would resume on attach.
@@ -65,6 +66,7 @@ class Fake:
         self.dirs = {}
         self.keys = []              # (session, agent, key) of every `agent send-keys`
         self.dialog = {}            # agent: the text `/exit` puts on its screen instead of ending it
+        self.input = {}             # agent: the screen `agent read --format ansi` gives (its input box); "" by default
         self.session_survives_exit = True
         self.clear_removes_session = False      # `agent rename <pane> --clear` drops the pane's `agent_session` too
         self.record_vanishes_on_exit = False    # an ended agent's record leaves `agent list`; its pane keeps the session
@@ -128,7 +130,7 @@ class Fake:
 
     def call(self, sname, *args, check=True, timeout=30):
         if args[:2] == ("agent", "read") and "ansi" in args:
-            return ""      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
+            return self.input.get(args[2], "")      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
         self.calls.append((sname, args))
         if args[:2] == ("session", "list"):
             return {"sessions": [{"name": n, "running": v["running"], "session_dir": self.dirs.get(n, "")}

@@ -470,6 +470,10 @@ def reload(cfg, sessions=None, agents=None, dry_run=False, as_json=False, attach
         else:
             try:
                 ok, detail = reload_one(r["session"], r["agent"])
+            except herdr.InputHeld:     # the operator's draft: nothing typed, the reload is still owed
+                r.update(action="skip", reason="unsent text in the input box")
+                done.append(r)
+                continue
             except herdr.HerdrError as err:
                 ok, detail = False, str(err)[:200]
             r.update(action="reloaded" if ok else "failed", reason=detail)

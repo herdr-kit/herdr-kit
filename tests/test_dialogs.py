@@ -6,6 +6,7 @@ import os
 import stat
 
 import pytest
+from test_inputbox import DRAFT
 
 from herdr_kit import compact, config, dialogs, i18n
 
@@ -296,6 +297,19 @@ def test_a_dialog_is_recorded_redacted_once_and_reported_to_hq_once(env):
     assert "reviewer" in text and "w1:p1" in text and "could not be checked" in text and str(env.path) in text
     assert r["command"][:80] in text and r["command"][:81] not in text
     assert "s3cr3tvalue" not in text
+
+
+def test_a_dialog_report_held_by_a_draft_goes_through_the_mailbox(env):
+    from herdr_kit import inbox
+    cfg = env.config()
+    env.agents(blocked(), {**HQ, "screen": DRAFT})                     # hq's input box holds unsent text
+    run(cfg, T0)
+    run(cfg, T0 + 15)
+    assert env.prompts() == []
+    [(path, msg)] = inbox.pending("s1", "hq")
+    assert msg["from"] == "herdr-kit" and "reviewer" in msg["body"] and "could not be checked" in msg["body"]
+    assert [p for p, _ in inbox.held("s1", "hq")] == [path]            # the wake is owed: it goes once the box is empty
+    assert len(env.records()) == 1
 
 
 def test_the_same_dialog_again_after_it_closed_is_a_new_record(env):

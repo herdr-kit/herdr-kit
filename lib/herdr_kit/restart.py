@@ -529,8 +529,11 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
     try:
         sent = time.time()
         prepare = texts["prepare_fresh_template" if new_conversation else "prepare_template"]
-        herdr.prompt(r["session"], agent, compact.fill(prepare, {**values, "why": why})
-                   + "\n" + i18n.message("crons.list_first", cfg.ui["language"]), timeout=15)
+        try:
+            herdr.prompt(r["session"], agent, compact.fill(prepare, {**values, "why": why})
+                         + "\n" + i18n.message("crons.list_first", cfg.ui["language"]), timeout=15)
+        except herdr.InputHeld:         # the operator's draft is never typed into
+            return stop(r, "unsent text in the input box: nothing typed")
         log(r, "restart_prepare", f"id {ident}; {why}; {mode}; cwd {cwd}; claude {shlex.join(args)}")
         rx = re.compile(rf"READY-FOR-RESTART\s+id={ident}\s+state=(\S+)|(DEFER)-RESTART\s+id={ident}")
         m = wait_for(r["cdir"], r["sid"], rx, sent - 5, READY_MINUTES)
@@ -550,7 +553,10 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
         log(r, "restart_crons", "no CronList after the prepare prompt: session crons not checked" if expected is None
             else f"{len(expected)} session cron(s) in CronList: " + (", ".join(f"{j['id']} {j['cron']}" for j in expected)
                                                                        or "none"))
-        herdr.prompt(r["session"], agent, "/exit", timeout=15)
+        try:
+            herdr.prompt(r["session"], agent, "/exit", timeout=15)
+        except herdr.InputHeld:         # prepared, but no /exit into a draft: the agent keeps running
+            return stop(r, "unsent text in the input box before /exit")
         log(r, "restart_exit", f"id {ident}")
         return relaunch(cfg, r, rule, args, cwd, values, ident, expected, new_conversation)
     finally:
