@@ -2600,6 +2600,93 @@ def test_owed_wake_does_not_wait_for_focus(env):
     assert len(nudges(env)) == 1
 
 
+START = 'start_prompts = { "reviewer" = "/rk-start" }'
+
+
+def owe_start(env, cfg):
+    """The start-prompt hook found a draft in the reviewer's input box: the start prompt is owed to the daemon."""
+    from herdr_kit import hooks
+    typing(env)
+    assert hooks.send_start(cfg, "s1", "w1:p1") == "held"
+
+
+def starts(env):
+    return [p for p in env.prompts() if p == "/rk-start"]
+
+
+def test_the_daemon_sends_an_owed_start_prompt_once_the_box_is_empty(env):
+    from herdr_kit import hooks
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)
+    assert list(hooks.owed_starts("s1")) == ["reviewer"]
+    run(cfg, T0)
+    assert starts(env) == []
+    [held] = held_logs(env)
+    assert held["reason"] == "start: unsent text in the input box" and held["agent"] == "reviewer"
+    typing(env, "")
+    run(cfg, T0 + 30)
+    assert starts(env) == ["/rk-start"] and hooks.owed_starts("s1") == {}
+    sent = json.loads((hooks.plugin_state_dir() / "start-prompts.json").read_text())
+    assert sent["s1/reviewer"]["process"] == "term-1"
+    assert "held" not in entry(env)
+    [log] = [e for e in env.log() if e["action"] == "start_prompt"]
+    assert log["agent"] == "reviewer" and log["text"] == "/rk-start"
+    run(cfg, T0 + 60)
+    assert starts(env) == ["/rk-start"]
+
+
+@pytest.mark.parametrize("change", ["process", "agent"])
+def test_an_owed_start_prompt_of_a_gone_process_is_dropped(env, change):
+    from herdr_kit import hooks
+    def pgid(value):
+        data = env.fake.state()
+        data["sessions"]["s1"]["agents"][0]["pgid"] = value
+        env.fake.set(data)
+    cfg = env.config(project_extra=START)
+    env.agent("idle", ctx=1000)
+    pgid(100)
+    owe_start(env, cfg)
+    typing(env, "")
+    if change == "process":
+        pgid(101)                                              # a new process: the hook gives it its own prompt
+    else:
+        env.agent("idle", ctx=1000, name="someone-else")       # the reviewer is gone from the session
+    run(cfg, T0)
+    assert starts(env) == [] and hooks.owed_starts("s1") == {}
+    assert held_logs(env) == []
+
+
+def test_owed_wake_and_start_prompt_go_once_each(env):
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n", project_extra=START)
+    env.agent("idle", ctx=1000)
+    owe_wake(env)
+    owe_start(env, cfg)
+    typing(env, "")
+    run(cfg, T0)
+    sent = env.prompts()
+    assert len(sent) == 2 and "OPEN-045" in sent[0] and sent[1] == "/rk-start"       # the wake first
+    run(cfg, T0 + 30)
+    assert len(env.prompts()) == 2
+
+
+@pytest.mark.parametrize("keys", [{"enabled": False}, {"dry_run": True}], ids=["disabled", "dry_run"])
+def test_an_owed_start_prompt_goes_with_compact_off_and_waits_out_halt(env, keys):
+    from herdr_kit import hooks
+    cfg = env.config(project_extra=START, **keys)
+    env.agent("idle", ctx=1000)
+    owe_start(env, cfg)
+    typing(env, "")
+    halt = Path(cfg.compact["halt_file"])
+    halt.parent.mkdir(parents=True, exist_ok=True)
+    halt.touch()
+    run(cfg, T0)
+    assert starts(env) == [] and list(hooks.owed_starts("s1")) == ["reviewer"]
+    halt.unlink()
+    run(cfg, T0 + 30)
+    assert starts(env) == ["/rk-start"]
+
+
 def test_a_nudge_held_by_a_draft_uses_up_no_try(env):
     cfg = env.config(extra=NUDGE)
     env.agent("idle", ctx=1000)

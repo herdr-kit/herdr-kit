@@ -271,62 +271,113 @@ def start_prompt():
     cfg, session = managed()
     if session is None:
         return
-    sname = session.name
     data = event()
     pane = data.get("pane_id")
     if not pane:
         return
-    agent = herdr.result(sname, "agent", "get", pane, check=False).get("agent") or {}
+    agent = herdr.result(session.name, "agent", "get", pane, check=False).get("agent") or {}
+    send_start(cfg, session.name, pane, agent, workspace=data.get("workspace_id"), say=print)
+
+
+def send_start(cfg, sname, pane, agent=None, workspace=None, say=None):
+    """Send the project's start prompt to the agent in `pane` (`agent`: its Herdr record, read when not given) once
+    per agent process, only while it is idle or done; `say` prints what happened. "sent"; "done" when this process
+    already had it; "held" when unsent text in the input box held it back (owed: the agent's next idle event or the
+    daemon sends it, see owed_starts); "none" when there is no start prompt to send now."""
+    if agent is None:
+        agent = herdr.result(sname, "agent", "get", pane, check=False).get("agent") or {}
     name = agent.get("name")
     if not name or agent.get("agent_status") not in ("idle", "done"):
-        return
+        return "none"
     if name not in {n for p in cfg.projects if p.start_prompts for n, d in
                     pane_agents(p, max(p.pane_count, len(p.agents))) if p.start_prompts.get(d)}:
         if not any(p.start_prompts for p in cfg.projects):
             cache_hook(f"start-prompt-none-{sname}-{pane.replace(':', '_')}")      # plugin/hook.sh skips this pane
-        return          # no project gives this agent a start prompt: no further Herdr call
-    label = workspace_label(sname, pane, data.get("workspace_id"))
+        return "none"   # no project gives this agent a start prompt: no further Herdr call
+    label = workspace_label(sname, pane, workspace or agent.get("workspace_id"))
     if not label:
-        return          # Herdr did not answer: nothing known about this pane, nothing cached
+        return "none"   # Herdr did not answer: nothing known about this pane, nothing cached
     proj = cfg.project(label)
     if proj is None or not proj.start_prompts:
         cache_hook(f"start-prompt-none-{sname}-{pane.replace(':', '_')}")
-        return
+        return "none"
     names = dict(pane_agents(proj, max(proj.pane_count, len(proj.agents))))
     text = proj.start_prompts.get(names.get(name, ""))
     if not text:
-        return
+        return "none"
     proc = agent_process(sname, pane) or agent.get("terminal_id") or ""
     if not proc:
-        return
+        return "none"
     from . import handoff_progress
     if name in handoff_progress.plan_agents(handoff_progress.load(sname) or {}):
-        return          # a handoff starts it with its own first prompt (2026-10-28)
+        return "none"   # a handoff starts it with its own first prompt (2026-10-28)
     try:
-        if started(sname, name, proc, lambda: herdr.prompt(sname, name, text)):
-            print(f"start prompt -> {name} (process {proc}): {text}")
-    except herdr.InputHeld as err:      # not recorded as started: the agent's next idle event tries again
-        print(f"start prompt not sent to {name}: {err}")
+        if not started(sname, name, proc, lambda: herdr.prompt(sname, name, text), directory=plugin_state_dir(),
+                       pane=pane):
+            return "done"
+    except herdr.InputHeld as err:      # not recorded as started: owed (start-prompts-held.json)
+        if say:
+            say(f"start prompt not sent to {name}: {err}")
+        return "held"
+    if say:
+        say(f"start prompt -> {name} (process {proc}): {text}")
+    return "sent"
 
 
-def started(sname, name, proc, send=None, directory=None):
+def _read(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def started(sname, name, proc, send=None, directory=None, pane=None):
     """Record that the agent process `proc` got its start prompt (after `send()`, when given); False when it already
-    had it."""
+    had it. A send held back by unsent text in the input box (herdr.InputHeld, raised again) leaves the prompt owed
+    to this process in start-prompts-held.json; the start that goes, or the process that already had it, settles it."""
     key, d = f"{sname}/{name}", directory or state_dir()
-    path = d / "start-prompts.json"
+    path, held_path = d / "start-prompts.json", d / "start-prompts-held.json"
     with open(d / "start-prompts.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)    # both events of one start race for the same agent
-        try:
-            sent = json.loads(path.read_text())
-        except (OSError, ValueError):
-            sent = {}
+        sent, owed = _read(path), _read(held_path)
         if sent.get(key, {}).get("process") == proc:
+            if owed.pop(key, None) is not None:
+                held_path.write_text(json.dumps(owed))
             return False
         if send:
-            send()
+            try:
+                send()
+            except herdr.InputHeld:
+                if owed.get(key, {}).get("process") != proc:
+                    owed[key] = {"pane": pane, "process": proc, "at": time.time()}
+                    held_path.write_text(json.dumps(owed))
+                raise
         sent[key] = {"process": proc, "at": time.time()}
         path.write_text(json.dumps(sent))
+        if owed.pop(key, None) is not None:
+            held_path.write_text(json.dumps(owed))
     return True
+
+
+def owed_starts(sname, directory=None):
+    """{agent name: {"pane", "process", "at"}} of the start prompts unsent text in the input box held back in
+    session `sname` (the daemon sends them once the box is empty)."""
+    d = directory or plugin_state_dir()
+    with open(d / "start-prompts.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        owed = _read(d / "start-prompts-held.json")
+    return {k.split("/", 1)[1]: v for k, v in owed.items() if k.startswith(f"{sname}/")}
+
+
+def forget_start(sname, name, directory=None):
+    """Drop an owed start prompt: its process or its agent is gone, or its project no longer gives it one."""
+    d = directory or plugin_state_dir()
+    held_path = d / "start-prompts-held.json"
+    with open(d / "start-prompts.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        owed = _read(held_path)
+        if owed.pop(f"{sname}/{name}", None) is not None:
+            held_path.write_text(json.dumps(owed))
 
 
 def remember_start_prompt(sname, name, pane):
