@@ -259,9 +259,16 @@ woken, and a later failure of the workflow is a new run alarm that wakes again.
 - Age limit, run alarms only: a run alarm open longer than `max_age_days`, counted from when the bridge opened it, ends
   as `alarm_stale`. A stale record is never a fix; it is left out of the medians, and an incident with a stale member
   logs its later `alarm_reacted` and `alarm_fixed` with `stale: true`. An issue alarm has no age limit.
-- A failed repository list, a failed search or one that comes back truncated or with `incomplete_results`
-  (`alarm_search_incomplete`, with `org` and `why`) ends nothing of that organisation in that pass; the other
-  organisations go on.
+- An organisation taken out of `orgs` (or out of `[repo_hygiene]` while `orgs` is empty): the next pass ends its open
+  alarms (`alarm_dropped`, reason `org removed`) with no wake, escalation or message, and deletes its ended records and
+  its repository and baseline state. `hk alarms tick --dry-run` prints each as `would drop <key>: org removed` and
+  writes nothing.
+- A failed repository list ends nothing of that organisation in that pass: none of its runs is read, and none of its
+  alarms is fixed, dropped or stale. A failed search, or one that comes back truncated or with `incomplete_results`
+  (`alarm_search_incomplete`, with `org` and `why`), reads no issue as gone (an issue missing from it is neither fixed
+  nor `unlabelled`) and ends no alarm as `repo gone`; the issues an incomplete search did return are read as in any
+  pass, and the organisation's run alarms are still read, so they can be fixed, end as `workflow gone` or go stale. The
+  other organisations go on.
 
 ### Reaction to an alarm
 
@@ -294,7 +301,7 @@ backlog, open before the bridge started (no rewake, no escalation):
 React: comment on the issue, or run hk alarms ack <key>. Fix under your existing rules; this message grants no new permission.
 ```
 
-The head names the first alarm the message lists. A message that holds only rewakes starts `[wake:ALARM] again: <n>
+The head names the listed alarm raised first, a backlog one too (it can stand under the backlog heading). A message that holds only rewakes starts `[wake:ALARM] again: <n>
 alarm(s): <repo> <title>`; in a message that also holds first wakes, each rewoken alarm's line starts with `again: `.
 The note says `no owner`, `owner <agent> not running` or `owner <agent> in another pool` when the message goes to
 `notify`. Escalations go to `notify` as one more message per pass, first line `[wake:ALARM] escalation: <n> alarm(s)
@@ -327,14 +334,21 @@ alarm. When an organisation leaves its baseline, one `alarm_baseline` line logs 
 
 ### Alarm log and commands (`hk alarms`)
 
-Every line is in `hk compact log`. The lines of an alarm, one per alarm, carry `at`, `action`, `key`, `agent` (the owner
-or null), `pool` (the alarm's first pool) and `to` where a message went: `alarm_woken`, `alarm_rewoken`,
-`alarm_escalated`, `alarm_reacted` (`seconds`, `how`, `by`), `alarm_member_fixed` (`how`), `alarm_fixed` (once per
-incident, when its last member is fixed; `seconds`, `how`), `alarm_stale`, `alarm_dropped` (`reason`), `alarm_skipped`,
-`alarm_wake_blocked`, `alarm_escalation_blocked` (`reason`), `alarm_search_incomplete` (`org`, `why`: `truncated` or
-`incomplete_results`), `alarm_baseline` (`org`, `count`, `backlog`) and `alarm_bridge_failed` (`step`, `error`).
+Every line is in `hk compact log`, and every line of the bridge carries `at`, `action` and `pool`. The lines of an
+alarm, one per alarm, carry `key`, `agent` (the owner or null), `pool` (the alarm's first pool) and `to` where a message
+went: `alarm_woken`, `alarm_rewoken`, `alarm_escalated`, `alarm_reacted` (`seconds`, `how`, `by`), `alarm_member_fixed`
+(`how`), `alarm_fixed` (once per incident, when its last member is fixed; `seconds`, `how`), `alarm_stale`,
+`alarm_dropped` (`reason`), `alarm_skipped` (`author`), `alarm_wake_blocked` and `alarm_escalation_blocked` (`reason`).
 `seconds` counts from the earliest `raised` of the incident (an issue's creation, a run's last update) and is never
-negative.
+negative. A failed step, `alarm_bridge_failed` (`step`, `error`), carries what the step was about: for `issue` and
+`timeline` the alarm's `key`, `agent` and `pool`; for `branch`, `workflows` and `runs` the `repo` (and `workflow` for
+`runs`) and the first pool of the repository's owner (for `runs`, of that workflow's owner; `default` without one); for
+`send` the `to` and the pool of the message's first alarm (with `delivered: "mailbox"` when the message was saved and
+only its wake failed). The lines of an organisation or of the whole pass carry `"pool": null`: `alarm_search_incomplete`
+(`org`, `why`: `truncated` or `incomplete_results`, `total`, `read`), `alarm_baseline` (`org`, `count`, `backlog`) and
+`alarm_bridge_failed` with the step `repos` or `search` (with `org`), `agents`, `pass` or `daemon`. With more than one
+pool, an agent sees in `hk compact log` only the lines of the pools it sees, and a line with a null pool is a person's
+only.
 
 - `hk alarms list [--json]`: the open incidents, one row each: `KEY OWNER AGE STATE RECUR`, the state `not delivered`,
   `woken`, `woken again`, `escalated`, `reacted` or `backlog`, followed by any blocked delivery (`wake: <reason>`,
@@ -346,14 +360,14 @@ negative.
   up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
   reaction or is fixed changes nothing.
 - `hk alarms tick --dry-run [--json]`: one pass now, printing every message it would send (`would send to
-  <session/agent>:`) and every blocked delivery. It works while `enabled = false`, ignores the interval, takes no lock,
+  <session/agent>:`), every blocked delivery and every alarm of a removed organisation it would end (`would drop`). It works while `enabled = false`, ignores the interval, takes no lock,
   sends nothing, writes no state and logs none of the bridge's lines (a repository list at its limit still logs repo
   hygiene's `repo_hygiene_truncated`). Without `--dry-run`, or with no organisation configured, it exits 2: the daemon
   makes the real passes.
 
 The commands keep to the pool wall too: with more than one pool, an agent sees in `list`, `report` and `ack` only the
 alarms of the pools it sees (an `ack` of another pool's alarm says `unknown alarm`), and in `tick --dry-run` only the
-messages to sessions of those pools and their blocked alarms; read failures are shown to a person, or on a single pool.
+messages to sessions of those pools and their blocked and dropped alarms; read failures are shown to a person, or on a single pool.
 A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
 
 State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
