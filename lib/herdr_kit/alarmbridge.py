@@ -24,6 +24,7 @@ import fnmatch
 import json
 import os
 import re
+import statistics
 import threading
 import time
 import urllib.parse
@@ -31,10 +32,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config as config_mod, idlewatch, inbox, pools as pools_mod, repohygiene
-from .compact import iso, log, root
+from .compact import iso, log, log_path, root, ts_of
 from .repohygiene import GhError, _NAME, _REPO_NAME
 
 LOCK_POLL = 0.2         # seconds between two tries of a busy lock
+ACK_WAIT = 30.0         # seconds `hk alarms ack` waits for a running pass to release the state file
 SENDER = "herdr-kit alarm bridge"
 SEARCH_PAGES = 10       # pages of the issue search read per organisation (GitHub serves at most 1000 results)
 PER_PAGE = 100
@@ -1126,3 +1128,156 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     save()
     return out
 
+
+# --- the operator: hk alarms list, report, ack ------------------------------------------------------------------------
+
+def _alarms(path):
+    alarms = load_state(path or state_path()).get("alarms")
+    return {k: r for k, r in alarms.items() if isinstance(r, dict)} if isinstance(alarms, dict) else {}
+
+
+def _state_of(alarms, rec, members):
+    if rec.get("reacted"):
+        return "reacted"
+    if rec.get("escalated"):
+        return "escalated"
+    if not rec.get("woken"):
+        return "not delivered"
+    if any(alarms[k].get("backlog") for k in members):
+        return "backlog"
+    return "woken again" if len(rec["woken"]) > 1 else "woken"
+
+
+def _blocked_of(rec):
+    """["wake: <reason>", "escalation: <reason>"]: the deliveries of an alarm without a reaction that are blocked."""
+    held = rec.get("blocked") if isinstance(rec.get("blocked"), dict) else {}
+    if rec.get("reacted"):
+        return []
+    return [f"{what}: {reason}" for what in ("wake", "escalation")
+            for reason in sorted(held.get(what) if isinstance(held.get(what), dict) else {})]
+
+
+def rows(cfg, now=None, path=None) -> list[dict]:
+    """The open alarms, one row per incident (an incident whose root is fixed shows through its first open member):
+    {"key", "owner", "age_min" (from the earliest `raised`), "state" (`not delivered`, `woken`, `woken again`,
+    `escalated`, `reacted` or `backlog`), "blocked" (`_blocked_of`), "recurrences" (of every member), "url"}. Fixed,
+    stale and linked records have no row of their own."""
+    now = time.time() if now is None else now
+    alarms = _alarms(path)
+    out = []
+    for key, rec in sorted(alarms.items()):
+        if rec.get("linked") in alarms or rec.get("closed") or not isinstance(rec.get("raised"), (int, float)):
+            continue
+        members = [k for k in group(alarms, key) if isinstance(alarms[k].get("raised"), (int, float))]
+        live = [k for k in members if _open(alarms[k])]
+        if not live:
+            continue
+        shown = alarms[live[0]]
+        out.append({"key": live[0], "owner": shown.get("owner"),
+                    "age_min": int(max(0, now - group_raised(alarms, key)) // 60),
+                    "state": _state_of(alarms, rec, members), "blocked": _blocked_of(rec),
+                    "recurrences": sum(int(alarms[k].get("recurrences") or 0) for k in members), "url": shown.get("url")})
+    return out
+
+
+ENDS = {"alarm_stale", "alarm_fixed", "alarm_member_fixed", "alarm_dropped", "alarm_woken"}
+
+
+def _log_lines(path):
+    """The alarm lines of the compact log ({..., "t": epoch}), in log order; a line that does not parse is left out."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for raw in text.splitlines():
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or not str(e.get("action") or "").startswith("alarm_") or not isinstance(e.get("key"), str):
+            continue
+        t = ts_of(e.get("at"))
+        if t is not None:
+            out.append({**e, "t": t})
+    return out
+
+
+def _went_stale(lines, alarms):
+    """The indexes of the `alarm_reacted` lines whose incident ended as stale after the reaction was logged (the line
+    could not say so): the next end line of its key (`ENDS`) is `alarm_stale`, or the key's state record, opened at or
+    before the line, holds `stale_member` (a member of another key went stale)."""
+    out = set()
+    for i, e in enumerate(lines):
+        if e["action"] != "alarm_reacted":
+            continue
+        nxt = next((x for x in lines[i + 1:] if x["key"] == e["key"] and x["action"] in ENDS), None)
+        rec = alarms.get(e["key"]) or {}
+        opened = rec.get("opened") if isinstance(rec.get("opened"), (int, float)) else 0
+        if (nxt is not None and nxt["action"] == "alarm_stale") or (rec.get("stale_member") and e["t"] >= opened):
+            out.add(i)
+    return out
+
+
+def _times(xs):
+    return {"n": len(xs), "median_s": statistics.median(xs) if xs else None, "max_s": max(xs) if xs else None}
+
+
+def _summary(lines, alarms, stale_after):
+    """The report of `lines` ([(index, line)] of one window): medians without `backlog` and `stale` lines."""
+    woken = {e["key"] for _, e in lines if e["action"] == "alarm_woken"}
+
+    def times(action):
+        return _times([e["seconds"] for i, e in lines if e["action"] == action and isinstance(e.get("seconds"), (int, float))
+                       and not e.get("backlog") and not e.get("stale") and i not in stale_after])
+
+    backlog = {e["key"] for _, e in lines if e.get("backlog")} | {k for k in woken if (alarms.get(k) or {}).get("backlog")}
+    return {"alarms": len(woken), "reacted": times("alarm_reacted"), "fixed": times("alarm_fixed"),
+            "escalated": sum(1 for _, e in lines if e["action"] == "alarm_escalated"),
+            "recurrences": sum(int((alarms.get(k) or {}).get("recurrences") or 0) for k in woken),
+            "backlog": len(backlog), "stale": len({e["key"] for _, e in lines if e["action"] == "alarm_stale"})}
+
+
+def report(cfg, days=7, now=None, log=None, who=None, path=None) -> dict:
+    """Alarm to reaction and alarm to fix over the log lines of the last `days` (`log`: the compact log): `alarms` (keys
+    with an `alarm_woken` line), `reacted` and `fixed` ({"n", "median_s", "max_s"}, None when n = 0) without the lines
+    of a `backlog` or `stale` incident (a reaction whose incident went stale later is joined on the later `alarm_stale`
+    line or on the state's `stale_member`), `escalated`, `recurrences` (of the state records of those keys), `backlog`,
+    `stale`, and the same per owner (`owners`, "(no owner)" for none). With `who`, only the lines of the pools it sees
+    count (`pools.visible` on the line's `pool`); `hidden` is the number of alarm keys left out."""
+    now = time.time() if now is None else now
+    lines = _log_lines(log or log_path())
+    alarms = _alarms(path)
+    stale_after = _went_stale(lines, alarms)
+    window = [(i, e) for i, e in enumerate(lines) if now - days * 86400 <= e["t"] <= now]
+    hidden = 0
+    if who is not None:
+        shown, _ = pools_mod.visible(cfg, who, window, lambda ie: ie[1].get("pool"))
+        hidden = len({e["key"] for _, e in window} - {e["key"] for _, e in shown})
+        window = shown
+    owners = {}
+    for i, e in window:
+        owners.setdefault(e.get("agent") or "(no owner)", []).append((i, e))
+    return {**_summary(window, alarms, stale_after), "days": days, "hidden": hidden,
+            "owners": {o: _summary(owners[o], alarms, stale_after) for o in sorted(owners)}}
+
+
+def ack(cfg, key, by, now=None, path=None, wait=ACK_WAIT) -> str:
+    """`hk alarms ack`: the incident of `key` reacted now (`how` "ack", `by`), under the state file's lock, waiting up to
+    `wait` seconds for a running pass. "acked", "already" (it had reacted), "unknown", "fixed" (it has no open member,
+    or ended as stale) or "busy" (the lock stayed taken)."""
+    path = Path(path or state_path())
+    with locked(path, wait) as got:
+        if not got:
+            return "busy"
+        state = load_state(path)
+        alarms = state.get("alarms") if isinstance(state.get("alarms"), dict) else {}
+        if not isinstance(alarms.get(key), dict):
+            return "unknown"
+        if alarms[key].get("closed") or not any(_open(alarms[k]) for k in group(alarms, key)):
+            return "fixed"
+        now = time.time() if now is None else now
+        if not mark_reacted(alarms, key, now, "ack", by, now, cfg=cfg):
+            return "already"
+        save_state(path, {**state, "alarms": alarms})
+        return "acked"

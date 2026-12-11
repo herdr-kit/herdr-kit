@@ -1105,6 +1105,127 @@ def cmd_repo_hygiene(a):
     return 0
 
 
+def _age(minutes):
+    return f"{minutes}m" if minutes < 120 else f"{minutes // 60}h" if minutes < 48 * 60 else f"{minutes // 1440}d"
+
+
+def _span(seconds):
+    if seconds is None:
+        return "-"
+    return f"{seconds:.0f}s" if seconds < 120 else f"{seconds / 60:.0f}m" if seconds < 7200 else f"{seconds / 3600:.1f}h"
+
+
+def _table(head, body):
+    widths = [max(len(str(r[i])) for r in [head, *body]) for i in range(len(head))]
+    return ["  ".join(str(c).ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in [head, *body]]
+
+
+def _alarm_by(who):
+    """Who acknowledges: the calling pane's agent, its session when Herdr does not name it, or `person`."""
+    if who.kind == "human":
+        return "person"
+    from . import inbox
+    here = inbox.whoami(timeout=5)
+    return here[1] if here else (who.session or "agent")
+
+
+def cmd_alarms(a):
+    from . import alarmbridge as ab
+    what = f"hk alarms {a.action}"
+    cfg = load_unwalled(what)
+    who = pools_mod.caller(cfg)
+    why = pools_mod.unknown_refusal(cfg, who, what)
+    if why:
+        refuse(why)
+
+    def pools_of(rec):
+        return ab.alarm_pools(cfg, rec)
+
+    if a.action == "list":
+        rows, hidden = pools_mod.visible(cfg, who, ab.rows(cfg), pools_of)
+        if a.json:
+            print(json.dumps(rows, indent=2))
+        elif not rows:
+            print("no open alarms")
+        else:
+            body = [(r["key"], r["owner"] or "-", _age(r["age_min"]),
+                     r["state"] + (f" ({'; '.join(r['blocked'])})" if r["blocked"] else ""), r["recurrences"]) for r in rows]
+            print("\n".join(_table(("KEY", "OWNER", "AGE", "STATE", "RECUR"), body)))
+        if hidden:
+            print(pools_mod.hidden_line(hidden, "alarm"), file=sys.stderr if a.json else sys.stdout)
+        return 0
+    if a.action == "report":
+        if a.days < 1:
+            print("--days must be at least 1")
+            sys.exit(2)
+        doc = ab.report(cfg, days=a.days, who=who)
+        if a.json:
+            print(json.dumps(doc, indent=2))
+            return 0
+
+        def cells(d):
+            return (d["alarms"], f"{d['reacted']['n']} / {_span(d['reacted']['median_s'])} / {_span(d['reacted']['max_s'])}",
+                    f"{d['fixed']['n']} / {_span(d['fixed']['median_s'])} / {_span(d['fixed']['max_s'])}",
+                    d["escalated"], d["recurrences"], d["backlog"], d["stale"])
+        print(f"last {a.days} day(s): {doc['alarms']} alarm(s), {doc['escalated']} escalated, {doc['recurrences']} "
+              f"recurrence(s), {doc['backlog']} backlog, {doc['stale']} stale")
+        print(f"reaction: n {doc['reacted']['n']}, median {_span(doc['reacted']['median_s'])}, max "
+              f"{_span(doc['reacted']['max_s'])}; fix: n {doc['fixed']['n']}, median {_span(doc['fixed']['median_s'])}, "
+              f"max {_span(doc['fixed']['max_s'])} (backlog and stale alarms left out)")
+        if doc["owners"]:
+            print("\n".join(_table(("OWNER", "ALARMS", "REACTED n/median/max", "FIXED n/median/max", "ESCALATED", "RECUR",
+                                     "BACKLOG", "STALE"), [(o, *cells(d)) for o, d in doc["owners"].items()])))
+        if doc["hidden"]:
+            print(pools_mod.hidden_line(doc["hidden"], "alarm"))
+        return 0
+    if a.action == "ack":
+        if not a.key:
+            print("hk alarms ack needs the KEY of an alarm (hk alarms list)")
+            sys.exit(2)
+        rec = ab.load_state(ab.state_path()).get("alarms", {})
+        rec = rec.get(a.key) if isinstance(rec, dict) else None
+        if not isinstance(rec, dict) or not pools_mod.visible(cfg, who, [rec], pools_of)[0]:
+            print(f"unknown alarm {a.key}")
+            sys.exit(2)
+        got = ab.ack(cfg, a.key, _alarm_by(who), wait=ab.ACK_WAIT)
+        if got == "unknown":
+            print(f"unknown alarm {a.key}")
+            sys.exit(2)
+        if got == "busy":
+            print(f"busy: an alarm-bridge pass held the state file for {ab.ACK_WAIT:.0f}s; nothing was recorded, try again")
+            sys.exit(2)
+        print({"acked": f"acked {a.key}: no more rewakes or escalation for it",
+               "already": f"{a.key} already had a reaction: nothing changed",
+               "fixed": f"{a.key} is fixed or ended: nothing to ack"}[got])
+        return 0
+    if not a.dry_run:
+        print("the daemon makes the real passes; use --dry-run")
+        sys.exit(2)
+    if not ab.orgs_of(cfg):
+        print("alarm_bridge.orgs and repo_hygiene.orgs are empty: nothing to read")
+        sys.exit(2)
+    res = ab.tick(cfg, dry_run=True)
+    sent, hidden_sent = pools_mod.visible(cfg, who, res["sent"], lambda m: pools_mod.pool_of(cfg, m["to"].split("/", 1)[0]))
+    blocked, hidden_blocked = pools_mod.visible(cfg, who, res["blocked"], lambda b: pools_of({"owner": b["agent"]}))
+    failed = res["failed"] if who.kind == "human" or not pools_mod.multi(cfg) else []
+    if a.json:
+        print(json.dumps({**res, "sent": sent, "blocked": blocked, "failed": failed,
+                          "hidden": hidden_sent + hidden_blocked}, indent=2))
+        return 0
+    for msg in sent:
+        print(f"would send to {msg['to']}:\n{msg['text']}\n")
+    for b in blocked:
+        print(f"blocked {b['key']} ({b['what']}): {b['reason']}")
+    for f in failed:
+        print(f"failed: {f}")
+    print(f"{len(sent)} message(s) would be sent, {len(blocked)} delivery(ies) blocked, {len(res['failed'])} read(s) "
+          "failed (dry run: nothing sent, no state written)")
+    for n, noun in ((hidden_sent, "message"), (hidden_blocked, "alarm")):
+        if n:
+            print(pools_mod.hidden_line(n, noun))
+    return 0
+
+
 def cmd_crons(a):
     from . import cronwarn
     return cronwarn.hook()
@@ -2209,6 +2330,15 @@ def build_parser():
     p.add_argument("action", choices=["run", "status"])
     p.add_argument("--dry-run", action="store_true", help="run: print the alarms, send nothing, write no state")
     p.add_argument("--json", action="store_true", help="machine-readable")
+    p = sub.add_parser("alarms", help="alarm issues and failed deploy runs that wake their owner ([alarm_bridge]): `list` "
+                                      "the open ones, `report` reaction and fix times, `ack KEY` takes one up, "
+                                      "`tick --dry-run` prints what a pass would send")
+    p.add_argument("action", choices=["list", "report", "ack", "tick"])
+    p.add_argument("key", nargs="?", help="ack: the alarm's key, as `hk alarms list` prints it")
+    p.add_argument("--days", type=int, default=7, help="report: the last N days (default 7)")
+    p.add_argument("--dry-run", action="store_true", help="tick: one pass that prints what it would send; it sends "
+                                                          "nothing and writes no state")
+    p.add_argument("--json", action="store_true", help="machine-readable")
     p = sub.add_parser("lanes", help="the heavy lane ([lanes]): `run -- COMMAND` holds the machine's exclusive lane "
                                      "while it runs, `abort` stops your own holder, `status` shows the holder and what "
                                      "the governor does, `release` takes every lane out of background now")
@@ -2453,7 +2583,8 @@ def main(argv=None):
          "status": cmd_status, "models": cmd_models, "context": cmd_context, "ci": cmd_ci, "compact": cmd_compact, "activate": cmd_activate,
          "restart": cmd_restart, "restart-precheck": cmd_restart_precheck, "handoff": cmd_handoff, "migrate": cmd_migrate, "inbox": cmd_inbox,
          "priorities": cmd_priorities, "crons": cmd_crons, "watch": cmd_watch, "lanes": cmd_lanes, "usage": cmd_usage, "switch": cmd_switch,
-         "repo-hygiene": cmd_repo_hygiene, "placement": cmd_placement, "spawn-policy": cmd_spawn_policy, "improve": cmd_improve, "map": cmd_map,
+         "repo-hygiene": cmd_repo_hygiene, "alarms": cmd_alarms, "placement": cmd_placement, "spawn-policy": cmd_spawn_policy,
+         "improve": cmd_improve, "map": cmd_map,
          "process": cmd_process, "quality": cmd_quality, "audit": cmd_audit,
          "agents": cmd_agents, "review": cmd_review, "rules": cmd_rules, "msg-policy": cmd_msg_policy,
          "projects": cmd_projects, "config": cmd_config, "trust": cmd_trust, "untrust": cmd_untrust,

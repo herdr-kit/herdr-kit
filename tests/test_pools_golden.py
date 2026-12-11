@@ -80,8 +80,9 @@ def normalise(cmd, text, home=None):
     return NORMALISE.get(cmd, lambda t: t)(text)
 
 
-# The one deliberate change of a pinned output since the capture: `map` lists `hk placement` (v0.63.0; the list of
-# commands is derived from the parser). The two `map` goldens below were regenerated from a real run for it, nothing else.
+# The deliberate changes of a pinned output since the capture: `map` lists `hk placement` (v0.63.0) and `hk alarms`
+# (v0.71.0; the list of commands is derived from the parser). The two `map` goldens below were regenerated from a real
+# run for them, nothing else.
 # GOLDEN-BEGIN
 GOLDEN = {
     "map": (0, """\
@@ -120,6 +121,7 @@ GOLDEN = {
 - hk crons: `hook` is a SessionStart hook that tells an agent which session crons its state file lists, to re-c…
 - hk watch: project scripts run outside the model: `run` runs one watch now and wakes its agent only on a chang…
 - hk repo-hygiene: stale PRs and branches of your organisations ([repo_hygiene]): `run` makes one pass now (`--dry-run…
+- hk alarms: alarm issues and failed deploy runs that wake their owner ([alarm_bridge]): `list` the open ones, `…
 - hk lanes: the heavy lane ([lanes]): `run -- COMMAND` holds the machine's exclusive lane while it runs, `abort…
 - hk improve: HQ's ledger of improvements: `add` one with its evidence, `close` it as done or dropped, `list` the…
 - hk rules: the rules tree of each [[rules.repo]]: `status`, `refresh [repo]`; `record` a reviewer's verdict on…
@@ -286,6 +288,10 @@ Herdr sessions running: default, sa; stopped: none (address agents in a running 
     {
       "name": "repo-hygiene",
       "help": "stale PRs and branches of your organisations ([repo_hygiene]): `run` makes one pass now (`--dry-run` sends nothing and writes no state), `status` shows the last run"
+    },
+    {
+      "name": "alarms",
+      "help": "alarm issues and failed deploy runs that wake their owner ([alarm_bridge]): `list` the open ones, `report` reaction and fix times, `ack KEY` takes one up, `tick --dry-run` prints what a pass would send"
     },
     {
       "name": "lanes",
