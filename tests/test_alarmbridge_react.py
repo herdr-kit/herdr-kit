@@ -245,33 +245,38 @@ def unblock(w, cfg, reason):
 @pytest.mark.parametrize("reason", ["wall", "no notify", "notify not running", "send none", "send raises"])
 @pytest.mark.parametrize("then", ["removed", "reaction"])
 def test_a_blocked_escalation_is_retried_not_recorded(tmp_path, monkeypatch, reason, then):
+    """Until an escalation is delivered the incident keeps its rewakes, at their cadence from the last wake, to whoever
+    the wake rule picks; the escalation is tried again every pass and never recorded while it is blocked."""
     w, cfg = blocked_escalation(tmp_path, monkeypatch, reason)
     key = "send failed" if reason.startswith("send") else reason
-    for minutes in (120, 125, 130):
+    for minutes in (120, 125, 130, 180):
         res = w.tick(cfg, NOW + minutes * M)
         assert {"key": ISSUE_KEY, "reason": key, "what": "escalation", "agent": "agent-a"} in res["blocked"]
     rec = w.rec(ISSUE_KEY)
-    assert rec["escalated"] is None and key in rec["blocked"]["escalation"] and rec["woken"] == [NOW, NOW + 60 * M]
+    assert rec["escalated"] is None and key in rec["blocked"]["escalation"]
+    assert rec["woken"] == [NOW, NOW + 60 * M, NOW + 120 * M, NOW + 180 * M]          # the rewakes go on at 60 min
     (line,) = w.actions("alarm_escalation_blocked")
     assert (line["key"], line["reason"], line["agent"]) == (ISSUE_KEY, key, "agent-a")
-    assert len(to_agent(w, "agent-a")) == 2 and w.actions("alarm_escalated") == []         # no rewake once it is due
+    owner = to_agent(w, "agent-a")
+    assert len(owner) == 4 and all(text.startswith("[wake:ALARM] again: 1 alarm(s): ") for _, text, _ in owner[1:])
+    assert len(w.actions("alarm_rewoken")) == 3 and w.actions("alarm_escalated") == []
     if reason.startswith("send"):
-        assert [e["step"] for e in w.actions("alarm_bridge_failed")] == ["send"] * 3
+        assert [e["step"] for e in w.actions("alarm_bridge_failed")] == ["send"] * 4
     unblock(w, cfg, reason)
     if then == "removed":
-        w.tick(cfg, NOW + 135 * M)
+        w.tick(cfg, NOW + 185 * M)
         assert to_agent(w, "agent-hq")[-1][1].startswith("[wake:ALARM] escalation: 1 alarm(s) without a reaction")
         rec = w.rec(ISSUE_KEY)
-        assert rec["escalated"] == NOW + 135 * M and rec["blocked"] == {} and len(w.actions("alarm_escalated")) == 1
+        assert rec["escalated"] == NOW + 185 * M and rec["blocked"] == {} and len(w.actions("alarm_escalated")) == 1
         sent = len(w.sent)
-        w.tick(cfg, NOW + 200 * M)
+        w.tick(cfg, NOW + 250 * M)                     # a rewake would be due at 240: a delivered escalation ends them
         assert len(w.sent) == sent
     else:
-        w.timelines[7] = [ev("commented", "alice", NOW + 131 * M)]
-        touch(w, 7, NOW + 131 * M)
+        w.timelines[7] = [ev("commented", "alice", NOW + 181 * M)]
+        touch(w, 7, NOW + 181 * M)
         sent = len(w.sent)
-        w.tick(cfg, NOW + 135 * M)
-        w.tick(cfg, NOW + 200 * M)
+        w.tick(cfg, NOW + 185 * M)
+        w.tick(cfg, NOW + 250 * M)
         assert len(w.sent) == sent and w.rec(ISSUE_KEY)["escalated"] is None and w.actions("alarm_escalated") == []
         assert w.rec(ISSUE_KEY)["reacted"]["how"] == "commented"
 

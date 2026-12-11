@@ -8,6 +8,7 @@ import re
 import threading
 import urllib.parse
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -521,7 +522,7 @@ def test_compose_modes_and_notes():
 
 def test_the_daemon_runs_the_bridge_unless_halted():
     assert "alarm_bridge_failed" in compact.TICK_ERRORS
-    lines = open(compact.__file__, encoding="utf-8").read().splitlines()
+    lines = Path(compact.__file__).read_text(encoding="utf-8").splitlines()
     (at,) = [i for i, line in enumerate(lines) if "alarmbridge.tick_background(cfg, now)" in line]
     indent = len(lines[at]) - len(lines[at].lstrip())
     for line in reversed(lines[:at]):
