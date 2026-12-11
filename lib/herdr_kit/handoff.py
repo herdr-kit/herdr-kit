@@ -531,7 +531,8 @@ def finish_crashed(cfg, sname, dry_run=False):
                 report[name]["resumed"] = "asleep"
                 handoff_progress.mark(p, name, "asleep")
         except Exception as err:         # noqa: BLE001 - one agent's failure never stops the others
-            why = f"{type(err).__name__}: {err}"
+            why = (f"resume prompt held: unsent text in the input box; `hk handoff resume {sname}` types it once "
+                   "the box is empty") if isinstance(err, herdr.InputHeld) else f"{type(err).__name__}: {err}"
             report[name].update(note=why)
             problems.append(f"{name}: {why}")
             handoff_progress.mark(p, name, "failed", why)
@@ -842,10 +843,11 @@ def precompact(cfg, p):
 
 def wind_down(cfg, p):
     """The notice to every agent (no option to defer), then up to --wait-minutes for READY; an agent still working
-    then is interrupted. {agent: {"ready", "state", "fresh_ok", "interrupted", "last_tool", "crons", "work", "status",
-    "holds"}}: fresh_ok when READY named a state file written after the notice; crons the jobs of its CronList after
-    the notice (None without one); work the READY line's work=yes|no (None without one); status and holds (other than
-    the run's own) at the deadline, for has_work. Nothing here stops the move."""
+    then is interrupted. A notice held by unsent text in the input box is tried again at every poll; one still held
+    at the deadline is a warning and an alarm. {agent: {"ready", "state", "fresh_ok", "interrupted", "last_tool",
+    "crons", "work", "status", "holds"}}: fresh_ok when READY named a state file written after the notice; crons the
+    jobs of its CronList after the notice (None without one); work the READY line's work=yes|no (None without one);
+    status and holds (other than the run's own) at the deadline, for has_work. Nothing here stops the move."""
     section = cfg.restart["state_section"]
     migrating = p.get("kind") == "migrate"      # a migration: its own notice, DEFER honoured, nobody interrupted
     if migrating:
@@ -853,7 +855,7 @@ def wind_down(cfg, p):
         notice = i18n.message(migrate.notice_id(cfg, p), cfg.ui["language"])
     else:
         notice = cfg.handoff["prepare_fresh_template" if cfg.handoff["conversation"] == "fresh" else "prepare_template"]
-    asked, out = {}, {}
+    asked, out, pending = {}, {}, {}
     for a in p["move"]:
         rule = compact.rule_for(cfg.compact, p["from"], a["agent"])
         ident = secrets.token_hex(3)
@@ -864,18 +866,28 @@ def wind_down(cfg, p):
         values.update(state_file=state, state_file_latest=latest)
         out[a["agent"]] = {"ready": "no", "state": state, "fresh_ok": False, "interrupted": False, "last_tool": "",
                            "crons": None, "work": None, "status": None, "holds": []}
-        sent = time.time()
-        try:
-            herdr.prompt(p["from"], a["agent"],
-                       compact.fill(notice, values) + "\n" + i18n.message("crons.list_first", cfg.ui["language"]),
-                       timeout=15)
-        except herdr.HerdrError as err:
-            log(p, a, "handoff_warning", f"notice not sent: {err}")
-            continue
-        log(p, a, "handoff_prepare", f"id {ident}; to {p['to']}; state {state}")
-        rx = re.compile(rf"READY-FOR-HANDOFF\s+id={ident}((?:[ \t]+[a-z_]+=\S+)*)|(DEFER)-HANDOFF\s+id={ident}")
-        asked[a["agent"]] = (a, rx, sent)
-    say(f"notice sent to {len(asked)} agent(s); waiting up to {p.get('wait_minutes', WAIT_MINUTES)} min for READY")
+        text = compact.fill(notice, values) + "\n" + i18n.message("crons.list_first", cfg.ui["language"])
+        pending[a["agent"]] = (a, ident, state, text, time.time())
+
+    def notify():
+        """Each notice still pending, typed unless a draft holds it (then it stays pending)."""
+        for name, (a, ident, state, text, _) in list(pending.items()):
+            sent = time.time()
+            try:
+                herdr.prompt(p["from"], name, text, timeout=15)
+            except herdr.InputHeld:
+                continue
+            except herdr.HerdrError as err:
+                del pending[name]
+                log(p, a, "handoff_warning", f"notice not sent: {err}")
+                continue
+            del pending[name]
+            log(p, a, "handoff_prepare", f"id {ident}; to {p['to']}; state {state}")
+            rx = re.compile(rf"READY-FOR-HANDOFF\s+id={ident}((?:[ \t]+[a-z_]+=\S+)*)|(DEFER)-HANDOFF\s+id={ident}")
+            asked[name] = (a, rx, sent)
+    notify()
+    say(f"notice sent to {len(asked)} agent(s)" + (f", held by unsent text for {len(pending)}" if pending else "")
+        + f"; waiting up to {p.get('wait_minutes', WAIT_MINUTES)} min for READY")
     done, deadline = set(), time.time() + p.get("wait_minutes", WAIT_MINUTES) * 60
     while True:
         for name, (a, rx, sent) in asked.items():
@@ -905,9 +917,16 @@ def wind_down(cfg, p):
                 log(p, a, "handoff_warning", miss)
             log(p, a, "handoff_ready", f"state {path}")
             say(f"{name}: READY")
-        if len(done) == len(asked) or time.time() >= deadline:
+        if (len(done) == len(asked) and not pending) or time.time() >= deadline:
             break
         time.sleep(POLL)
+        notify()
+    for name, (a, _, _, _, since) in pending.items():       # no READY: a handoff moves it as it is, a migration not
+        what = (f"notice not sent: unsent text in the input box for {(time.time() - since) / 60:.0f} min; "
+                + ("it stays" if migrating else "it moves without READY"))
+        log(p, a, "handoff_warning", what)
+        say(f"{name}: {what}")
+        compact.alarm(p["from"], f"{label(p)} {p['from']} -> {p['to']}: {name}: {what}")
     for name, (a, _, sent) in asked.items():
         out[name]["crons"] = jobs = crons.listed(crons.transcript(a["cdir"], a["sid"]), sent - 5)
         if jobs is None:
@@ -1532,7 +1551,11 @@ def start_all(cfg, p, dst, ws, wound, moved, report):
         if what == "present":
             log(p, a, "handoff_present", f"a session already runs in {detail}: not started again", session=p["to"])
             if text:
-                herdr.prompt(p["to"], name, text, timeout=15)
+                try:
+                    herdr.prompt(p["to"], name, text, timeout=15)
+                except herdr.InputHeld:         # collect types it at RESEND_MINUTES, once the box is empty
+                    log(p, a, "handoff_warning", "resume prompt held: unsent text in the input box; typed again at "
+                        f"{RESEND_MINUTES} min", session=p["to"])
             what = "started"
         if what == "started":
             row.update(started="yes", began=time.time())
@@ -1913,13 +1936,17 @@ def collect(cfg, p, dst, wound, waiting, texts, report, problems):
                 say(f"{name}: RESUMED in {p['to']}")
                 del waiting[name]
             elif time.time() - sent >= RESEND_MINUTES * 60 and name not in resent:
-                resent.add(name)
                 try:
                     herdr.prompt(p["to"], name, texts[name], timeout=15)
-                    log(p, a, "handoff_resend", f"no RESUMED within {RESEND_MINUTES} min; continue prompt sent again",
-                        session=p["to"])
+                except herdr.InputHeld:
+                    continue                # a draft in the box: tried again at the next look
                 except herdr.HerdrError as err:
+                    resent.add(name)
                     log(p, a, "handoff_warning", f"continue prompt not sent again: {err}", session=p["to"])
+                    continue
+                resent.add(name)
+                log(p, a, "handoff_resend", f"no RESUMED within {RESEND_MINUTES} min; continue prompt sent again",
+                    session=p["to"])
     while True:
         look()
         if not waiting or all(time.time() - sent >= GIVE_UP_MINUTES * 60 for _, _, sent in waiting.values()):
