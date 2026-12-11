@@ -135,8 +135,8 @@ wake and the hook's prompt; only a HALT file stops them. They wait a tick after 
 (`prepare`, `compact`, `clear`, `resume` or `continue`) and while a /clear or compact is in flight; an owed start prompt
 can go in the same tick as an owed wake. An owed start prompt also waits until the agent is idle or done and goes once
 per agent process. It is dropped (log `start_prompt_dropped`, with the reason) when the agent is gone from the session,
-another process is in the pane or the project no longer gives the agent a start prompt; a pane Herdr lists for a moment
-without the agent's name keeps it. `[features] input_guard = false` turns the check off.
+is in another pane, another process is in the pane or the project no longer gives the agent a start prompt; a pane
+Herdr lists for a moment without the agent's name keeps it. `[features] input_guard = false` turns the check off.
 
 **Agents without a record** (`size_source`, global or per rule): by default (`"record_or_transcript"`)
 an agent without a context record is sized from its own transcript: the input, cache read
