@@ -2545,6 +2545,50 @@ def test_an_owed_wake_and_an_idle_nudge_do_not_both_go_in_one_tick(env):
     run(cfg, T0)
     [prompt] = env.prompts()
     assert "OPEN-045" in prompt and "status?" not in prompt
+    run(cfg, T0 + 30)                                         # the idle nudge is put off, not lost
+    assert len(env.prompts()) == 2 and "status?" in env.prompts()[1]
+
+
+def test_a_failed_owed_wake_is_not_nudged_again_in_the_same_tick(env, monkeypatch):
+    from herdr_kit import herdr
+    cfg = env.config(extra=NUDGE)
+    env.agent("idle", ctx=1000)
+    inbox_message("OPEN-045 old", T0 - 20 * 60)
+    owe_wake(env)
+    typing(env, "")
+    tries = []
+
+    def broken(*a, **kw):
+        tries.append(a)
+        raise herdr.HerdrError("herdr agent prompt timed out")
+    monkeypatch.setattr(herdr, "prompt", broken)
+    run(cfg, T0)
+    assert len(tries) == 1 and "inbox_nudge_failed" in actions(env)
+
+
+@pytest.mark.parametrize("prompt", ["prepare", "continue"])
+def test_an_owed_wake_waits_a_tick_after_a_daemon_prompt(env, prompt):
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    if prompt == "prepare":
+        env.agent()
+        run(cfg, T0)
+        due = T0 + 61
+    else:
+        env.write_default_state(T0 - 100)
+        env.agent(ctx=600_000, warm=False)
+        run(cfg, T0)
+        assert run(cfg, T0 + 61)[0]["action"] == "compact"
+        env.boundary(T0 + 70, pre=600_000)
+        run(cfg, T0 + 80)
+        due = T0 + 90
+    owe_wake(env)
+    typing(env, "")
+    before = len(env.prompts())
+    assert run(cfg, due)[0]["action"] == prompt
+    assert len(env.prompts()) == before + 1 and nudges(env) == []       # the daemon's own prompt only
+    assert held_logs(env) == []
+    run(cfg, due + 10)
+    assert len(nudges(env)) == 1
 
 
 def test_owed_wake_does_not_wait_for_focus(env):
