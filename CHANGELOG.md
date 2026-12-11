@@ -5,6 +5,47 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.71.0
+
+An alarm on GitHub wakes the agent that owns it: an open alarm issue or a failed deploy run. Additive: a new
+`[alarm_bridge]` table, off by default, and a new command `hk alarms`.
+
+- Alarm bridge: with `[alarm_bridge] enabled = true`, the daemon reads every `every_minutes` (5) the open issues
+  labelled `label` (`agent-alert`) and opened by one of `authors`, and the failed runs of `workflows` (`Prod Redeploy`,
+  `deploy-*`) on the default branch, in the non-archived repositories of `orgs` (else those of `[repo_hygiene]`), and
+  wakes the owner (`[[alarm_bridge.owner]]`, else the repo-hygiene owner), or `notify` when the owner is not running.
+  One message per recipient per pass, first line `[wake:ALARM] <n> alarm(s): <repo> <title>`. It only reads GitHub,
+  and the message grants no new permission. See "Alarm bridge" in `docs/reference/watches-and-watchdogs.md`.
+- Reaction and escalation: a comment, assignment, label, cross-reference or close on the issue, a rerun or a
+  `workflow_dispatch` of the failed workflow, by someone outside `ignore_actors`, or `hk alarms ack <key>`, is the
+  reaction. Without one, the alarm is woken again after `rewake_minutes` (60) and goes to `notify` after
+  `escalate_minutes` (120), which must be more than `rewake_minutes`. A closed issue or a later green run fixes it; a
+  run alarm open for `max_age_days` (14) ends as stale.
+- One incident: an issue whose body holds the URL of a failed run (`/actions/runs/<id>`) of an open run alarm is one
+  incident with it, woken once and fixed when both are fixed. The issue text is data: a message shows only the
+  repository, the number, a link built from both and, from a title of the fixed form, the workflow file and the key.
+- Never lost, never twice: an alarm counts as woken only once its message is in the mailbox. A delivery blocked by the
+  pool wall, by nobody running or by a failed send is logged once per reason (`alarm_wake_blocked`,
+  `alarm_escalation_blocked`), shown by `hk alarms list` and tried again every pass.
+- First pass: each organisation starts in a baseline until it is read whole; alarms open more than `backlog_hours`
+  (24) before it are backlog, woken once with no rewake or escalation and left out of the medians. One `alarm_baseline`
+  line per organisation logs the count.
+- Command: `hk alarms list`, `hk alarms report [--days N]` (alarm to reaction and alarm to fix: count, median,
+  maximum, per owner), `hk alarms ack KEY` and `hk alarms tick --dry-run`, each with `--json` where it prints a table.
+  With more than one pool each shows only the alarms of the caller's pools.
+- Config: `[alarm_bridge]` with `enabled`, `every_minutes`, `orgs`, `label`, `authors`, `ignore_actors`, `workflows`,
+  `rewake_minutes`, `escalate_minutes`, `max_age_days`, `backlog_hours`, `notify`, `skip_repos` and
+  `[[alarm_bridge.owner]]` entries (`repo`, optional `workflow`, `agent`); every key is `user` class. State:
+  `alarm-bridge.json` in `~/.local/state/herdr-kit/`.
+- Rollout: release, every copy of `hk`, then the keys with `enabled = false`; look at `hk alarms tick --dry-run` on live
+  GitHub (it works while the bridge is off) before `enabled = true`.
+- Rollback: set `enabled = false`, then `hk compact install --release v0.70.3` (an install from archives: `hk compact
+  install --release-file` with the 0.70.3 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The
+  command of an installer clone: set `auto_update = false` under `[features]` in the config, then `git -C
+  ~/.local/share/herdr-kit checkout --detach v0.70.3` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked
+  archive: run `sh <0.70.3 folder>/install.sh --in-place` from a terminal. 0.70.3 ignores the `[alarm_bridge]` table
+  and `alarm-bridge.json`.
+
 ## 0.70.3
 
 A prompt held back by your unsent text is no longer lost: it goes once the input box is empty. One additive config

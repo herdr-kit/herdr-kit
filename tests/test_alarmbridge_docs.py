@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+"""The alarm bridge is documented where its users look, and its changelog entry says how to roll it out and back."""
+from pathlib import Path
+
+from herdr_kit import alarmbridge, config
+from private_docs import changelog_entry
+from test_docs0664 import public_changelog
+
+ROOT = Path(__file__).resolve().parents[1]
+LOG_ACTIONS = ("alarm_woken", "alarm_rewoken", "alarm_escalated", "alarm_reacted", "alarm_member_fixed", "alarm_fixed",
+               "alarm_stale", "alarm_dropped", "alarm_skipped", "alarm_wake_blocked", "alarm_escalation_blocked",
+               "alarm_search_incomplete", "alarm_bridge_failed", "alarm_baseline")
+
+
+def page():
+    return (ROOT / "docs" / "reference" / "watches-and-watchdogs.md").read_text(encoding="utf-8")
+
+
+def section():
+    text = page()
+    start = text.index("## Alarm bridge")
+    nxt = text.find("\n## ", start + 1)
+    return text[start:nxt if nxt > 0 else None]
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def test_the_reference_page_describes_the_bridge():
+    text = section()
+    for key in set(config.alarm_bridge_defaults()) - {"owners"}:
+        assert f"{key} = " in text, key                    # every key in the config block, with its value
+    for needle in ("[[alarm_bridge.owner]]", "hk alarms list", "hk alarms report", "hk alarms ack",
+                   "hk alarms tick --dry-run", "alarm-bridge.json", "[wake:ALARM]", "again", "escalation", "backlog",
+                   "/actions/runs/", "pool wall", "only reads GitHub", "grants no new permission", "issue text is data"):
+        assert needle in text, needle
+    for action in LOG_ACTIONS:
+        assert f"`{action}`" in text, action
+
+
+def test_the_reference_page_quotes_the_message_lines_as_the_code_writes_them():
+    text = flat(section())
+    for line in (alarmbridge.REACT_LINE, alarmbridge.BACKLOG_HEAD, "[wake:ALARM] <n> alarm(s): <repo> <title>",
+                 "[wake:ALARM] again: <n> alarm(s): <repo> <title>",
+                 "[wake:ALARM] escalation: <n> alarm(s) without a reaction for <escalate_minutes> min: <repo> <title>",
+                 "- and K more: hk alarms list"):
+        assert line in text, line
+
+
+def test_the_reference_page_names_each_reaction_rule():
+    text = section()
+    for needle in ("commented", "assigned", "labeled", "cross-referenced", "closed", "workflow_dispatch", "rerun",
+                   "fix-forward", "ignore_actors"):
+        assert needle in text, needle
+    for event in alarmbridge.REACTION_EVENTS:
+        assert f"`{event}`" in text, event
+
+
+def test_the_reference_page_names_each_blocked_reason():
+    text = flat(section())
+    for reason in ("wall", "nobody running", "no notify", "notify not running", "send failed"):
+        assert f"`{reason}`" in text, reason
+
+
+def test_the_reference_page_states_the_known_limits():
+    text = flat(section())
+    for needle in ("a red and a green run between two passes are not seen", "archived"):
+        assert needle in text, needle
+
+
+def test_the_reference_index_links_the_section():
+    index = (ROOT / "docs" / "reference" / "README.md").read_text(encoding="utf-8")
+    assert "- [Alarm bridge](watches-and-watchdogs.md#alarm-bridge)" in index
+    assert index.index("[Repo hygiene](watches-and-watchdogs.md#repo-hygiene)") \
+        < index.index("[Alarm bridge](watches-and-watchdogs.md#alarm-bridge)")
+    text = page()
+    assert text.index("## Repo hygiene") < text.index("## Alarm bridge") < text.index("## Session crons after a compact")
+
+
+def test_the_changelog_entry_says_rollout_and_rollback():
+    entry = changelog_entry(public_changelog(), "## 0.71.0")
+    plain = flat(entry).replace("`", "")
+    for needle in ("[alarm_bridge]", "off by default", "hk alarms tick --dry-run", "Rollback:",
+                   "0.70.3 ignores the [alarm_bridge] table"):
+        assert needle in plain, needle
+    rollout = plain[plain.index("Rollout:"):plain.index("Rollback:")]
+    assert rollout.index("hk alarms tick --dry-run") < rollout.index("enabled = true")

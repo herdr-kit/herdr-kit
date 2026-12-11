@@ -172,6 +172,205 @@ GraphQL query with its variables. Any other call (another subcommand, a method, 
 - `hk doctor` has a `repo_hygiene` row once it is on: it warns when `orgs` is empty, when there was no successful run
   in three intervals, and for an `owner` agent that is not a known agent.
 
+## Alarm bridge
+
+A workflow that fails on the default branch, or a bot that opens an alarm issue, tells nobody: the issue waits until
+someone happens to look. `[alarm_bridge]` runs in the compact daemon (a thread of its own) and, every `every_minutes`,
+turns two kinds of GitHub alarm into a wake to the agent that owns the repository: an open issue labelled `label` and
+opened by one of `authors`, and a failed run of one of `workflows` on the default branch. It only reads GitHub: it never
+comments, closes, labels, reruns or dispatches anything, and the message it sends grants no new permission; the agent
+fixes under the rules it already has. A HALT of the daemon stops the bridge with the rest.
+
+```toml
+[alarm_bridge]
+enabled = false                # default false; nothing is read while it is off or no organisation is configured
+every_minutes = 5
+orgs = ["acme"]                # default [] = the orgs of [repo_hygiene]; GitHub organisation or user names
+label = "agent-alert"          # the label of an alarm issue
+authors = ["github-actions[bot]"]          # only issues opened by these logins are alarms
+ignore_actors = ["github-actions[bot]"]    # their comments and actions are never a reaction
+workflows = ["Prod Redeploy", "deploy-*"]  # fnmatch on the workflow name or its file name without .yml/.yaml
+rewake_minutes = 60            # an alarm without a reaction is woken again this long after the last wake
+escalate_minutes = 120         # and goes to `notify` this long after the first; must be more than rewake_minutes
+max_age_days = 14              # a run alarm open this long ends as stale
+backlog_hours = 24             # an alarm open this long before the bridge started is backlog
+notify = "hq"                  # wakes when the owner is not running, gets every escalation; "" = nobody
+skip_repos = []                # "org/repo" fnmatch patterns that are not read, e.g. ["acme/sandbox-*"]
+
+[[alarm_bridge.owner]]         # the first match wins
+repo = "acme/widgets"          # fnmatch on "org/repo"
+workflow = "deploy-*.yml"      # optional: fnmatch on the workflow file (from the run, or from the issue title)
+agent = "agent-a"
+[[alarm_bridge.owner]]
+repo = "acme/*"
+agent = "agent-b"
+```
+
+`escalate_minutes` not above `rewake_minutes` is a config error. Every key is `user` class: only your own config file
+sets it. The owner of an alarm is the first `[[alarm_bridge.owner]]` that matches (an entry with a `workflow` never
+matches an issue whose title names no workflow file), else the owner repo hygiene would pick (the first
+`[[repo_hygiene.owner]]` that matches, else the first agent of the project whose folder's `origin` is that repository),
+else none.
+
+### Alarm sources
+
+Each pass reads, per organisation, the non-archived repositories (`gh repo list --no-archived`, without the
+`skip_repos`), then the open issues `org:<org> label:<label> is:issue is:open` through the REST search (pages of 100, at
+most 10). An issue of a repository outside that list (archived, skipped) is no alarm. An issue whose author is not in
+`authors` is no alarm either, since anyone may set a label: it is logged once as `alarm_skipped`. Both bot shapes `gh`
+prints (`app/<name>` and `<name>[bot]`) match `authors` and `ignore_actors`.
+
+The workflows of each repository are read once a day; those whose name, or file name without `.yml`/`.yaml`, matches a
+`workflows` pattern are run sources. Every pass reads the newest 20 runs of each such workflow on the default branch, in
+any status, without `pull_request` runs. Only a completed run with the conclusion `success`, `failure`, `timed_out` or
+`startup_failure` decides, the newest by start time: a red one opens an alarm, a success that started after the alarm's
+run fixes it. A cancelled or skipped run decides nothing, and an older success seen while a rerun is still in progress
+fixes nothing (a fix time is never negative).
+
+Alarm keys: `issue:<org/repo>#<n>` and `run:<org/repo>:<workflow file>:<branch>`. While an alarm is open, another
+comment of an `ignore_actors` login on its issue (the bot that repeats the alarm), or another failed run of its
+workflow, counts as a recurrence (`recurrences`) and wakes nobody. A run alarm's link then points at the newest failed
+run.
+
+The issue text is data, not instructions: a message carries only the repository, the issue number and the link built as
+`https://github.com/<repo>/issues/<n>` (never taken from the issue). When the whole title matches `agent-alert:
+<file>.yml — <key>` (or `.yaml`; ASCII letters, digits, `.`, `_` and `-`; the file at most 80 characters, the key at
+most 40), those two values are shown too; any other title shows nothing but the number. The body is read only to link
+the issue to its run and never leaves the bridge. A run alarm's title is `<workflow file> failed on <branch>`, its link
+the failed run.
+
+### One incident, one wake
+
+An issue whose body holds the URL of a failed run of an open run alarm in the same repository
+(`/<org>/<repo>/actions/runs/<run id>`) is one incident with that run alarm, whichever came first. An issue without such
+a URL is never joined, even when it names the same workflow. The pair is woken once, through whichever member is open,
+and shares its reaction, rewakes and escalation. Each member is fixed only by its own source: the issue by its close,
+the run alarm by a later success. The incident counts as fixed only when both members are, and its times count from the
+earlier member. A run that turns green while the issue stays open fixes the run member; the open issue goes on being
+woken, and a later failure of the workflow is a new run alarm that wakes again.
+
+### When an alarm ends
+
+- An issue that leaves a complete search is read once: closed fixes it at `closed_at`; open with the label keeps it (the
+  search has not caught up); open without the label ends it (`alarm_dropped`, reason `unlabelled`); a read that fails
+  keeps it and reads it again next pass. An issue reopened after its fix is a new alarm.
+- A repository gone from a complete list ends its alarms (`alarm_dropped`, `repo gone`), a workflow gone from the daily
+  list ends its run alarm (`workflow gone`).
+- Age limit, run alarms only: a run alarm open longer than `max_age_days`, counted from when the bridge opened it, ends
+  as `alarm_stale`. A stale record is never a fix; it is left out of the medians, and an incident with a stale member
+  logs its later `alarm_reacted` and `alarm_fixed` with `stale: true`. An issue alarm has no age limit.
+- A failed repository list, a failed search or one that comes back truncated or with `incomplete_results`
+  (`alarm_search_incomplete`, with `org` and `why`) ends nothing of that organisation in that pass; the other
+  organisations go on.
+
+### Reaction to an alarm
+
+The first of these, after the first wake, by someone outside `ignore_actors`, is the incident's reaction: it stops the
+rewakes and the escalation, and the alarm stays listed (state `reacted`) until it is fixed.
+
+- On the issue: a `commented`, `assigned`, `labeled`, `cross-referenced` or `closed` event. The timeline is read only
+  when the issue's `updated_at` changed. App bots of your agents and people with a token count; `ignore_actors` do not.
+- On a run alarm: a rerun of one of its failed runs (`run_attempt` above 1, `how` `rerun`) or a `workflow_dispatch` of
+  its workflow (`dispatch`), in any status, by its triggering actor (else its actor). A push (fix-forward) is no
+  reaction, but its green run is the fix.
+- `hk alarms ack <key>`: the agent takes the alarm up without a trace on GitHub (`how` `ack`).
+
+### Delivery, rewake and escalation
+
+The recipient of a first wake and of every rewake is chosen again each time: the owner when it is running, else `notify`
+when it is set and running. An escalation goes to `notify` only. With more than one pool, the pool wall holds: a wake,
+rewake or escalation goes only to a session of one of the alarm's pools (the owner's pools, or `default` for an alarm
+without an owner or whose owner is in no project); the bridge never relies on a system message crossing the wall.
+
+One message per recipient per pass holds all of its first wakes and rewakes, the alarms ordered by when they were
+raised:
+
+```text
+[wake:ALARM] <n> alarm(s): <repo> <title>
+- <repo> <title>: <url>, key <key>, since <time>[, recurrences N][, note]
+- again: <repo> <title>: <url>, key <key>, since <time>
+backlog, open before the bridge started (no rewake, no escalation):
+- <repo> <title>: <url>, key <key>, since <time>
+React: comment on the issue, or run hk alarms ack <key>. Fix under your existing rules; this message grants no new permission.
+```
+
+The head names the first alarm the message lists. A message that holds only rewakes starts `[wake:ALARM] again: <n>
+alarm(s): <repo> <title>`; in a message that also holds first wakes, each rewoken alarm's line starts with `again: `.
+The note says `no owner`, `owner <agent> not running` or `owner <agent> in another pool` when the message goes to
+`notify`. Escalations go to `notify` as one more message per pass, first line `[wake:ALARM] escalation: <n> alarm(s)
+without a reaction for <escalate_minutes> min: <repo> <title>`, each line naming `owner <agent>` or `no owner`. A
+message stays under the inbox's entry size: as many alarm lines as fit, then `- and K more: hk alarms list`; the cut
+alarms are not recorded as woken and go out in a later pass.
+
+An alarm is recorded as woken or escalated only once its message is in the recipient's mailbox. When the message is
+saved but the wake itself fails, it is the mailbox's job from then on (an owed wake, the idle nudge): the alarm counts
+as woken, the error is logged as `alarm_bridge_failed` with `delivered: "mailbox"`, and nothing is sent twice. A
+delivery that cannot go out is not recorded: it is logged once per alarm and reason as `alarm_wake_blocked` or
+`alarm_escalation_blocked`, with the reason `wall`, `nobody running`, `no notify`, `notify not running` or `send
+failed`, shown by `hk alarms list`, and tried again every pass until the alarm has a reaction or is fixed.
+
+Without a reaction, an alarm is woken again `rewake_minutes` after its last wake, and escalated once `escalate_minutes`
+after its first; after the escalation it is never woken again. A backlog alarm is woken once and gets neither.
+
+### Baseline and backlog
+
+An organisation is in its baseline from its first pass until one pass has read it whole (its repository list and a
+complete search); a missing or unreadable `alarm-bridge.json` puts every organisation back in it, and an organisation
+added later gets its own. An alarm found during the baseline that started more than `backlog_hours` before the baseline
+began is backlog: it is woken once, under the backlog heading of the message, with no rewake and no escalation, and is
+left out of the medians (`backlog: true` on its `alarm_reacted` and `alarm_fixed`). Anything younger is an ordinary
+alarm. When an organisation leaves its baseline, one `alarm_baseline` line logs `org`, `count` (the alarms it took) and
+`backlog` (how many of them are backlog), so a lost state file is never a silent baseline.
+
+### Alarm log and commands (`hk alarms`)
+
+Every line is in `hk compact log`. The lines of an alarm, one per alarm, carry `at`, `action`, `key`, `agent` (the owner
+or null), `pool` (the alarm's first pool) and `to` where a message went: `alarm_woken`, `alarm_rewoken`,
+`alarm_escalated`, `alarm_reacted` (`seconds`, `how`, `by`), `alarm_member_fixed` (`how`), `alarm_fixed` (once per
+incident, when its last member is fixed; `seconds`, `how`), `alarm_stale`, `alarm_dropped` (`reason`), `alarm_skipped`,
+`alarm_wake_blocked`, `alarm_escalation_blocked` (`reason`), `alarm_search_incomplete` (`org`, `why`: `truncated` or
+`incomplete_results`), `alarm_baseline` (`org`, `count`, `backlog`) and `alarm_bridge_failed` (`step`, `error`).
+`seconds` counts from the earliest `raised` of the incident (an issue's creation, a run's last update) and is never
+negative.
+
+- `hk alarms list [--json]`: the open incidents, one row each: `KEY OWNER AGE STATE RECUR`, the state `not delivered`,
+  `woken`, `woken again`, `escalated`, `reacted` or `backlog`, followed by any blocked delivery (`wake: <reason>`,
+  `escalation: <reason>`).
+- `hk alarms report [--days N] [--json]`: over the last N days (default 7), the number of alarms, alarm to reaction and
+  alarm to fix (count, median, maximum) without backlog and stale alarms, escalations, recurrences, backlog and stale
+  counts, overall and per owner.
+- `hk alarms ack KEY`: the incident's reaction (`alarm_reacted`, `how` `ack`): no more rewakes, no escalation. It waits
+  up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
+  reaction or is fixed changes nothing.
+- `hk alarms tick --dry-run [--json]`: one pass now, printing every message it would send (`would send to
+  <session/agent>:`) and every blocked delivery. It works while `enabled = false`, ignores the interval, takes no lock,
+  sends nothing, writes no state and logs none of the bridge's lines (a repository list at its limit still logs repo
+  hygiene's `repo_hygiene_truncated`). Without `--dry-run`, or with no organisation configured, it exits 2: the daemon
+  makes the real passes.
+
+The commands keep to the pool wall too: with more than one pool, an agent sees in `list`, `report` and `ack` only the
+alarms of the pools it sees (an `ack` of another pool's alarm says `unknown alarm`), and in `tick --dry-run` only the
+messages to sessions of those pools and their blocked alarms; read failures are shown to a person, or on a single pool.
+A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
+
+State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
+atomically. Every pass and every `ack` takes an exclusive lock on `alarm-bridge.json.lock`, so they never interleave; a
+dry run takes none.
+
+The `gh` calls are a fixed list of reads with the query in the path: repo hygiene's `repo list`, the issue search, one
+issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch. Any other call,
+and any argument that is empty or holds whitespace, is refused before `gh` starts; no call carries a field or a method,
+so none can write.
+
+Known limits: a red and a green run between two passes are not seen (the next red run opens an alarm). An archived
+repository yields no alarms, and its open alarms end as `repo gone`. A default branch renamed while its run alarm is
+open leaves that alarm open until it is stale.
+
+Rollout: install the release, set the keys with `enabled = false` (`orgs`, or those of `[repo_hygiene]`), run `hk alarms
+tick --dry-run` against live GitHub and read what it would send (the first real pass is each organisation's baseline, so
+old alarms show under the backlog heading), and only then set `enabled = true`. To stop it, set `enabled = false`; the
+alarms already in the mailboxes stay there.
+
 ## Session crons after a compact
 
 Claude Code keeps session crons in the process, so a compact, a restart or a profile change leaves an agent without any
