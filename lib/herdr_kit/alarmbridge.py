@@ -16,7 +16,8 @@ those of `[repo_hygiene]`). It reports (never comments, closes, reruns or writes
 - an alarm ends when its issue closes or its workflow turns green, or as stale after `max_age_days`.
 
 State: alarm-bridge.json next to the compact directory (0600, replaced atomically), written under an exclusive flock on
-alarm-bridge.json.lock by every pass and every `ack`. A missing state file makes the next pass the baseline pass."""
+alarm-bridge.json.lock by every pass and every `ack`. An organisation is in its baseline (old alarms are backlog) until a
+pass reads it whole; a missing or unreadable state file puts every organisation back in it."""
 import fcntl
 import fnmatch
 import json
@@ -286,14 +287,14 @@ def _head(mode, n, first, cfg):
 
 def compose(rows, mode, cfg):
     """(text, keys): one wake message for `rows` (alarm records with their `key` and an optional `note`) and the keys
-    of the alarms it lists. The oldest alarm by `raised` names the message; backlog alarms go under their heading after
-    the others. As many lines as fit under MESSAGE_UNITS (the inbox's count: UTF-16 units plus a quote per line), then
+    of the alarms it lists. The first alarm by `raised` (a backlog one too) names the message; backlog alarms go under
+    their heading after the others. As many lines as fit under MESSAGE_UNITS (the inbox's count: UTF-16 units plus a quote per line), then
     `- and K more: hk alarms list`; the alarms left out are not in `keys`, so they go out in a later pass."""
     rows = sorted(rows, key=lambda r: (r["raised"], r["key"]))
     normal = [r for r in rows if not r.get("backlog")]
     backlog = [r for r in rows if r.get("backlog")]
     ordered = normal + backlog
-    head = _head(mode, len(ordered), (normal or backlog)[0], cfg)
+    head = _head(mode, len(ordered), rows[0], cfg)
     quote = inbox.units(inbox.QUOTE)
 
     def cost(line):                  # a line after the first: its units, its newline and its quote
@@ -376,17 +377,18 @@ def tick_background(cfg, now=None):
 def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False):
     """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason"}],
     "failed": [str], "busy": bool}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
-    the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). A
-    missing state file makes it the baseline pass (`alarm_baseline` logged). A `dry_run` ignores `enabled` and the
-    interval, takes no lock, sends, logs and writes nothing: `sent` lists what would go out."""
+    the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). An
+    organisation stays in its baseline (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A
+    `dry_run` ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the
+    bridge's lines: `sent` lists what would go out. A pass that raises still stamps `last_run`, so a failing pass runs once per `every_minutes`, not per daemon
+    tick."""
     out = {"sent": [], "blocked": [], "failed": [], "busy": False}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
         return out
     now = time.time() if now is None else now
     path = Path(path or state_path())
     if dry_run:
-        state = load_state(path)
-        return _pass(cfg, state, not state, now, run, send, agents, path, True, out)
+        return _pass(cfg, load_state(path), now, run, send, agents, path, True, out)
     if _gated(cfg, load_state(path), now):
         return out
     with locked(path) as got:
@@ -395,10 +397,27 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
         state = load_state(path)           # read again under the lock: another pass may have just written it
         if _gated(cfg, state, now):
             return out
-        return _pass(cfg, state, not state, now, run, send, agents, path, False, out)
+        try:
+            return _pass(cfg, state, now, run, send, agents, path, False, out)
+        except BaseException:
+            save_state(path, {**load_state(path), "last_run": now})      # what the pass saved, and the interval
+            raise
 
 
-def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
+def _baseline(state, orgs):
+    """{org: {"done": time or None, "count", "backlog"}}: an org is in its baseline until one pass has read it whole
+    (its repositories and a complete search); a missing or unreadable state file puts every org back in it."""
+    old = state.get("baseline") if isinstance(state.get("baseline"), dict) else {}
+    out = {}
+    for org in orgs:
+        b = old.get(org) if isinstance(old.get(org), dict) else {}
+        out[org] = {"done": b.get("done") if isinstance(b.get("done"), (int, float)) else None,
+                    "count": b.get("count") if isinstance(b.get("count"), int) else 0,
+                    "backlog": b.get("backlog") if isinstance(b.get("backlog"), int) else 0}
+    return out
+
+
+def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     st = cfg.alarm_bridge
     emit = (lambda entry: None) if dry_run else log
     run = run or runner()
@@ -417,8 +436,9 @@ def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
         out["failed"].append(f"{step}: {err}"[:300])
         emit({"at": iso(now), "action": "alarm_bridge_failed", "step": step, "error": str(err)[:300], **extra})
 
-    taken = backlog = 0
+    base = _baseline(state, orgs_of(cfg))
     for org in orgs_of(cfg):
+        baseline = base[org]["done"] is None
         try:
             names = {f"{org}/{r['name']}" for r in repohygiene.list_repos(run, org, st["skip_repos"])}
         except GhError as err:         # nothing of this org is inferred in this pass
@@ -431,6 +451,7 @@ def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
             continue
         if complete:
             complete_orgs.add(org)
+        taken = backlog = 0
         for row in rows:
             if row["repo"] not in names:           # archived, skipped, or not the org's
                 continue
@@ -438,8 +459,9 @@ def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
             if actor(row["author"]) not in authors:            # anyone may set a label: only `authors` raise alarms
                 skipped[key] = old_skipped.get(key, now)
                 if key not in old_skipped:
-                    emit({"at": iso(now), "action": "alarm_skipped", "key": key, "agent": None,
-                          "pool": config_mod.DEFAULT_POOL, "author": row["author"]})
+                    owner = owner_for(cfg, row["repo"], row["workflow"], origins())
+                    emit({"at": iso(now), "action": "alarm_skipped", "key": key, "agent": owner,
+                          "pool": alarm_pools(cfg, {"owner": owner})[0], "author": row["author"]})
                 continue
             rec = alarms.get(key)
             if rec is not None and not rec.get("fixed"):
@@ -447,13 +469,18 @@ def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
             alarms[key] = _issue_record(cfg, row, baseline, now, origins)       # new, or reopened after a fix
             taken += 1
             backlog += alarms[key]["backlog"]
+        if baseline:              # counted over every pass of the baseline, logged once when the org was read whole
+            base[org]["count"] += taken
+            base[org]["backlog"] += backlog
+            if complete:
+                base[org]["done"] = now
+                emit({"at": iso(now), "action": "alarm_baseline", "org": org, "count": base[org]["count"],
+                      "backlog": base[org]["backlog"]})
     skipped.update({k: v for k, v in old_skipped.items() if _org(k) not in complete_orgs and k not in skipped})
-    if baseline:
-        emit({"at": iso(now), "action": "alarm_baseline", "count": taken, "backlog": backlog})
 
     def save():
         if not dry_run:
-            save_state(path, {**state, "last_run": now, "alarms": alarms, "skipped": skipped})
+            save_state(path, {**state, "last_run": now, "alarms": alarms, "skipped": skipped, "baseline": base})
 
     def blocked(key, reason, action="alarm_wake_blocked"):
         rec = alarms[key]
@@ -466,8 +493,13 @@ def _pass(cfg, state, baseline, now, run, send, agents, path, dry_run, out):
 
     due = sorted((k for k, r in alarms.items() if _due(r)), key=lambda k: (alarms[k]["raised"], k))
     groups = {}
+    found = None
     if due:
-        found = (agents or (lambda: idlewatch.running_agents(cfg)))()
+        try:
+            found = (agents or (lambda: idlewatch.running_agents(cfg)))()
+        except Exception as err:     # noqa: BLE001 - nobody is known to run or not: no wake and no blocked mark
+            failed("agents", f"{type(err).__name__}: {err}")
+    if found is not None:
         for key in due:
             rec = alarms[key]
             to, why = recipient(cfg, rec, found)
