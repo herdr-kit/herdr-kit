@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 Bogumił Wrona
+# SPDX-License-Identifier: MIT
+
+"""[alarm_bridge]: the daemon turns open alarm issues and failed deploy runs into wakes (config table)."""
+from pathlib import Path
+
+import pytest
+
+from herdr_kit import config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PROJ = '''
+[[project]]
+name = "x"
+path = "{home}"
+'''
+
+FULL = '''
+[alarm_bridge]
+enabled = true
+every_minutes = 10
+orgs = ["acme", "acme-labs"]
+label = "ops:alert"
+authors = ["github-actions[bot]", "alice"]
+ignore_actors = ["renovate[bot]"]
+workflows = ["Deploy", "release-*"]
+rewake_minutes = 30
+escalate_minutes = 90
+max_age_days = 7
+backlog_hours = 0
+notify = "agent-b"
+skip_repos = ["acme/archive-*"]
+[[alarm_bridge.owner]]
+repo = "acme/widgets"
+workflow = "prod-*.yml"
+agent = "agent-a"
+[[alarm_bridge.owner]]
+repo = "acme/*"
+agent = "agent-c"
+'''
+
+
+def load(write_config, home, extra=""):
+    write_config(PROJ.format(home=home) + extra)
+    return config.load()
+
+
+def load_error(write_config, home, extra=""):
+    with pytest.raises(config.ConfigError) as e:
+        load(write_config, home, extra)
+    return "\n".join(e.value.errors)
+
+
+def test_defaults_are_off(home, write_config):
+    ab = load(write_config, home).alarm_bridge
+    assert ab == {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert",
+                  "authors": ["github-actions[bot]"], "ignore_actors": ["github-actions[bot]"],
+                  "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60, "escalate_minutes": 120,
+                  "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [], "owners": []}
+
+
+def test_defaults_are_fresh_lists():
+    a, b = config.alarm_bridge_defaults(), config.alarm_bridge_defaults()
+    a["authors"].append("x")
+    assert b["authors"] == ["github-actions[bot]"]
+
+
+def test_valid_table_loads(home, write_config):
+    ab = load(write_config, home, FULL).alarm_bridge
+    assert ab["enabled"] is True and ab["every_minutes"] == 10 and ab["orgs"] == ["acme", "acme-labs"]
+    assert (ab["label"], ab["authors"], ab["ignore_actors"], ab["workflows"]) == \
+        ("ops:alert", ["github-actions[bot]", "alice"], ["renovate[bot]"], ["Deploy", "release-*"])
+    assert (ab["rewake_minutes"], ab["escalate_minutes"], ab["max_age_days"], ab["backlog_hours"]) == (30, 90, 7, 0)
+    assert ab["notify"] == "agent-b" and ab["skip_repos"] == ["acme/archive-*"]
+    assert ab["owners"] == [{"repo": "acme/widgets", "workflow": "prod-*.yml", "agent": "agent-a"},
+                            {"repo": "acme/*", "workflow": None, "agent": "agent-c"}]
+
+
+def test_notify_may_be_empty(home, write_config):
+    assert load(write_config, home, '[alarm_bridge]\nnotify = ""\n').alarm_bridge["notify"] == ""
+
+
+def test_unknown_key_is_an_error(home, write_config):
+    assert "[alarm_bridge]: unknown key(s) foo" in load_error(write_config, home, "[alarm_bridge]\nfoo = 1\n")
+
+
+OWNER = '[alarm_bridge]\n[[alarm_bridge.owner]]\n'
+
+
+@pytest.mark.parametrize("extra, text", [
+    ('[alarm_bridge]\nenabled = "yes"\n', "alarm_bridge.enabled"),
+    ('[alarm_bridge]\nevery_minutes = 0\n', "alarm_bridge.every_minutes"),
+    ('[alarm_bridge]\nrewake_minutes = 0\n', "alarm_bridge.rewake_minutes"),
+    ('[alarm_bridge]\nescalate_minutes = true\n', "alarm_bridge.escalate_minutes"),
+    ('[alarm_bridge]\nmax_age_days = 0\n', "alarm_bridge.max_age_days"),
+    ('[alarm_bridge]\nbacklog_hours = -1\n', "alarm_bridge.backlog_hours"),
+    ('[alarm_bridge]\norgs = ["a--b"]\n', "alarm_bridge.orgs"),
+    ('[alarm_bridge]\norgs = "acme"\n', "alarm_bridge.orgs"),
+    ('[alarm_bridge]\nlabel = "a b"\n', "alarm_bridge.label"),
+    ('[alarm_bridge]\nlabel = ""\n', "alarm_bridge.label"),
+    ('[alarm_bridge]\nlabel = "' + "a" * 51 + '"\n', "alarm_bridge.label"),
+    ('[alarm_bridge]\nauthors = ["x y"]\n', "alarm_bridge.authors"),
+    ('[alarm_bridge]\nignore_actors = "x"\n', "alarm_bridge.ignore_actors"),
+    ('[alarm_bridge]\nworkflows = [""]\n', "alarm_bridge.workflows"),
+    ('[alarm_bridge]\nnotify = "a/b"\n', "alarm_bridge.notify"),
+    ('[alarm_bridge]\nskip_repos = "acme/x"\n', "alarm_bridge.skip_repos"),
+    (OWNER + 'repo = "acme/*"\n', "alarm_bridge.owner[0].agent"),
+    (OWNER + 'agent = "agent-a"\n', "alarm_bridge.owner[0].repo"),
+    (OWNER + 'repo = "acme/*"\nagent = "s/a"\n', "alarm_bridge.owner[0].agent"),
+    (OWNER + 'repo = "acme/*"\nworkflow = ""\nagent = "agent-a"\n', "alarm_bridge.owner[0].workflow"),
+    (OWNER + 'repo = "acme/*"\nagent = "agent-a"\nx = 1\n', "alarm_bridge.owner[0]: unknown key(s) x"),
+])
+def test_bad_types(home, write_config, extra, text):
+    assert text in load_error(write_config, home, extra)
+
+
+@pytest.mark.parametrize("login", ["github-actions[bot]", "alice", "A-1", "dependabot[bot]"])
+def test_a_login_or_a_bot_login_is_accepted(home, write_config, login):
+    ab = load(write_config, home, f'[alarm_bridge]\nauthors = ["{login}"]\nignore_actors = ["{login}"]\n').alarm_bridge
+    assert ab["authors"] == [login] and ab["ignore_actors"] == [login]
+
+
+def test_escalate_must_exceed_rewake(home, write_config):
+    text = load_error(write_config, home, '[alarm_bridge]\nrewake_minutes = 60\nescalate_minutes = 60\n')
+    assert "alarm_bridge.escalate_minutes: use more than rewake_minutes (60)" in text
+    ab = load(write_config, home, '[alarm_bridge]\nrewake_minutes = 60\nescalate_minutes = 61\n').alarm_bridge
+    assert (ab["rewake_minutes"], ab["escalate_minutes"]) == (60, 61)
+
+
+def test_escalate_is_checked_against_the_default_rewake(home, write_config):
+    assert "use more than rewake_minutes (60)" in load_error(write_config, home, '[alarm_bridge]\nescalate_minutes = 30\n')
+    assert "use more than rewake_minutes (150)" in load_error(write_config, home, '[alarm_bridge]\nrewake_minutes = 150\n')
+
+
+def test_every_key_has_a_trust_level():
+    table = (ROOT / "docs" / "reference" / "trust-levels.md").read_text(encoding="utf-8")
+    for key in ("alarm_bridge", *(f"alarm_bridge.{k}" for k in (
+            "enabled", "every_minutes", "orgs", "label", "authors", "ignore_actors", "workflows", "rewake_minutes",
+            "escalate_minutes", "max_age_days", "backlog_hours", "notify", "skip_repos", "owner", "owner.repo",
+            "owner.workflow", "owner.agent"))):
+        assert f"| `{key}` | user | never |" in table, key

@@ -226,6 +226,7 @@ ADDED_SECTIONS = {"release": lambda lang: {"repository": "", "require_signature"
                   "inbox": lambda lang: config.inbox_defaults(),                                         # 0.55.0
                   "idle_watch": lambda lang: config.idle_watch_defaults(),                               # 0.60.0
                   "repo_hygiene": lambda lang: config.repo_hygiene_defaults(),
+                  "alarm_bridge": lambda lang: config.alarm_bridge_defaults(),                           # 0.71.0
                   "priorities": lambda lang: config.priorities_defaults(),                               # 0.25.0
                   "doctor": lambda lang: config.doctor_defaults(),                                       # 0.40.0
                   "lanes": lambda lang: {**config.lanes_defaults(), "lock_dir": "<HOME>/.local/state/herdr-kit/lanes",
@@ -325,6 +326,7 @@ def test_previous_defaults_in_the_config_read_like_the_previous_release(cfgdir, 
     got.pop("inbox")                                                        # [inbox] came after (additive)
     got.pop("idle_watch")                                                   # [idle_watch] came after (additive)
     got.pop("repo_hygiene")                                                 # [repo_hygiene] came after (additive)
+    got.pop("alarm_bridge")                                                 # [alarm_bridge] came after (additive)
     got.pop("priorities")                                                   # [priorities] came after (additive)
     got.pop("doctor")                                                       # [doctor] came after (additive)
     got.pop("lanes")                                                        # [lanes] came after (additive)
@@ -607,6 +609,13 @@ SCHEMA = (
        ("repo_hygiene.notify", "hq"), ("repo_hygiene.pr_open_hours", 48), ("repo_hygiene.red_check_hours", 24),
        ("repo_hygiene.bot_duplicates", 2), ("repo_hygiene.dedup_hours", 24), ("repo_hygiene.skip_repos", ["acme/x"]),
        ("repo_hygiene.owner[].repo", "acme/*"), ("repo_hygiene.owner[].agent", "agent-a")]
+    + [("alarm_bridge.enabled", True), ("alarm_bridge.every_minutes", 5), ("alarm_bridge.orgs", ["acme"]),
+       ("alarm_bridge.label", "agent-alert"), ("alarm_bridge.authors", ["github-actions[bot]"]),
+       ("alarm_bridge.ignore_actors", ["github-actions[bot]"]), ("alarm_bridge.workflows", ["deploy-*"]),
+       ("alarm_bridge.rewake_minutes", 60), ("alarm_bridge.escalate_minutes", 120), ("alarm_bridge.max_age_days", 14),
+       ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
+       ("alarm_bridge.owner[].repo", "acme/*"), ("alarm_bridge.owner[].workflow", "deploy-*"),
+       ("alarm_bridge.owner[].agent", "agent-a")]
     + [("project[].priorities", {"command": "make card", "timeout": 5}), ("project[].roles", {"E": ["builder"]}),
        ("priorities.full_view_roles", ["hq"])]
     + [("doctor.min_free_gib", 50)]

@@ -412,6 +412,7 @@ class Config:
     inbox: dict = field(default_factory=lambda: inbox_defaults())   # [inbox]: when the daemon prompts an idle recipient
     idle_watch: dict = field(default_factory=lambda: idle_watch_defaults())   # [idle_watch]: idle watchdog (idlewatch.py)
     repo_hygiene: dict = field(default_factory=lambda: repo_hygiene_defaults())   # [repo_hygiene]: stale PRs and branches (repohygiene.py)
+    alarm_bridge: dict = field(default_factory=lambda: alarm_bridge_defaults())   # [alarm_bridge]: alarm issues and failed deploys wake (alarmbridge.py)
     switch: dict = field(default_factory=lambda: dict(SWITCH_DEFAULTS))  # [switch]: profile switch at the limit
     placement: dict = field(default_factory=lambda: dict(PLACEMENT_DEFAULTS))   # [placement]: where a new agent starts (0.63.0)
     hq: dict = field(default_factory=lambda: {"specialists": {}, "knowledge": []})   # [hq] specialists, knowledge
@@ -1449,6 +1450,118 @@ def load_repo_hygiene(raw, errors):
     return out
 
 
+ALARM_BRIDGE_OWNER_KEYS = {"repo", "workflow", "agent"}
+ALARM_BRIDGE_LABEL_RE = re.compile(r"[A-Za-z0-9._:-]{1,50}")
+ALARM_BRIDGE_LOGIN_RE = re.compile(r"[A-Za-z0-9-]+(\[bot\])?")      # a GitHub login, or an app's "<name>[bot]"
+
+
+def alarm_bridge_defaults():
+    return {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert", "authors": ["github-actions[bot]"],
+            "ignore_actors": ["github-actions[bot]"], "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60,
+            "escalate_minutes": 120, "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [],
+            "owners": []}
+
+
+def load_alarm_bridge(raw, errors):
+    """[alarm_bridge]: every `every_minutes` the daemon reads the open issues labelled `label` and opened by one of
+    `authors`, and the failed runs of `workflows` (fnmatch patterns), in the repositories of `orgs`
+    (empty = `repo_hygiene.orgs`), and wakes the owner of each. An alarm without a reaction (a comment or an action by
+    someone outside `ignore_actors`) is woken again every `rewake_minutes` and goes to `notify` ("" = nobody) after
+    `escalate_minutes`, which must be more than `rewake_minutes`. A run alarm older than `max_age_days` ends as stale;
+    alarms older than `backlog_hours` when the bridge starts are backlog. `skip_repos` are fnmatch patterns on
+    "org/repo". Each `[[alarm_bridge.owner]]` has `repo` (fnmatch on "org/repo"), an optional `workflow` (fnmatch on the
+    workflow) and `agent`; the first match wins."""
+    from . import inbox          # inbox imports config
+    out = alarm_bridge_defaults()
+    st = raw.get("alarm_bridge", {})
+    if not isinstance(st, dict):
+        errors.append("[alarm_bridge]: use a table")
+        return out
+    unknown = set(st) - (set(out) - {"owners"}) - {"owner"}
+    if unknown:
+        errors.append(f"[alarm_bridge]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    if "enabled" in st:
+        if isinstance(st["enabled"], bool):
+            out["enabled"] = st["enabled"]
+        else:
+            errors.append("alarm_bridge.enabled: use true or false")
+    bad = set()
+    for key, low in (("every_minutes", 1), ("rewake_minutes", 1), ("escalate_minutes", 1), ("max_age_days", 1),
+                     ("backlog_hours", 0)):
+        if key in st:
+            v = st[key]
+            if isinstance(v, int) and not isinstance(v, bool) and v >= low:
+                out[key] = v
+            else:
+                errors.append(f"alarm_bridge.{key}: use a whole number, {low} or more")
+                bad.add(key)
+    if not bad & {"rewake_minutes", "escalate_minutes"} and out["escalate_minutes"] <= out["rewake_minutes"]:
+        errors.append(f"alarm_bridge.escalate_minutes: use more than rewake_minutes ({out['rewake_minutes']})")
+    if "notify" in st:
+        v = st["notify"]
+        if isinstance(v, str) and (v == "" or inbox.AGENT_RE.fullmatch(v)):
+            out["notify"] = v
+        else:
+            errors.append("alarm_bridge.notify: use an agent name (no session or profile), or \"\" for nobody")
+    if "orgs" in st:
+        v = st["orgs"]
+        if isinstance(v, list) and all(isinstance(o, str) and REPO_HYGIENE_ORG_RE.fullmatch(o) for o in v):
+            out["orgs"] = list(v)
+        else:
+            errors.append("alarm_bridge.orgs: use a list of organisation or user names (letters, digits and hyphens, not at the start "
+                          "or the end, no double hyphen, at most 39 characters; an underscore inside is accepted for "
+                          "managed-user logins)")
+    if "label" in st:
+        v = st["label"]
+        if isinstance(v, str) and ALARM_BRIDGE_LABEL_RE.fullmatch(v):
+            out["label"] = v
+        else:
+            errors.append("alarm_bridge.label: use a label name of letters, digits, \".\", \"_\", \":\" and \"-\", "
+                          "1 to 50 characters")
+    for key in ("authors", "ignore_actors"):
+        if key in st:
+            v = st[key]
+            if isinstance(v, list) and all(isinstance(o, str) and ALARM_BRIDGE_LOGIN_RE.fullmatch(o) for o in v):
+                out[key] = list(v)
+            else:
+                errors.append(f"alarm_bridge.{key}: use a list of GitHub logins (letters, digits and hyphens), "
+                              f"a bot as \"<name>[bot]\"")
+    for key, what in (("workflows", "workflow names or file patterns"), ("skip_repos", "\"org/repo\" patterns")):
+        if key in st:
+            v = st[key]
+            if isinstance(v, list) and all(isinstance(o, str) and o.strip() for o in v):
+                out[key] = list(v)
+            else:
+                errors.append(f"alarm_bridge.{key}: use a list of {what}")
+    items = st.get("owner", [])
+    if not isinstance(items, list):
+        errors.append("alarm_bridge.owner: use [[alarm_bridge.owner]] entries")
+        return out
+    for i, o in enumerate(items):
+        where = f"alarm_bridge.owner[{i}]"
+        if not isinstance(o, dict):
+            errors.append(f"{where}: use a table")
+            continue
+        extra = set(o) - ALARM_BRIDGE_OWNER_KEYS
+        if extra:
+            errors.append(f"{where}: unknown key(s) {', '.join(sorted(map(str, extra)))}")
+        repo, workflow, agent = o.get("repo"), o.get("workflow"), o.get("agent")
+        ok = True
+        if not isinstance(repo, str) or not repo.strip():
+            errors.append(f"{where}.repo: use an \"org/repo\" pattern")
+            ok = False
+        if "workflow" in o and (not isinstance(workflow, str) or not workflow.strip()):
+            errors.append(f"{where}.workflow: use a workflow name or file pattern")
+            ok = False
+        if not isinstance(agent, str) or not inbox.AGENT_RE.fullmatch(agent):
+            errors.append(f"{where}.agent: use an agent name (no session or profile)")
+            ok = False
+        if ok:
+            out["owners"].append({"repo": repo.strip(), "workflow": workflow.strip() if workflow is not None else None,
+                                  "agent": agent})
+    return out
+
+
 def msg_policy_defaults():
     return {"mode": "log", "enforce_senders": [], "kinds": {}, "unlimited": [], "ack_words": [], "rule_replies": [],
             "ack_max_chars": 80, "sample_text": False}
@@ -1835,6 +1948,7 @@ def _load(path, check_paths, project_files=True):
     inbox_cfg = load_inbox(raw, errors)
     idle_watch = load_idle_watch(raw, errors)
     repo_hygiene = load_repo_hygiene(raw, errors)
+    alarm_bridge = load_alarm_bridge(raw, errors)
     switch = load_switch(raw, errors, {s.get("name") for s in raw.get("session", []) if isinstance(s, dict)})
     placement = load_placement(raw, errors)
     release_cfg = load_release(raw, errors)
@@ -1985,7 +2099,7 @@ def _load(path, check_paths, project_files=True):
                   compact=compact, activate=activate, restart=restart, handoff=handoff, switch=switch, placement=placement, ui=ui, priorities=priorities,
                   doctor=doctor_cfg, lanes=lanes_cfg, release=release_cfg,
                   dialogs=dialogs, spawn_policy=spawn_policy, msg_policy=msg_policy, inbox=inbox_cfg, idle_watch=idle_watch,
-                  repo_hygiene=repo_hygiene, warnings=warnings,
+                  repo_hygiene=repo_hygiene, alarm_bridge=alarm_bridge, warnings=warnings,
                   model_default=default_models,
                   watches=watches, watch_enabled=watch_enabled, hq=hq, rules=rules,
                   rules_refresh_minutes=rules_refresh, all_sessions=every, hq_listed=hq_listed)
