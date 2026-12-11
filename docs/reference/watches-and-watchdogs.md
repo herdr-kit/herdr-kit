@@ -301,13 +301,13 @@ backlog, open before the bridge started (no rewake, no escalation):
 React: comment on the issue, or run hk alarms ack <key>. Fix under your existing rules; this message grants no new permission.
 ```
 
-The head names the listed alarm raised first, a backlog one too (it can stand under the backlog heading). A message that holds only rewakes starts `[wake:ALARM] again: <n>
-alarm(s): <repo> <title>`; in a message that also holds first wakes, each rewoken alarm's line starts with `again: `.
-The note says `no owner`, `owner <agent> not running` or `owner <agent> in another pool` when the message goes to
-`notify`. Escalations go to `notify` as one more message per pass, first line `[wake:ALARM] escalation: <n> alarm(s)
-without a reaction for <escalate_minutes> min: <repo> <title>`, each line naming `owner <agent>` or `no owner`. A
-message stays under the inbox's entry size: as many alarm lines as fit, then `- and K more: hk alarms list`; the cut
-alarms are not recorded as woken and go out in a later pass.
+The head names the listed alarm raised first, a backlog one too (it can stand under the backlog heading). A message that
+holds only rewakes starts `[wake:ALARM] again: <n> alarm(s): <repo> <title>`; in a message that also holds first wakes,
+each rewoken alarm's line starts with `again: `. The note says `no owner`, `owner <agent> not running` or `owner <agent>
+in another pool` when the message goes to `notify`. Escalations go to `notify` as one more message per pass, first line
+`[wake:ALARM] escalation: <n> alarm(s) without a reaction for <escalate_minutes> min: <repo> <title>`, each line naming
+`owner <agent>` or `no owner`. A message stays under the inbox's entry size: as many alarm lines as fit, then `- and K
+more: hk alarms list`; the cut alarms are not recorded as woken and go out in a later pass.
 
 An alarm is recorded as woken or escalated only once its message is in the recipient's mailbox. When the message is
 saved but the wake itself fails, it is the mailbox's job from then on (an owed wake, the idle nudge): the alarm counts
@@ -360,15 +360,15 @@ only.
   up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
   reaction or is fixed changes nothing.
 - `hk alarms tick --dry-run [--json]`: one pass now, printing every message it would send (`would send to
-  <session/agent>:`), every blocked delivery and every alarm of a removed organisation it would end (`would drop`). It works while `enabled = false`, ignores the interval, takes no lock,
-  sends nothing, writes no state and logs none of the bridge's lines (a repository list at its limit still logs repo
-  hygiene's `repo_hygiene_truncated`). Without `--dry-run`, or with no organisation configured, it exits 2: the daemon
-  makes the real passes.
+  <session/agent>:`), every blocked delivery and every alarm of a removed organisation it would end (`would drop`). It
+  works while `enabled = false`, ignores the interval, takes no lock, sends nothing, writes no state and logs none of
+  the bridge's lines (a repository list at its limit still logs repo hygiene's `repo_hygiene_truncated`). Without
+  `--dry-run`, or with no organisation configured, it exits 2: the daemon makes the real passes.
 
 The commands keep to the pool wall too: with more than one pool, an agent sees in `list`, `report` and `ack` only the
 alarms of the pools it sees (an `ack` of another pool's alarm says `unknown alarm`), and in `tick --dry-run` only the
-messages to sessions of those pools and their blocked and dropped alarms; read failures are shown to a person, or on a single pool.
-A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
+messages to sessions of those pools and their blocked and dropped alarms; read failures are shown to a person, or on a
+single pool. A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
 
 State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
 atomically. Every pass and every `ack` takes an exclusive lock on `alarm-bridge.json.lock`, so they never interleave; a
