@@ -125,15 +125,18 @@ file. A refused rename is logged once (`name_restore_failed`) and tried again.
 
 **Prompts held by a draft.** Every prompt the daemon types first reads the pane: unsent text in the input box, the `!`
 shell mode or an open dialog holds it, and the next tick tries again. A held prompt is logged once per draft
-(`input_held`, its reason naming the prompt: `wake`, `start`, `compact`, `clear`, `resume` or `continue`); a draft
+(`input_held`, its reason naming the prompt: `wake`, `start`, `prepare`, `compact`, `clear`, `resume` or
+`continue`); a draft
 deleted and typed again within 10 minutes is the same draft, and one left for 30 minutes raises one alarm. Two prompts
 are owed rather than compact actions: a `hk inbox send --wake` that found a draft (log `inbox_nudge`, reason `held
 wake`) and a project's start prompt the Herdr hook could not type (log `start_prompt`, reason `held start prompt`).
 They go as soon as the box is empty whatever `enabled = false`, `dry_run` or `exclude` say, since they are the sender's
-wake and the hook's prompt; only a HALT file stops them. They wait a tick after another daemon prompt to the same pane
-and while a /clear or compact is in flight. An owed start prompt also waits until the agent is idle or done, goes once
-per agent process, and is dropped when another process is in the pane or the project no longer gives the agent a start
-prompt. `[features] input_guard = false` turns the check off.
+wake and the hook's prompt; only a HALT file stops them. They wait a tick after a compact prompt to the same pane
+(`prepare`, `compact`, `clear`, `resume` or `continue`) and while a /clear or compact is in flight; an owed start prompt
+can go in the same tick as an owed wake. An owed start prompt also waits until the agent is idle or done and goes once
+per agent process. It is dropped (log `start_prompt_dropped`, with the reason) when the agent is gone from the session,
+another process is in the pane or the project no longer gives the agent a start prompt; a pane Herdr lists for a moment
+without the agent's name keeps it. `[features] input_guard = false` turns the check off.
 
 **Agents without a record** (`size_source`, global or per rule): by default (`"record_or_transcript"`)
 an agent without a context record is sized from its own transcript: the input, cache read
