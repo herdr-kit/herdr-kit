@@ -146,6 +146,7 @@ class InputHeld(HerdrError):
 
 
 SCREEN_LINES = 200      # enough for the bottom of the pane with a tall draft; the operator's scroll position is no matter
+DEEP_LINES = 2000       # read again when the box is taller than SCREEN_LINES (inputbox.cut)
 
 
 def guard_on():
@@ -164,10 +165,22 @@ def guard_input(session, target, timeout=15):
     stop compaction and handoff without a word. Nothing is read with `[features] input_guard = false`."""
     if not guard_on():
         return
-    screen = call(session, "agent", "read", target, "--source", "recent", "--lines", str(SCREEN_LINES),
-                  "--format", "ansi", check=False, timeout=timeout)
-    if isinstance(screen, str) and inputbox.state(screen) in inputbox.HELD:
+    screen = _screen(session, target, SCREEN_LINES, timeout)
+    found = inputbox.state(screen)
+    if found == "unknown" and inputbox.cut(screen):
+        found = inputbox.state(_screen(session, target, DEEP_LINES, timeout))
+    if found in inputbox.HELD:
         raise InputHeld(f"the input box of {target} holds unsent text or a dialog; nothing was typed")
+
+
+def _screen(session, target, lines, timeout):
+    """The last `lines` lines of the pane with their colours; "" when they cannot be read (a timeout, no Herdr)."""
+    try:
+        screen = call(session, "agent", "read", target, "--source", "recent", "--lines", str(lines),
+                      "--format", "ansi", check=False, timeout=timeout)
+    except (OSError, HerdrError):
+        return ""
+    return screen if isinstance(screen, str) else ""
 
 
 def reads_ansi(timeout=10):

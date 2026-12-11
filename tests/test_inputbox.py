@@ -34,8 +34,15 @@ DRAFT = screen("❯\xa0half a sente")
     ("text with a truecolor that has a 2 in it", screen("❯\xa0\x1b[38;2;2;2;2mx" + END), "draft"),
     ("bash mode, nothing typed yet", screen(PINK + "!\xa0" + END + "\x1b[2mTry it" + END), "draft"),
     ("bash mode command", screen(PINK + "!\xa0" + END + "ls"), "draft"),
+    ("one character typed, cursor on it", screen("❯\xa0\x1b[7mx" + END), "draft"),
+    ("one character typed, cursor after it", screen("❯\xa0x\x1b[7m " + END), "draft"),
     ("dialog instead of the box", "\r\n".join([RULE, "  Rewind", "", "  Esc to cancel"]), "menu"),
     ("trust dialog", " ❯ No, exit\r\n   Yes\r\n Enter to confirm · Esc to cancel", "menu"),
+    ("dialog below an older empty box", EMPTY + "\r\n● next\r\n" + "\r\n".join(["  Rewind", "", "  Esc to cancel"]),
+     "menu"),
+    ("list with ❯ between rules", "\r\n".join([RULE, " ❯ 1. Yes", "   2. No", RULE, " Enter to confirm · Esc to cancel"]),
+     "menu"),
+    ("single rule, no box", "\r\n".join(["● done", RULE, "  ⏵⏵ bypass"]), "unknown"),
     ("a shell, no box", "➜  cwd claude", "unknown"),
     ("nothing", "", "unknown"),
     ("another layout", "> type your message", "unknown"),
@@ -47,6 +54,70 @@ def test_state_of_the_input_box(name, text, expected):
 def test_the_box_is_the_last_one_on_the_screen_not_a_quoted_one_above():
     quoted = "\r\n".join([RULE, "❯\xa0old draft in a pasted log", RULE, "● answer"])
     assert inputbox.state(quoted + "\r\n" + EMPTY) == "empty"
+
+
+def test_a_quoted_draft_above_an_empty_box_is_not_the_box():
+    quoted = "\r\n".join(["● run this:", RULE, "❯\xa0rm -rf build", RULE, "● answer"])
+    assert inputbox.state(quoted + "\r\n" + EMPTY) == "empty"
+    assert inputbox.state(quoted) == "draft"                            # control: alone it reads as a draft
+
+
+def fake_call(monkeypatch, screens):
+    """herdr.call that answers `agent read` from `screens` ({"200": text or an exception, ...} by `--lines`) and
+    records the rest. Returns (the `--lines` values read, the prompts typed)."""
+    read, typed = [], []
+
+    def call(session, *args, **kw):
+        if args[:2] == ("agent", "read"):
+            n = args[args.index("--lines") + 1]
+            read.append(n)
+            if isinstance(screens[n], Exception):
+                raise screens[n]
+            return screens[n]
+        typed.append(list(args))
+        return ""
+    monkeypatch.setattr(herdr, "call", call)
+    return read, typed
+
+
+def test_a_draft_taller_than_the_read_is_read_again_deeper(home, monkeypatch):
+    full = screen("❯\xa0line 0", *[f"  line {i}" for i in range(1, 300)])
+    tail = "\r\n".join(full.split("\r\n")[-200:])
+    assert inputbox.state(tail) == "unknown" and inputbox.cut(tail)
+    assert herdr.DEEP_LINES == 2000
+    read, typed = fake_call(monkeypatch, {"200": tail, "2000": full})
+    with pytest.raises(herdr.InputHeld, match="bob"):
+        herdr.prompt("s1", "bob", "hello")
+    assert read == ["200", "2000"] and typed == []
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("\r\n".join(["  tail of a draft", RULE, "  ⏵⏵ bypass"]), True),
+    ("\r\n".join(["", RULE, "  ⏵⏵ bypass"]), False),                  # nothing above the rule
+    (EMPTY, False),                                                      # a whole box: two rules
+    ("\r\n".join(["  tail", RULE, *["x"] * inputbox.DIALOG_LINES]), False),     # the rule is not at the bottom
+    ("➜  cwd claude", False),
+])
+def test_cut_is_a_box_taller_than_the_read(text, expected):
+    assert inputbox.cut(text) is expected
+
+
+def test_an_empty_box_is_read_once(home, monkeypatch):
+    read, typed = fake_call(monkeypatch, {"200": EMPTY})
+    herdr.prompt("s1", "bob", "hello")
+    assert read == ["200"] and typed == [["agent", "prompt", "bob", "hello"]]
+
+
+@pytest.mark.parametrize("screens", [
+    {"200": herdr.HerdrError("herdr agent read bob timed out")},
+    {"200": "\r\n".join(["  tail of a draft", RULE, "  ⏵⏵ bypass"]), "2000": herdr.HerdrError("timed out")},
+    {"200": OSError("no herdr")},
+], ids=["first read", "deep read", "no binary"])
+def test_a_screen_read_that_times_out_does_not_hold_the_prompt(home, monkeypatch, screens):
+    read, typed = fake_call(monkeypatch, screens)
+    herdr.prompt("s1", "bob", "hello")
+    assert typed == [["agent", "prompt", "bob", "hello"]]
+    assert read == list(screens)
 
 
 def agents(fake_herdr, text):
