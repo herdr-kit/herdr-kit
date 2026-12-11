@@ -703,8 +703,9 @@ def _due(alarms):
 
 def _later(cfg, alarms, now):
     """(rewakes, escalations): the keys of the woken incidents (`_incidents`) that are neither escalated nor backlog,
-    whose escalation is due (`escalate_minutes` since the first wake), else whose rewake is due (`rewake_minutes` since
-    the last). An escalated incident is never woken again; one whose escalation is due is not rewoken while it waits."""
+    whose rewake is due (`rewake_minutes` since the last wake) and whose escalation is due (`escalate_minutes` since the
+    first); a key can be in both. An escalated incident is never woken again; one whose escalation is due but not yet
+    delivered keeps its rewakes (`_wake` drops the rewake of an incident whose escalation goes out in the same pass)."""
     st = cfg.alarm_bridge
     again, escalate = [], []
     for rec, k, members in _incidents(alarms):
@@ -712,7 +713,7 @@ def _later(cfg, alarms, now):
             continue
         if now - rec["woken"][0] >= st["escalate_minutes"] * 60:
             escalate.append(k)
-        elif now - rec["woken"][-1] >= st["rewake_minutes"] * 60:
+        if now - rec["woken"][-1] >= st["rewake_minutes"] * 60:
             again.append(k)
     return again, escalate
 
@@ -948,12 +949,14 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
 
 
 def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> None:
-    """The messages of one pass, sent after every read: one per recipient for its first wakes and rewakes together
-    (`again` in the head when it holds only rewakes, else on the line of each rewoken alarm; recipient re-evaluated each
-    time), and one to `notify` for every due escalation. A wake, rewake or escalation is recorded (in every member of
-    its incident) only when its message is in the mailbox; a blocked one, or one whose send wrote nothing, is marked in
-    `blocked` ({"wake"|"escalation": {reason: since}}), logged once per alarm per reason for each of the two, and tried
-    again in the next pass. `save` runs after each delivered message."""
+    """The messages of one pass, sent after every read: first one to `notify` for every due escalation, then one per
+    recipient for its first wakes and rewakes together (`again` in the head when it holds only rewakes, else on the line
+    of each rewoken alarm; recipient re-evaluated each time). An incident whose escalation went out in this pass (or, in
+    a dry run, would go out) gets no rewake; one whose escalation is blocked or failed is rewoken at its cadence. A wake,
+    rewake or escalation is recorded (in every member of its incident) only when its message is in the mailbox; a
+    blocked one, or one whose send wrote nothing, is marked in `blocked` ({"wake"|"escalation": {reason: since}}), logged
+    once per alarm per reason for each of the two, and tried again in the next pass; a delivered wake clears only the
+    wake's marks, a delivered escalation all of them. `save` runs after each delivered message."""
     due = _due(alarms)
     again, escalate = _later(cfg, alarms, now)
     if not (due or again or escalate):
@@ -965,6 +968,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
               "error": f"{type(err).__name__}: {err}"[:300]})
         return
     modes = {**{k: "new" for k in due}, **{k: "again" for k in again}}
+    escalated = set()             # the keys whose escalation is in the mailbox (a dry run: would be) in this pass
 
     def by_raised(keys):
         return sorted(keys, key=lambda k: (alarms[k]["raised"], k))
@@ -984,6 +988,8 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
         text, keys = compose(rows, mode, cfg)
         if dry_run:
             out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
+            if mode == "escalation":
+                escalated.update(keys)
             return
         try:
             msg, error = send(to, text, True)
@@ -1000,9 +1006,12 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
             rec = alarms[k]
             if mode == "escalation":
                 share(alarms, k, escalated=now, blocked={})
+                escalated.add(k)
                 action = "alarm_escalated"
-            else:
-                share(alarms, k, woken=[*(rec.get("woken") or []), now], to=[*(rec.get("to") or []), to], blocked={})
+            else:                 # a delivered wake clears the wake's blocks; a blocked escalation stays marked
+                held = rec.get("blocked") if isinstance(rec.get("blocked"), dict) else {}
+                share(alarms, k, woken=[*(rec.get("woken") or []), now], to=[*(rec.get("to") or []), to],
+                      blocked={w: r for w, r in held.items() if w != "wake"})
                 action = "alarm_woken" if modes[k] == "new" else "alarm_rewoken"
             emit({"at": iso(now), "action": action, "key": k, "agent": rec.get("owner"),
                   "pool": alarm_pools(cfg, rec)[0], "to": to})
@@ -1012,14 +1021,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
         out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
         save()                    # a crash after this cannot forget a delivered message
 
-    wakes, escalations = {}, {}
-    for key in by_raised(modes):
-        rec = alarms[key]
-        to, why = recipient(cfg, rec, found)
-        if to is None:
-            blocked(key, why, "alarm_wake_blocked")
-            continue
-        wakes.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found), "again": modes[key] == "again"})
+    escalations = {}
     for key in by_raised(escalate):
         rec = alarms[key]
         to, why = escalation_recipient(cfg, rec, found)
@@ -1028,10 +1030,18 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
             continue
         escalations.setdefault(to, []).append({**rec, "key": key, "note": f"owner {rec['owner']}" if rec.get("owner")
                                                else "no owner"})
-    for to in sorted(wakes):
-        deliver(to, wakes[to], "new" if any(modes[r["key"]] == "new" for r in wakes[to]) else "again")
     for to in sorted(escalations):
         deliver(to, escalations[to], "escalation")
+    wakes = {}
+    for key in by_raised(k for k in modes if k not in escalated):     # an escalation in the mailbox ends the rewakes
+        rec = alarms[key]
+        to, why = recipient(cfg, rec, found)
+        if to is None:
+            blocked(key, why, "alarm_wake_blocked")
+            continue
+        wakes.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found), "again": modes[key] == "again"})
+    for to in sorted(wakes):
+        deliver(to, wakes[to], "new" if any(modes[r["key"]] == "new" for r in wakes[to]) else "again")
 
 
 def _pass(cfg, state, now, run, send, agents, path, dry_run, out):

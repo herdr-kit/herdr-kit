@@ -310,7 +310,10 @@ delivery that cannot go out is not recorded: it is logged once per alarm and rea
 failed`, shown by `hk alarms list`, and tried again every pass until the alarm has a reaction or is fixed.
 
 Without a reaction, an alarm is woken again `rewake_minutes` after its last wake, and escalated once `escalate_minutes`
-after its first; after the escalation it is never woken again. A backlog alarm is woken once and gets neither.
+after its first. Only a delivered escalation ends the rewakes: an incident whose escalation went out is never woken
+again, not even in the same pass. While the escalation is due but blocked or failed, it is tried again every pass and
+the rewakes go on every `rewake_minutes`, to the owner or `notify` as for any wake; a delivered rewake clears its own
+`alarm_wake_blocked` marks, never the escalation's. A backlog alarm is woken once and gets neither.
 
 ### Baseline and backlog
 

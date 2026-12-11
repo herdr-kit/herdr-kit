@@ -88,3 +88,8 @@ def test_the_changelog_entry_says_rollout_and_rollback():
         assert needle in plain, needle
     rollout = plain[plain.index("Rollout:"):plain.index("Rollback:")]
     assert rollout.index("hk alarms tick --dry-run") < rollout.index("enabled = true")
+
+
+def test_only_a_delivered_escalation_ends_the_rewakes():
+    assert "Only a delivered escalation ends the rewakes" in flat(section())
+    assert "only a delivered escalation ends them" in flat(changelog_entry(public_changelog(), "## 0.71.0"))

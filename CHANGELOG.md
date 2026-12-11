@@ -26,7 +26,8 @@ An alarm on GitHub wakes the agent that owns it: an open alarm issue or a failed
   repository, the number, a link built from both and, from a title of the fixed form, the workflow file and the key.
 - Never lost, never twice: an alarm counts as woken only once its message is in the mailbox. A delivery blocked by the
   pool wall, by nobody running or by a failed send is logged once per reason (`alarm_wake_blocked`,
-  `alarm_escalation_blocked`), shown by `hk alarms list` and tried again every pass.
+  `alarm_escalation_blocked`), shown by `hk alarms list` and tried again every pass. While an escalation is blocked or
+  fails, the rewakes go on every `rewake_minutes`; only a delivered escalation ends them.
 - First pass: each organisation starts in a baseline until it is read whole; alarms open more than `backlog_hours`
   (24) before it are backlog, woken once with no rewake or escalation and left out of the medians. One `alarm_baseline`
   line per organisation logs the count.
