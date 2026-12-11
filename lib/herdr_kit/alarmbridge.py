@@ -380,8 +380,10 @@ def _note(rec, to, found):
 
 # --- the message ------------------------------------------------------------------------------------------------------
 
-def _line(row):
-    parts = [f"- {row['repo']} {row['title']}: {row['url']}", f"key {row['key']}", f"since {iso(row['raised'])}"]
+def _line(row, mode=None):
+    """One alarm line. In a message that holds first wakes (`mode` "new"), a rewoken alarm (`again`) says so itself."""
+    again = "again: " if row.get("again") and mode == "new" else ""
+    parts = [f"- {again}{row['repo']} {row['title']}: {row['url']}", f"key {row['key']}", f"since {iso(row['raised'])}"]
     if row.get("recurrences"):
         parts.append(f"recurrences {row['recurrences']}")
     if row.get("note"):
@@ -415,7 +417,7 @@ def compose(rows, mode, cfg):
     used = max(inbox.units(_head(mode, len(ordered), r, cfg)) for r in rows) + quote + cost(REACT_LINE)
     lines, keys, heading = [], [], False
     for i, r in enumerate(ordered):
-        line = _line(r)
+        line = _line(r, mode)
         extra = cost(line) + (cost(BACKLOG_HEAD) if r.get("backlog") and not heading else 0)
         rest = len(ordered) - i - 1
         if used + extra + (cost(f"- and {rest} more: hk alarms list") if rest else 0) > MESSAGE_UNITS:
@@ -560,7 +562,8 @@ def run_reaction(runs, alarm, since, ignore):
 
 def mark_reacted(alarms, key, at, how, by, now, cfg=None, emit=None) -> bool:
     """The incident of `key` reacted at `at` (`how`, `by`): recorded in every member and logged once, as
-    `alarm_reacted` for the root (`seconds` from the earliest `raised`, never negative). False when it had reacted."""
+    `alarm_reacted` for the root (`seconds` from the earliest `raised`, never negative), with `backlog: true` when a
+    member is backlog and `stale: true` when a member of the incident ended as stale. False when it had reacted."""
     if alarms[key].get("reacted"):
         return False
     share(alarms, key, reacted={"at": at, "how": how, "by": by})
@@ -570,6 +573,8 @@ def mark_reacted(alarms, key, at, how, by, now, cfg=None, emit=None) -> bool:
              "pool": _pool(cfg, root), "seconds": max(0, at - group_raised(alarms, key)), "how": how, "by": by}
     if any(alarms[k].get("backlog") for k in members):
         entry["backlog"] = True
+    if any(alarms[k].get("stale_member") for k in members):
+        entry["stale"] = True
     (emit or log)(entry)
     return True
 
@@ -753,16 +758,16 @@ def tick_background(cfg, now=None):
 
 
 def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False):
-    """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason"}],
-    "failed": [str], "busy": bool}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
-    the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). An
-    organisation stays in its baseline (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A pass
-    reads the issues (with the timeline of each whose `updated_at` changed, and the issue itself when it left a complete
-    search: `_read_issues`), then the runs of the wanted workflows (`discover`, `recent_runs`, `run_reaction`,
-    `apply_runs`), ends the stale and vanished alarms (`drop`), joins each issue to its run (`link`) and only then
-    wakes, rewakes and escalates (`_wake`). A `dry_run` ignores
-    `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's lines: `sent`
-    lists what would go out. A pass that raises still stamps `last_run`, so a failing pass runs once per
+    """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason",
+    "what": "wake" or "escalation", "agent": the owner}], "failed": [str], "busy": bool}. It runs when `enabled` and
+    `every_minutes` have passed since the last pass, under the exclusive lock of the state file (`busy` when another
+    pass or an ack holds it: nothing is read or sent). An organisation stays in its baseline (`_baseline`) until a pass
+    reads it whole (`alarm_baseline` logged then). A pass reads the issues (with the timeline of each whose
+    `updated_at` changed, and the issue itself when it left a complete search: `_read_issues`), then the runs of the
+    wanted workflows (`discover`, `recent_runs`, `run_reaction`, `apply_runs`), ends the stale and vanished alarms
+    (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). A `dry_run`
+    ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's lines:
+    `sent` lists what would go out. A pass that raises still stamps `last_run`, so a failing pass runs once per
     `every_minutes`, not per daemon tick."""
     out = {"sent": [], "blocked": [], "failed": [], "busy": False}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
@@ -942,10 +947,11 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
 
 def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> None:
     """The messages of one pass, sent after every read: one per recipient for its first wakes and rewakes together
-    (`again` when it holds only rewakes; recipient re-evaluated each time), and one to `notify` for every due
-    escalation. A wake, rewake or escalation is recorded (in every member of its incident) only when its message is in
-    the mailbox; a blocked one, or one whose send wrote nothing, is marked blocked, logged once per alarm per reason,
-    and tried again in the next pass. `save` runs after each delivered message."""
+    (`again` in the head when it holds only rewakes, else on the line of each rewoken alarm; recipient re-evaluated each
+    time), and one to `notify` for every due escalation. A wake, rewake or escalation is recorded (in every member of
+    its incident) only when its message is in the mailbox; a blocked one, or one whose send wrote nothing, is marked in
+    `blocked` ({"wake"|"escalation": {reason: since}}), logged once per alarm per reason for each of the two, and tried
+    again in the next pass. `save` runs after each delivered message."""
     due = _due(alarms)
     again, escalate = _later(cfg, alarms, now)
     if not (due or again or escalate):
@@ -963,9 +969,12 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
 
     def blocked(key, reason, action):
         rec = alarms[key]
-        out["blocked"].append({"key": key, "reason": reason})
-        if reason not in (rec.get("blocked") or {}):
-            share(alarms, key, blocked={**(rec.get("blocked") or {}), reason: now})
+        what = "escalation" if action == "alarm_escalation_blocked" else "wake"
+        out["blocked"].append({"key": key, "reason": reason, "what": what, "agent": rec.get("owner")})
+        held = rec.get("blocked") if isinstance(rec.get("blocked"), dict) else {}
+        mine = held.get(what) if isinstance(held.get(what), dict) else {}
+        if reason not in mine:            # once per alarm per reason, a wake and an escalation apart
+            share(alarms, key, blocked={**held, what: {**mine, reason: now}})
             emit({"at": iso(now), "action": action, "key": key, "agent": rec.get("owner"),
                   "pool": alarm_pools(cfg, rec)[0], "reason": reason})
 
@@ -1008,7 +1017,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
         if to is None:
             blocked(key, why, "alarm_wake_blocked")
             continue
-        wakes.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found)})
+        wakes.setdefault(to, []).append({**rec, "key": key, "note": _note(rec, to, found), "again": modes[key] == "again"})
     for key in by_raised(escalate):
         rec = alarms[key]
         to, why = escalation_recipient(cfg, rec, found)
@@ -1116,3 +1125,4 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save)
     save()
     return out
+
