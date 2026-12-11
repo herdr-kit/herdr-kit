@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from test_inputbox import DRAFT
 from test_migrate_plan import CONFIG, W, workspace
 
 from herdr_kit import compact, config, handoff, handoff_progress, herdr, migrate, migrate_ledger, restart
@@ -737,6 +738,18 @@ def test_one_refused_exit_stays_and_the_other_goes(w, case):
     assert typed(w, "api")[-1] == cancel_text(cfg_of(w), "/exit refused or claude did not exit")
     if case == "a subagent":
         assert w.e.alarms[-1][1].startswith("hk migrate api: aborted at /exit, background work")
+
+
+def test_migrate_exit_over_a_draft_warns_and_keeps_the_agent(w):
+    p = plan_of(w, ("api",))
+    [a] = p["move"]
+    w.fake.input["api"] = DRAFT                         # the operator types into api's box after its READY
+    cfg = cfg_of(w)
+    assert migrate.exit_agent(cfg, p, a, compact.rule_for(cfg.compact, "s1", "api")) is False
+    assert exits(w) == [] and not w.fake.exited("s1", "api")
+    [warn] = [r["reason"] for r in rows(w) if r["action"] == "migrate_warning"]
+    assert warn.startswith("/exit not sent: ") and "input box" in warn
+    assert not [r for r in rows(w) if r["action"] == "migrate_exit"]
 
 
 def test_every_exit_refused_ends_the_marker_and_reports_nothing_moved(w):

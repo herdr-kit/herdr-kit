@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from test_inputbox import DRAFT
+
 from herdr_kit import activate, compact, config, crons, herdr, i18n, prechecks, restart
 
 # herdr-kit ships no prechecks; this example config holds the ones earlier releases had built in.
@@ -235,10 +237,11 @@ LAST_WAITS = []         # the sleeps of the last flow() run
 def flow(env, monkeypatch, ready="READY-FOR-RESTART id={id} state={state}", resumed=True, start_ok=True,
          exits=True, recheck=(), new_cwd="/p", new_argv=("claude", "-n", "Release-Bot", "--resume", "sid1"),
          lines=None, before=None, after=None, start_errors=(), terminal="term_1", rename_fails=False,
-         after_clear_errors=(), fresh=False):
+         after_clear_errors=(), fresh=False, screens=()):
     """Run restart() with herdr and the transcript replies faked; returns (result, herdr calls, log). With `lines`
     (the transcript_lines fixture): `before` the jobs of a CronList after the prepare prompt, `after` those of the
-    CronList in the new conversation after RESUMED (None: no CronList there)."""
+    CronList in the new conversation after RESUMED (None: no CronList there). `screens`: what the input-box looks
+    before the prompts see, in turn (an empty box after them)."""
     clock, waited = [env.now], []
     for mod in (restart, crons):
         monkeypatch.setattr(mod.time, "time", lambda: clock[0])
@@ -264,11 +267,11 @@ def flow(env, monkeypatch, ready="READY-FOR-RESTART id={id} state={state}", resu
     calls, logged, errors = [], [], list(start_errors)
     monkeypatch.setattr(compact, "log", logged.append)
     monkeypatch.setattr(compact, "alarm", lambda s, text: logged.append({"action": "ALARM", "reason": text}))
-    ident = {}
+    ident, looks = {}, list(screens)
 
     def call(sname, *args, **kw):
         if args[:2] == ("agent", "read") and "ansi" in args:
-            return ""      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
+            return looks.pop(0) if looks else ""      # herdr.prompt looks at the input box first (tests/test_inputbox.py)
         calls.append(args)
         if args[:2] == ("agent", "prompt"):
             m = re.search(r"id=([0-9a-f]{6})", args[3])
@@ -346,6 +349,21 @@ def test_restart_stops_before_exit(env, monkeypatch, capsys, kw, why):
     ok, calls, actions, _ = flow(env, monkeypatch, **kw)
     assert not ok and "/exit" not in [c[-1] for c in calls] and actions[-1] == "restart_stopped"
     assert why in capsys.readouterr().out
+
+
+def test_restart_over_a_draft_stops_before_anything_is_typed(env, monkeypatch, capsys):
+    ok, calls, actions, _ = flow(env, monkeypatch, screens=[DRAFT])
+    assert not ok and [c for c in calls if c[:2] == ("agent", "prompt")] == []
+    assert actions == ["restart_stopped"] and "unsent text in the input box" in capsys.readouterr().out
+    assert not compact.holds()                                                  # the restart's own hold is gone
+
+
+def test_restart_stops_when_a_draft_appears_before_exit(env, monkeypatch, capsys):
+    ok, calls, actions, _ = flow(env, monkeypatch, screens=["", DRAFT])
+    typed = [c[3] for c in calls if c[:2] == ("agent", "prompt")]
+    assert not ok and len(typed) == 1 and "READY-FOR-RESTART" in typed[0] and "/exit" not in typed
+    assert actions[-1] == "restart_stopped" and "unsent text in the input box before /exit" in capsys.readouterr().out
+    assert not compact.holds()
 
 
 def test_ready_needs_the_background_section(env, monkeypatch, capsys):

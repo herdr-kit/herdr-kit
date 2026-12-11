@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
+from test_inputbox import DRAFT
 
 from herdr_kit import activate, compact, config
 
@@ -310,6 +311,20 @@ def test_reload_skips_focused_pane_of_attached_session_and_ended_turn_counts_as_
     assert done["reviewer"]["action"] == "skip" and "focused" in done["reviewer"]["reason"]
     assert done["main"]["action"] == "reloaded"          # turn ended, only background work
     assert env.prompts() == [("main", "/reload-plugins")]
+
+
+def test_reload_over_a_draft_is_skipped_not_failed(env, fake_herdr):
+    env.plugins(NOW - 600)
+    env.agents()
+    world = fake_herdr.state()
+    world["sessions"]["s1"]["agents"][0]["screen"] = DRAFT         # the reviewer's input box holds unsent text
+    fake_herdr.set(world)
+    env.answers("reviewer")
+    done = {r["agent"]: r for r in activate.reload(env.cfg, agents=["reviewer"])}
+    assert done["reviewer"]["action"] == "skip" and done["reviewer"]["reason"] == "unsent text in the input box"
+    assert env.prompts() == []
+    assert not compact.log_path().exists() or "plugins_reload" not in compact.log_path().read_text()
+    assert [r["agent"] for r in activate.rows(env.cfg) if r["stale"]] == ["reviewer", "main"]     # still owed
 
 
 def test_fresh_state_is_checked_just_before_typing(env, monkeypatch):
