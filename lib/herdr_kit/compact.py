@@ -636,7 +636,7 @@ def tick(cfg, now=None, attached=None, send=True, input_idle=input_idle_seconds,
             owed = {}
             if send and watches and not stopped:
                 try:
-                    owed = owed_starts(s.name, listed)
+                    owed = owed_starts(s.name, listed, now)
                 except Exception as e:    # noqa: BLE001 - the owed start prompts must never stop the compact tick
                     log({"at": iso(now), "action": "start_prompt_error", "session": s.name, "error": str(e)[:300]})
             for ag in agents:
@@ -763,15 +763,27 @@ def owed_wake(cfg, s, ag, e, now):
     return bool(count)
 
 
-def owed_starts(sname, listed):
-    """The start prompts of `sname` that unsent text in the input box held back (hooks.owed_starts), less those of
-    agents gone from the session's `listed` agents (None: Herdr did not answer, nothing is dropped)."""
+def forget_start(sname, name, pane, reason, now):
+    """Drop an owed start prompt for good, with a log line (`start_prompt_dropped`), never silently."""
     from . import hooks
+    hooks.forget_start(sname, name)
+    log({"at": iso(now), "session": sname, "pane": pane, "agent": name, "action": "start_prompt_dropped",
+         "reason": reason})
+
+
+def owed_starts(sname, listed, now=None):
+    """The start prompts of `sname` that unsent text in the input box held back (hooks.owed_starts), less those of
+    agents gone from the session's `listed` agents (None: Herdr did not answer, nothing is dropped). An agent is still
+    there when its pane is listed without a name: Herdr drops the name at a /clear of the daemon, and decide gives it
+    back later in the same tick."""
+    from . import hooks
+    now = time.time() if now is None else now
     owed = hooks.owed_starts(sname)
     if listed is not None:
         here = {ag.get("name") for ag in listed}
-        for name in [n for n in owed if n not in here]:
-            hooks.forget_start(sname, name)
+        unnamed = {ag.get("pane_id") for ag in listed if not ag.get("name")}
+        for name in [n for n in owed if n not in here and owed[n].get("pane") not in unnamed]:
+            forget_start(sname, name, owed[name].get("pane"), "the agent is gone from the session", now)
             del owed[name]
     return owed
 
@@ -787,15 +799,18 @@ def owed_start(cfg, s, ag, e, owed, project, now):
     name, pane = ag["name"], ag["pane_id"]
     if not project:
         return      # Herdr did not say which project the pane is in: wait, nothing is dropped
-    if not start_prompt_of(cfg, project, name) or owed.get("pane") != pane:
-        hooks.forget_start(s.name, name)
+    if not start_prompt_of(cfg, project, name):
+        forget_start(s.name, name, pane, "the project no longer gives the agent a start prompt", now)
+        return
+    if owed.get("pane") != pane:
+        forget_start(s.name, name, pane, "the agent is in another pane", now)
         return
     if owed.get("process") != ag.get("terminal_id"):    # owed to a pgid, not to the terminal (hook fallback)
         proc = hooks.agent_process(s.name, pane)
         if not proc:
             return  # Herdr did not say which process is in the pane: wait
         if proc != owed.get("process"):
-            hooks.forget_start(s.name, name)
+            forget_start(s.name, name, pane, "another process is in the pane", now)
             return
     if e.get("inflight") or ag.get("agent_status") not in IDLE:
         return
