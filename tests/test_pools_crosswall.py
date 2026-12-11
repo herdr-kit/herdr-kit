@@ -244,6 +244,9 @@ NOT_READ_ONLY = {
     "untrust": "writes",
     "repo-hygiene": "status reads the state file and run --dry-run sends nothing; a real run is walled on its send path "
                     "(tests/test_repohygiene_wall.py); see ACTION_NOT_READ_ONLY",
+    "alarms": "list and report show only the alarms of the pools the caller sees (pools.visible by the alarm's pools), "
+              "ack refuses a hidden key as unknown, tick needs --dry-run and sends nothing (tests/test_alarms_cli.py); "
+              "see ACTION_NOT_READ_ONLY",
     "version": "prints the version only",
     "shell-init": "prints shell code",
     "_hook": "reads stdin",
@@ -278,6 +281,12 @@ ACTION_NOT_READ_ONLY = {
                         "GitHub data read is not per-pool (tests/test_repohygiene_wall.py)",
     "repo-hygiene status": "sends nothing: prints the state file of the watch (counts and repository names of the configured "
                            "organisations), outside the wall",
+    "alarms list": "walled by pools.visible on the alarm's pools, with the hidden count (tests/test_alarms_cli.py)",
+    "alarms report": "counts only the log lines of the pools the caller sees (pools.visible on the line's pool)",
+    "alarms ack": "an act on the state file; an alarm of a pool the caller does not see is answered as unknown "
+                  "(tests/test_alarms_cli.py)",
+    "alarms tick": "--dry-run only: sends and writes nothing, and prints only the messages and blocked alarms of the pools "
+                   "the caller sees; the GitHub data read is not per-pool",
     "msg-policy hook": "a PreToolUse hook, reads stdin",
     "msg-policy snippet": "prints the policy text of the config, no names",
     "plugins list": "the plugin catalogue, not per pool",
