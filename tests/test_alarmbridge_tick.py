@@ -63,7 +63,8 @@ class World:
         monkeypatch.setattr(ab, "log", self.logs.append)
         monkeypatch.setattr(rh, "log", self.logs.append)
         if state:
-            ab.save_state(self.path, {"last_run": NOW - 3600, "alarms": {}})
+            ab.save_state(self.path, {"last_run": NOW - 3600, "alarms": {},       # acme's baseline was taken already
+                                      "baseline": {"acme": {"done": NOW - 3600, "count": 0, "backlog": 0}}})
 
     def run(self, args):
         ab.check_read_only(args)
@@ -353,7 +354,7 @@ def test_baseline_marks_old_alarms_backlog(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, [issue(7, age_h=30), issue(8, age_h=2)], state=False)
     w.tick(make_cfg())
     (to, text, wake), = w.sent
-    assert to == "sess/agent-a" and text.startswith("[wake:ALARM] 2 alarm(s): acme/widgets #8")
+    assert to == "sess/agent-a" and text.startswith("[wake:ALARM] 2 alarm(s): acme/widgets #7 ")      # the first by raised
     head = "backlog, open before the bridge started (no rewake, no escalation):"
     lines = text.splitlines()
     assert head in lines
@@ -373,6 +374,82 @@ def test_baseline_is_logged_with_its_count(tmp_path, monkeypatch):
     w.tick(cfg, NOW + 5 * 60)
     assert len(w.actions("alarm_baseline")) == 1
     assert w.rec("issue:acme/widgets#9")["backlog"] is False                    # not a baseline pass: an ordinary alarm
+
+
+def test_a_baseline_waits_for_a_complete_read_of_the_org(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7, age_h=30)], state=False)
+    w.fail_list = True
+    cfg = make_cfg()
+    w.tick(cfg)                                                   # every org fails: no baseline is taken
+    assert w.actions("alarm_baseline") == [] and w.sent == []
+    w.fail_list = False
+    w.tick(cfg, NOW + 5 * 60)
+    (base,) = w.actions("alarm_baseline")
+    assert (base["org"], base["count"], base["backlog"]) == ("acme", 1, 1)
+    assert w.rec("issue:acme/widgets#7")["backlog"] is True
+    (to, text, wake), = w.sent                                    # listed under the backlog heading, not as an alarm
+    lines = text.splitlines()
+    head = "backlog, open before the bridge started (no rewake, no escalation):"
+    assert head in lines and "#7" in lines[lines.index(head) + 1]
+    w.issues.append(issue(9, age_h=40))
+    w.tick(cfg, NOW + 10 * 60)
+    assert len(w.actions("alarm_baseline")) == 1 and w.rec("issue:acme/widgets#9")["backlog"] is False
+
+
+def test_an_incomplete_search_keeps_the_org_in_its_baseline(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7, age_h=30)], state=False)
+    real = w.run
+
+    def run(args):
+        got = real(args)
+        return {**got, "incomplete_results": True} if isinstance(got, dict) else got
+    w.run = run
+    cfg = make_cfg()
+    w.tick(cfg)
+    assert w.actions("alarm_baseline") == [] and w.rec("issue:acme/widgets#7")["backlog"] is True
+    w.run = real
+    w.issues.append(issue(8, age_h=30))
+    w.tick(cfg, NOW + 5 * 60)
+    (base,) = w.actions("alarm_baseline")
+    assert (base["count"], base["backlog"]) == (2, 2) and w.rec("issue:acme/widgets#8")["backlog"] is True
+
+
+def test_a_failed_agent_listing_keeps_the_interval(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7)])
+
+    def broken():
+        raise RuntimeError("herdr down")
+    cfg = make_cfg()
+    res = ab.tick(cfg, NOW, run=w.run, send=w.send, agents=broken, path=w.path)
+    (failed,) = w.actions("alarm_bridge_failed")
+    assert failed["step"] == "agents" and "herdr down" in failed["error"] and res["failed"]
+    assert w.rec("issue:acme/widgets#7")["woken"] == [] and w.rec("issue:acme/widgets#7")["blocked"] == {}
+    calls = len(w.calls)
+    ab.tick(cfg, NOW + 60, run=w.run, send=w.send, agents=broken, path=w.path)
+    assert len(w.calls) == calls                                  # inside every_minutes: no gh call
+    w.tick(cfg, NOW + 5 * 60)
+    assert len(w.sent) == 1
+
+
+def test_a_pass_that_raises_still_keeps_the_interval(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7)], state=False)
+
+    def boom(*a, **kw):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(ab, "recipient", boom)
+    cfg = make_cfg()
+    with pytest.raises(RuntimeError):
+        w.tick(cfg)
+    calls = len(w.calls)
+    w.tick(cfg, NOW + 60)
+    assert len(w.calls) == calls and w.state()["last_run"] == NOW
+
+
+def test_a_skipped_issue_is_logged_in_its_alarm_pool(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7, login="alice")])
+    w.tick(walled_cfg())
+    (line,) = w.actions("alarm_skipped")
+    assert (line["pool"], line["agent"]) == ("p1", "agent-a")
 
 
 def test_a_lost_state_file_is_a_logged_baseline(tmp_path, monkeypatch):
