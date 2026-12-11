@@ -579,20 +579,28 @@ def fit(items, lang=i18n.DEFAULT):
 
 def unclaim(path, mtime=None):
     """Put a claimed message back among the unread ones (the prompt that was to carry it did not go in), with the
-    file time it had: that is what the waiting time falls back to."""
+    file time it had: that is what the waiting time falls back to. False when it could not be moved back."""
     try:
         os.rename(path.parent / "read" / path.name, path)
-        if mtime is not None:
-            os.utime(path, (mtime, mtime))
     except OSError:
-        pass
+        return False
+    if mtime is not None:
+        try:
+            os.utime(path, (mtime, mtime))
+        except OSError:
+            pass
+    return True
 
 
 def nudge(sname, agent, items, lang=i18n.DEFAULT):
-    """Prompt sname/agent with the `items` that fit one prompt. The messages are filed as read before the prompt goes
+    """Prompt sname/agent with the `items` that fit one prompt. The input box is checked first: unsent text in it
+    raises herdr.InputHeld before any message is touched. The messages are then filed as read before the prompt goes
     in, so the agent's own inbox hook cannot deliver them a second time, and put back when the prompt fails. Returns
-    (messages delivered, error or None); unsent text in the input box raises herdr.InputHeld instead."""
+    (messages delivered, error or None); the error names the messages that could not be put back."""
     chosen, left, big = fit(items, lang)
+    if not chosen:
+        return 0, None
+    herdr.guard_input(sname, agent, timeout=15)
     times = {}
     for p, _ in chosen:
         try:
@@ -604,12 +612,11 @@ def nudge(sname, agent, items, lang=i18n.DEFAULT):
         return 0, None
     text = render([m for _, m in got], lang, header="inbox.wake", more=left, too_big=big)
     try:
-        herdr.prompt(sname, agent, text, timeout=15)
+        herdr.prompt(sname, agent, text, timeout=15, guarded=True)
     except (herdr.HerdrError, OSError) as e:
-        for p, _ in got:
-            unclaim(p, times.get(p))
-        if isinstance(e, herdr.InputHeld):
-            raise
+        stuck = [p.name for p, _ in got if not unclaim(p, times.get(p))]
+        if stuck:       # short enough that the names survive a log line's cut
+            return 0, f"{str(e)[:200]}; left in read/: {', '.join(stuck)}"
         return 0, str(e)
     return len(got), None
 

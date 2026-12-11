@@ -2437,6 +2437,125 @@ def test_a_held_wake_goes_in_as_soon_as_the_box_is_empty(env, status):
     assert len(nudges(env)) == 1 and inbox.pending("s1", "reviewer") == []
 
 
+def owe_wake(env, body="OPEN-045?"):
+    """A wake that found a draft in the reviewer's input box: owed to the daemon."""
+    from herdr_kit import inbox
+    typing(env)
+    msg, _ = inbox.send("s1/reviewer", body, sender="herdr-kit", wake=True, system=True)
+    assert msg["held"] is True
+
+
+def held_logs(env):
+    return [e for e in env.log() if e["action"] == "input_held"]
+
+
+def entry(env):
+    return compact.read_state()["s1/w1:p1"]
+
+
+def test_an_owed_wake_over_a_draft_is_logged_and_alarmed(env):
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    env.agent("idle", ctx=1000)
+    owe_wake(env)
+    for step in range(9):
+        run(cfg, T0 + 240 * step)              # 32 min of ticks with the draft still there
+    assert nudges(env) == []
+    [held] = held_logs(env)
+    assert held["reason"] == "wake: unsent text in the input box" and held["agent"] == "reviewer"
+    alarms = [a for a in env.alarms_sent if "input box" in a]
+    assert len(alarms) == 1 and "reviewer" in alarms[0] and "wake" in alarms[0]
+
+
+def test_held_state_is_cleared_after_the_prompt_goes(env):
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    env.write_default_state(T0 - 100)
+    env.agent(ctx=600_000, warm=False)
+    run(cfg, T0)
+    assert run(cfg, T0 + 61)[0]["action"] == "compact"
+    env.boundary(T0 + 70, pre=600_000)
+    run(cfg, T0 + 80)
+    typing(env)
+    assert run(cfg, T0 + 90)[0]["action"] == "none"            # the continue prompt is held
+    typing(env, "")
+    assert run(cfg, T0 + 100)[0]["action"] == "continue"
+    assert "held" not in entry(env)
+    owe_wake(env)                                              # a new draft a minute later: a new input_held
+    run(cfg, T0 + 160)
+    assert [h["reason"] for h in held_logs(env)] == ["continue: unsent text in the input box",
+                                                     "wake: unsent text in the input box"]
+    typing(env, "")
+    run(cfg, T0 + 170)                                         # the owed wake goes
+    assert len(nudges(env)) == 1 and "held" not in entry(env)
+    owe_wake(env, "OPEN-045 again?")
+    run(cfg, T0 + 230)
+    assert len(held_logs(env)) == 3
+
+
+@pytest.mark.parametrize("keys", [{"enabled": False}, {"dry_run": True}], ids=["disabled", "dry_run"])
+def test_owed_wake_goes_with_compact_disabled_and_in_dry_run(env, keys):
+    from herdr_kit import inbox
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n", **keys)
+    env.agent("idle", ctx=1000)
+    owe_wake(env)
+    run(cfg, T0)
+    assert nudges(env) == [] and len(held_logs(env)) == 1
+    typing(env, "")
+    run(cfg, T0 + 30)
+    assert len(nudges(env)) == 1 and inbox.pending("s1", "reviewer") == []
+    assert [e for e in env.log() if e["action"] == "inbox_nudge"][0]["reason"] == "held wake"
+
+
+def test_owed_wake_goes_for_an_excluded_agent(env):
+    cfg = env.config(extra='[inbox]\nidle_nudge_minutes = 0\n[[compact.rule]]\nagents = ["reviewer"]\nexclude = true')
+    env.agent("idle", ctx=1000)
+    owe_wake(env)
+    typing(env, "")
+    run(cfg, T0)
+    assert len(nudges(env)) == 1
+
+
+def test_owed_wake_waits_out_halt_and_goes_after(env):
+    from herdr_kit import inbox
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    env.agent("idle", ctx=1000)
+    owe_wake(env)
+    halt = Path(cfg.compact["halt_file"])
+    halt.parent.mkdir(parents=True, exist_ok=True)
+    halt.touch()
+    typing(env, "")
+    read = len([c for c in env.fake.calls() if c["args"][:2] == ["agent", "read"]])
+    run(cfg, T0)
+    run(cfg, T0 + 30)
+    assert env.prompts() == []
+    assert len([c for c in env.fake.calls() if c["args"][:2] == ["agent", "read"]]) == read     # not even a look
+    assert len(inbox.held("s1", "reviewer")) == 1               # the .held mark stays
+    halt.unlink()
+    run(cfg, T0 + 60)
+    assert len(nudges(env)) == 1 and inbox.held("s1", "reviewer") == []
+    run(cfg, T0 + 90)
+    assert len(nudges(env)) == 1
+
+
+def test_an_owed_wake_and_an_idle_nudge_do_not_both_go_in_one_tick(env):
+    cfg = env.config(extra=NUDGE)
+    env.agent("idle", ctx=1000)
+    inbox_message("status?", T0 - 20 * 60)                    # due for an idle nudge
+    owe_wake(env)
+    typing(env, "")
+    run(cfg, T0)
+    [prompt] = env.prompts()
+    assert "OPEN-045" in prompt and "status?" not in prompt
+
+
+def test_owed_wake_does_not_wait_for_focus(env):
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n", focus_idle_minutes=15)
+    env.agent("idle", ctx=1000, focused=True)
+    owe_wake(env)
+    typing(env, "")
+    run(cfg, T0, attached=True, idle=5)          # the operator typed 5 s ago, in the focused pane
+    assert len(nudges(env)) == 1
+
+
 def test_a_nudge_held_by_a_draft_uses_up_no_try(env):
     cfg = env.config(extra=NUDGE)
     env.agent("idle", ctx=1000)
