@@ -100,6 +100,7 @@ These pages hold the manual that used to be the README: every command, setting a
   - [Reaction to an alarm](watches-and-watchdogs.md#reaction-to-an-alarm)
   - [Delivery, rewake and escalation](watches-and-watchdogs.md#delivery-rewake-and-escalation)
   - [Baseline and backlog](watches-and-watchdogs.md#baseline-and-backlog)
+  - [When GitHub or the disk fails](watches-and-watchdogs.md#when-github-or-the-disk-fails)
   - [Alarm log and commands (`hk alarms`)](watches-and-watchdogs.md#alarm-log-and-commands-hk-alarms)
 - [Session crons after a compact](watches-and-watchdogs.md#session-crons-after-a-compact)
 - [Lane governor](watches-and-watchdogs.md#lane-governor)
