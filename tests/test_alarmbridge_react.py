@@ -24,6 +24,7 @@ class RWorld(World):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self.timelines, self.states, self.fail_issue = {}, {}, set()
+        self.issue_error = "gh api: exit 1"
 
     def run(self, args):
         line = " ".join(args)
@@ -36,7 +37,7 @@ class RWorld(World):
         if m.group(2):
             return list(self.timelines.get(n, []))
         if n in self.fail_issue:
-            raise rh.GhError("gh api: exit 1")
+            raise rh.GhError(self.issue_error)
         return self.states[n]
 
 
@@ -356,6 +357,34 @@ def test_open_without_the_label_ends_the_alarm(tmp_path, monkeypatch):
     assert ISSUE_KEY not in w.state()["alarms"]
     (line,) = w.actions("alarm_dropped")
     assert (line["key"], line["reason"]) == (ISSUE_KEY, "unlabelled") and w.actions("alarm_fixed") == []
+
+
+@pytest.mark.parametrize("error", [
+    "gh api repos/acme/widgets/issues/7: exit 1: gh: Not Found (HTTP 404)",
+    "gh api repos/acme/widgets/issues/7: exit 1: gh: This issue was deleted (HTTP 410)"])
+def test_a_deleted_or_transferred_issue_ends_the_alarm(tmp_path, monkeypatch, error):
+    w, cfg = woken(tmp_path, monkeypatch)
+    w.issues = []
+    w.fail_issue, w.issue_error = {7}, error
+    res = w.tick(cfg, NOW + 5 * M)
+    assert ISSUE_KEY not in w.state()["alarms"] and res["failed"] == []
+    (line,) = w.actions("alarm_dropped")
+    assert (line["key"], line["reason"], line["agent"]) == (ISSUE_KEY, "issue gone", "agent-a")
+    assert w.actions("alarm_bridge_failed") == [] and w.actions("alarm_fixed") == []
+    w.tick(cfg, NOW + 10 * M)
+    assert len(issue_calls(w)) == 1                                         # it is not read again
+
+
+@pytest.mark.parametrize("error", [
+    "gh api repos/acme/widgets/issues/7: exit 1: gh: Server Error (HTTP 500)",
+    "gh api repos/acme/widgets/issues/7: exit 1: gh: Resource not accessible by integration (HTTP 403)",
+    "gh api repos/acme/widgets/issues/7: exit 1: HTTP 4041 Not Found"])
+def test_another_error_keeps_the_alarm_as_before(tmp_path, monkeypatch, error):
+    w, cfg = woken(tmp_path, monkeypatch)
+    w.issues = []
+    w.fail_issue, w.issue_error = {7}, error
+    res = w.tick(cfg, NOW + 5 * M)
+    assert ISSUE_KEY in w.state()["alarms"] and res["failed"] and w.actions("alarm_dropped") == []
 
 
 def test_a_failed_issue_read_keeps_the_alarm(tmp_path, monkeypatch):

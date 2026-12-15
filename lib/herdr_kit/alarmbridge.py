@@ -596,8 +596,9 @@ def mark_fixed(alarms, key, at, now, how, cfg=None, emit=None) -> None:
 
 def drop(alarms, key, reason, now, cfg=None, emit=None) -> None:
     """Ends the alarm `key` without a fix: `stale` keeps the record with `closed = "stale"` (`alarm_stale`), any other
-    reason (`repo gone`, `workflow gone`, `unlabelled`, `org removed`) removes it (`alarm_dropped`). The rest of its
-    incident goes on under a new root; after a stale member it keeps `stale_member`, so its fix is logged as stale."""
+    reason (`repo gone`, `workflow gone`, `unlabelled`, `issue gone`, `org removed`) removes it (`alarm_dropped`). The
+    rest of its incident goes on under a new root; after a stale member it keeps `stale_member`, so its fix is logged
+    as stale."""
     emit = emit or log
     rec = alarms[key]
     entry = {"at": iso(now), "key": key, "agent": rec.get("owner"), "pool": _pool(cfg, rec)}
@@ -1009,15 +1010,21 @@ def _timeline(cfg, alarms, key, events, now, note) -> None:
         mark_fixed(alarms, key, min(closes), now, "closed", cfg=cfg, emit=note)
 
 
+_GONE = re.compile(r"\bHTTP (?:404|410)\b")      # what gh prints for an issue that no longer exists: `(HTTP 404)`
+
+
 def _gone(cfg, alarms, run, key, now, note) -> None:
     """The open issue alarm `key` is missing from a complete search: closed fixes it at `closed_at` (and is its reaction
     when someone outside `ignore_actors` closed it after the first wake), open with the label keeps it (the search has
-    not caught up), open without it ends it (`unlabelled`). An issue that cannot be read is kept and read again in the
-    next pass."""
+    not caught up), open without it ends it (`unlabelled`), an issue that was deleted or transferred (gh says HTTP 404
+    or 410) ends it (`issue gone`). Any other issue that cannot be read is kept and read again in the next pass."""
     rec = alarms[key]
     try:
         got = read_issue(run, rec["repo"], rec["number"])
     except GhError as err:
+        if _GONE.search(str(err)):            # deleted (410) or transferred and no longer there (404)
+            drop(alarms, key, "issue gone", now, cfg=cfg, emit=note)
+            return
         note({"at": iso(now), "action": "alarm_bridge_failed", "step": "issue", "key": key, "agent": rec.get("owner"),
               "pool": _pool(cfg, rec), "error": str(err)[:300]})
         return
