@@ -38,6 +38,9 @@ An alarm on GitHub wakes the agent that owns it: an open alarm issue or a failed
   `rewake_minutes`, `escalate_minutes`, `max_age_days`, `backlog_hours`, `notify`, `skip_repos` and
   `[[alarm_bridge.owner]]` entries (`repo`, optional `workflow`, `agent`); every key is `user` class. State:
   `alarm-bridge.json` in `~/.local/state/herdr-kit/`.
+- Fix: a dialog whose key hints are in lower case (Claude Code 2.1.341 and later: `enter to confirm · esc to close`)
+  now holds the prompt like one in capitals; the input-box check read such a screen as `unknown` and let a prompt
+  through into the dialog.
 - Rollout: release, every copy of `hk`, then the keys with `enabled = false`; look at `hk alarms tick --dry-run` on live
   GitHub (it works while the bridge is off) before `enabled = true`.
 - Rollback: set `enabled = false`, then `hk compact install --release v0.70.3` (an install from archives: `hk compact
