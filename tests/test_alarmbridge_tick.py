@@ -80,13 +80,13 @@ class World:
                 raise rh.GhError("gh repo list: exit 1")
             return [{"name": r, "isArchived": False, "deleteBranchOnMerge": True,
                      "defaultBranchRef": {"name": self.branches.get(r, "main")}} for r in self.repos
-                    if m.group(1) == "acme"]
+                    if m.group(1).lower() == "acme"]
         q = re.escape(urllib.parse.quote_plus("org:ORG label:agent-alert is:issue is:open")).replace("ORG", r"([\w.-]+)")
         m = re.fullmatch(rf"api search/issues\?q={q}&per_page=100&page=(\d+)", line)
         if m:
             page = int(m.group(2))
-            rows = self.issues[(page - 1) * 100:page * 100] if m.group(1) == "acme" else []
-            return {"total_count": len(self.issues) if m.group(1) == "acme" else 0, "incomplete_results": False,
+            rows = self.issues[(page - 1) * 100:page * 100] if m.group(1).lower() == "acme" else []
+            return {"total_count": len(self.issues) if m.group(1).lower() == "acme" else 0, "incomplete_results": False,
                     "items": rows}
         m = re.fullmatch(r"api repos/([\w.-]+/[\w.-]+)/actions/workflows\?per_page=100&page=(\d+)", line)
         if m:
@@ -136,6 +136,44 @@ def test_the_orgs_of_repo_hygiene_are_used_when_none_are_set(tmp_path, monkeypat
     cfg.repo_hygiene["orgs"] = ["acme"]
     w.tick(cfg)
     assert len(w.sent) == 1
+
+
+@pytest.mark.parametrize("configured", ["ACME", "Acme"])
+def test_an_organisation_is_the_same_in_any_case(tmp_path, monkeypatch, configured):
+    """GitHub names are case-insensitive: the config's spelling is the one every key, repository and baseline uses."""
+    w = World(tmp_path, monkeypatch, [issue(7)], state=False)
+    cfg = make_cfg(orgs=[configured])
+    w.tick(cfg)
+    key = f"issue:{configured}/widgets#7"
+    assert list(w.state()["alarms"]) == [key] and w.rec(key)["repo"] == f"{configured}/widgets"
+    assert set(w.state()["baseline"]) == {configured} and len(w.sent) == 1 and w.actions("alarm_skipped") == []
+    assert f"{configured}/widgets" in w.sent[0][1]
+    w.tick(cfg, NOW + 6 * 60)
+    assert len(w.sent) == 1 and w.actions("alarm_dropped") == []
+
+
+def test_an_old_state_in_another_case_is_carried_over_not_dropped(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, [issue(7)], state=False)
+    w.tick(make_cfg(orgs=["acme"]))                               # woken, recorded under the spelling `acme`
+    old = w.state()
+    assert list(old["alarms"]) == ["issue:acme/widgets#7"] and len(w.sent) == 1
+    old["alarms"]["issue:acme/widgets#7"]["linked"] = None
+    old["repos"] = {"acme/widgets": {"at": NOW, "branch": "main", "workflows": []}}
+    old["skipped"] = {"issue:acme/gadgets#3": NOW}
+    ab.save_state(w.path, old)
+    w.tick(make_cfg(orgs=["ACME"]), NOW + 6 * 60)                 # the config's spelling changed
+    state = w.state()
+    assert list(state["alarms"]) == ["issue:ACME/widgets#7"]
+    rec = state["alarms"]["issue:ACME/widgets#7"]
+    assert rec["repo"] == "ACME/widgets" and rec["woken"] == old["alarms"]["issue:acme/widgets#7"]["woken"]
+    assert set(state["baseline"]) == {"ACME"} and state["baseline"]["ACME"]["done"] is not None
+    assert "ACME/widgets" in state["repos"] and "acme/widgets" not in state["repos"]
+    assert len(w.sent) == 1 and w.actions("alarm_dropped") == [] and len(w.actions("alarm_baseline")) == 1
+
+
+def test_orgs_that_differ_only_in_case_are_one(tmp_path, monkeypatch):
+    cfg = make_cfg(orgs=["acme", "ACME", "other"])
+    assert ab.orgs_of(cfg) == ["acme", "other"]
 
 
 def test_one_issue_wakes_its_owner_exactly_once(tmp_path, monkeypatch):

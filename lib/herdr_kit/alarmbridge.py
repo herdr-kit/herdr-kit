@@ -138,8 +138,13 @@ def locked(path, wait: float = 0.0):
 
 
 def orgs_of(cfg) -> list[str]:
-    """The organisations whose alarms are read: `alarm_bridge.orgs`, or else those of `[repo_hygiene]`."""
-    return list(cfg.alarm_bridge["orgs"] or cfg.repo_hygiene["orgs"])
+    """The organisations whose alarms are read: `alarm_bridge.orgs`, or else those of `[repo_hygiene]`. GitHub names
+    are case-insensitive: one that differs from an earlier one only in case is left out, and the spelling of the config
+    is the one the state keeps (`_respell`)."""
+    seen = {}
+    for org in cfg.alarm_bridge["orgs"] or cfg.repo_hygiene["orgs"]:
+        seen.setdefault(org.lower(), org)
+    return list(seen.values())
 
 
 # --- GitHub, read-only ------------------------------------------------------------------------------------------------
@@ -251,6 +256,8 @@ def search_issues(run, org, label, now=None, quiet=False):
                 repo = str(it["repository_url"]).rsplit("/repos/", 1)[-1]
                 if not _FULL.fullmatch(repo) or not isinstance(it["number"], int):
                     raise ValueError(f"repository {repo!r}, number {it['number']!r}")
+                if repo.split("/")[0].lower() == org.lower():
+                    repo = f"{org}/{repo.split('/', 1)[1]}"          # the config's spelling of the organisation
                 workflow, alert = title_facts(it.get("title"))
                 rows.append({"repo": repo, "number": it["number"], "author": actor((it.get("user") or {}).get("login")),
                              "created": repohygiene.parse_ts(it["created_at"]), "updated": str(it.get("updated_at") or ""),
@@ -943,6 +950,41 @@ def _logged_failures(state, now) -> dict:
     return state["failed_logged"]
 
 
+def _respell(state, alarms, orgs) -> None:
+    """Gives every record of `state` the spelling of its organisation that the config uses (`orgs`; GitHub names are
+    case-insensitive): the keys of the alarms and of the skipped issues, `repo` and `linked` of an alarm, the keys of
+    `repos` and `baseline`. A spelling that is already there wins over a renamed one."""
+    canon = {o.lower(): o for o in orgs}
+
+    def repo_of(repo):
+        org, _, name = str(repo).partition("/")
+        return f"{canon[org.lower()]}/{name}" if org.lower() in canon else repo
+
+    def key_of(key):
+        kind, _, rest = str(key).partition(":")
+        return f"{kind}:{repo_of(rest)}"
+
+    def renamed(table, how):
+        out = {how(k): v for k, v in table.items() if how(k) == k}
+        for k, v in table.items():
+            out.setdefault(how(k), v)
+        return out
+
+    for rec in alarms.values():
+        if isinstance(rec, dict):
+            if isinstance(rec.get("repo"), str):
+                rec["repo"] = repo_of(rec["repo"])
+            if isinstance(rec.get("linked"), str):
+                rec["linked"] = key_of(rec["linked"])
+    for name, how in (("alarms", key_of), ("skipped", key_of), ("repos", repo_of),
+                      ("baseline", lambda org: canon.get(str(org).lower(), org))):
+        table = alarms if name == "alarms" else state.get(name)
+        if isinstance(table, dict):
+            fixed = renamed(table, how)
+            table.clear()
+            table.update(fixed)
+
+
 def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
     """The records of an organisation no longer in `orgs`: an open one ends (`alarm_dropped`, reason `org removed`, in
     `out["dropped"]`; no wake, no escalation, no message), an ended one is deleted without a line, and its repositories
@@ -1259,6 +1301,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     def failed(step, err, **extra):
         note({"at": iso(now), "action": "alarm_bridge_failed", "step": step, "error": str(err)[:300], **extra})
 
+    _respell(state, alarms, orgs_of(cfg))
     _forget(cfg, state, alarms, orgs_of(cfg), now, note, out)
     base = _baseline(state, orgs_of(cfg))
     since = {}                    # org: the start of its baseline, for the orgs in one in this pass
