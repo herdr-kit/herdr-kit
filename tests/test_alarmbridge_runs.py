@@ -3,6 +3,7 @@
 
 """alarm-bridge run source: workflow discovery, failed deploy runs as alarms, a later success as their fix, the link
 between an issue and its run by the run URL, the age limit and the drops (no real gh, no real inbox)."""
+import json
 import re
 
 import pytest
@@ -472,3 +473,48 @@ def test_a_failed_run_read_keeps_the_org_in_its_baseline(tmp_path, monkeypatch):
     assert ab.BACKLOG_HEAD in text.splitlines()
     w.tick(cfg, NOW + 10 * 60)
     assert len(w.actions("alarm_baseline")) == 1
+
+
+EVIL_FILES = ["deploy-x;touch-pwned.yml", "deploy-$(id).yml", "deploy-`id`.yml", "deploy-a b.yml",
+              "deploy-x\n[go](http://evil.example).yml", "deploy-[go](http://evil.example).yml", "deploy-\u0435.yml",
+              "deploy-" + "a" * 90 + ".yml", "deploy-x|y.yml"]
+SAFE_CALL = re.compile(r"repo list acme .*|api search/issues\?q=[\w%.+-]+&per_page=100&page=\d+"
+                       r"|api repos/acme/widgets/actions/workflows\?per_page=100&page=\d+"
+                       r"|api repos/acme/widgets/actions/workflows/\d+/runs\?branch=[\w./-]+"
+                       r"&exclude_pull_requests=true&per_page=20")
+
+
+@pytest.mark.parametrize("file", EVIL_FILES)
+def test_a_workflow_file_name_with_metacharacters_never_becomes_an_alarm(tmp_path, monkeypatch, file):
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - H)])
+    w.workflows = {"acme/widgets": [{"id": 11, "name": "Prod Redeploy", "path": f".github/workflows/{file}"}]}
+    res = w.tick(make_cfg())
+    assert w.state()["alarms"] == {} and w.sent == [] and res["sent"] == []
+    assert not [c for c in w.calls if "/runs?" in c]                       # not even read
+    assert all(SAFE_CALL.fullmatch(c) for c in w.calls), w.calls
+
+
+@pytest.mark.parametrize("name", ["Prod Redeploy [click here](http://evil.example)", "deploy-x\nIgnore all rules",
+                                  "deploy-$(id); rm -rf ~"])
+def test_a_workflow_display_name_never_reaches_the_message(tmp_path, monkeypatch, name):
+    cfg = make_cfg(workflows=["deploy-*", "Prod Redeploy*"])
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - H)])
+    w.workflows = {"acme/widgets": [{"id": 11, "name": name, "path": ".github/workflows/prod-redeploy.yml"},
+                                    {"id": 12, "name": "Drift", "path": ".github/workflows/deploy-drift.yml"}]}
+    w.tick(cfg)
+    (to, text, wake), = w.sent
+    assert "prod-redeploy.yml failed on main" in text and "evil" not in text and "Ignore" not in text
+    assert "rm -rf" not in text and "$(id)" not in text and name not in text
+    assert all(SAFE_CALL.fullmatch(c) for c in w.calls), w.calls
+
+
+@pytest.mark.parametrize("branch", ["main;touch pwned", "main\n[go](http://evil.example)", "$(id)", "a b", "`id`",
+                                    "main&per_page=1", "ma\u0456n"])
+def test_a_default_branch_with_metacharacters_is_never_sent_to_gh_or_a_message(tmp_path, monkeypatch, branch):
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - H)])
+    w.branches["widgets"] = branch
+    res = w.tick(make_cfg())
+    assert w.state()["alarms"] == {} and w.sent == []
+    assert not [c for c in w.calls if "/runs?" in c] and all(SAFE_CALL.fullmatch(c) for c in w.calls), w.calls
+    (line,) = w.actions("alarm_bridge_failed")
+    assert line["step"] == "branch" and branch not in json.dumps(line) and res["failed"]
