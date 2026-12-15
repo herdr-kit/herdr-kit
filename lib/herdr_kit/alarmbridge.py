@@ -111,10 +111,17 @@ def _write(path, doc, now) -> bool:
     return False
 
 
-def _current(path) -> dict:
-    """The state document: the file, or the newer one this process could not write."""
+def current_state(path) -> dict:
+    """The state document: the file, or the newer one this process could not write. A reaction that `hk alarms ack`
+    wrote into the file since (another process) is carried into the newer one, so the next save does not drop it."""
     state, pending = load_state(path), _UNSAVED.get(str(path))
     if isinstance(pending, dict) and (pending.get("last_run") or 0) >= (state.get("last_run") or 0):
+        mine, theirs = pending.get("alarms"), state.get("alarms")
+        if isinstance(mine, dict) and isinstance(theirs, dict):
+            for key, rec in theirs.items():
+                if isinstance(rec, dict) and rec.get("reacted") and isinstance(mine.get(key), dict) \
+                        and not mine[key].get("reacted"):
+                    mine[key]["reacted"] = rec["reacted"]
         return pending
     return state
 
@@ -910,7 +917,7 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     with locked(path) as got:
         if not got:
             return {**out, "busy": True}
-        state = _current(path)             # read again under the lock: another pass may have just written it
+        state = current_state(path)             # read again under the lock: another pass may have just written it
         if _gated(cfg, state, now, path):
             return out
         if not _write(path, {**state, "last_run": now}, now):       # the probe: with no file to record in, send nothing
@@ -1539,7 +1546,7 @@ def ack(cfg, key, by, now=None, path=None, wait=ACK_WAIT) -> str:
     with locked(path, wait) as got:
         if not got:
             return "busy"
-        state = load_state(path)
+        state = current_state(path)       # the newest state: the one this process could not write, else the file
         alarms = state.get("alarms") if isinstance(state.get("alarms"), dict) else {}
         if not isinstance(alarms.get(key), dict):
             return "unknown"
@@ -1549,8 +1556,13 @@ def ack(cfg, key, by, now=None, path=None, wait=ACK_WAIT) -> str:
         lines = []                                 # logged only once the reaction is on disk
         if not mark_reacted(alarms, key, now, "ack", by, now, cfg=cfg, emit=lines.append):
             return "already"
-        if not save_state(path, {**state, "alarms": alarms}):
+        doc = {**state, "alarms": alarms}
+        if not save_state(path, doc):
+            if str(path) in _UNSAVED:         # the newest state stays the one the next save writes, with this reaction
+                _UNSAVED[str(path)] = doc
             return "unwritable"
+        _UNSAVED.pop(str(path), None)         # the file now holds the newest state
+        _LAST_RUN.pop(str(path), None)
         for entry in lines:
             log(entry)
         return "acked"

@@ -22,7 +22,9 @@ Review fixes of the alarm bridge. No config change; two additive keys in `alarm-
 - A state file that cannot be written no longer repeats a wake every tick: a pass first writes `last_run`; when that
   fails it reads and sends nothing and logs one `alarm_state_write_failed`, and a write that fails after a delivery
   stops the pass. The process keeps the interval and the newest state meanwhile, so a delivery is delayed, never sent
-  twice. `hk alarms ack` says it could not record the reaction (exit 2).
+  twice. `hk alarms ack` says it could not record the reaction (exit 2). An ack made after a failed save is applied
+  on top of the newest state and written with it by the next successful save. That state is kept in memory only:
+  if the process restarts before the disk works again, the alarms woken in the failed pass are woken once more.
 - Rate limit: a `gh` error that says rate limit (or HTTP 403/429 with `Retry-After`) ends the pass and keeps the bridge
   off for 15 minutes, twice as long for each hit in a row up to 2 hours, until a pass completes (`backoff_until`; one
   `alarm_bridge_backoff` line per hit). The same `alarm_bridge_failed` line is logged once an hour (`failed_logged`).
