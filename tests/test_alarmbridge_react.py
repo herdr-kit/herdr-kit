@@ -56,8 +56,16 @@ def woken(tmp_path, monkeypatch, cfg=None, **kw):
     return w, cfg
 
 
-def ev(event, who, at, user=False):
-    return {"event": event, ("user" if user else "actor"): {"login": who}, "created_at": ts(at)}
+def ev(event, who, at, user=False, assoc="MEMBER", source="acme/other"):
+    """A timeline event as GitHub serves it: a comment carries the commenter's `author_association`, a cross-reference
+    the repository and the `author_association` of its source issue (a trusted one by default)."""
+    e = {"event": event, ("user" if user else "actor"): {"login": who}, "created_at": ts(at)}
+    if event == "commented" and assoc:
+        e["author_association"] = assoc
+    if event == "cross-referenced":
+        e["source"] = {"type": "issue", "issue": {"number": 3, "repository": {"full_name": source},
+                                                   **({"author_association": assoc} if assoc else {})}}
+    return e
 
 
 def touch(w, n, at):
@@ -609,15 +617,98 @@ def test_read_timeline_and_issue_shapes():
         return {"state": "closed", "closed_at": ts(NOW), "closed_by": {"login": "app/github-actions"},
                 "labels": [{"name": "agent-alert"}]}
     assert ab.read_timeline(run, "acme/widgets", 7) == [
-        {"event": "commented", "actor": "acme-agent[bot]", "at": NOW},
-        {"event": "labeled", "actor": "alice", "at": NOW + 1}]
+        {"event": "commented", "actor": "acme-agent[bot]", "at": NOW, "trusted": False},
+        {"event": "labeled", "actor": "alice", "at": NOW + 1, "trusted": True}]
     assert ab.read_issue(run, "acme/widgets", 7) == {"state": "closed", "closed_at": NOW,
                                                     "closed_by": "github-actions[bot]", "labels": ["agent-alert"]}
     with pytest.raises(rh.GhError):
         ab.read_timeline(lambda args: {"message": "Not Found"}, "acme/widgets", 7)
     with pytest.raises(rh.GhError):
         ab.read_issue(lambda args: [], "acme/widgets", 7)
-    assert ab.timeline_reaction([{"event": "commented", "actor": "app/github-actions", "at": NOW + 5}], NOW,
-                                ["github-actions[bot]"]) is None
-    assert ab.timeline_reaction([{"event": "assigned", "actor": "app/acme-agent", "at": NOW + 5}], NOW,
+    assert ab.timeline_reaction([{"event": "commented", "actor": "app/github-actions", "at": NOW + 5, "trusted": True}],
+                                NOW, ["github-actions[bot]"]) is None
+    assert ab.timeline_reaction([{"event": "assigned", "actor": "app/acme-agent", "at": NOW + 5, "trusted": True}], NOW,
                                 ["github-actions[bot]"]) == (NOW + 5, "assigned", "acme-agent[bot]")
+
+
+STRANGERS = ["NONE", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN", None]
+TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"]
+
+
+def react_to(tmp_path, monkeypatch, event):
+    w, cfg = woken(tmp_path, monkeypatch)
+    w.timelines[7] = [event]
+    touch(w, 7, NOW + 10 * M)
+    w.tick(cfg, NOW + 15 * M)
+    return w, cfg
+
+
+@pytest.mark.parametrize("assoc", STRANGERS)
+def test_a_stranger_comment_is_no_reaction(tmp_path, monkeypatch, assoc):
+    w, cfg = react_to(tmp_path, monkeypatch, ev("commented", "mallory", NOW + 10 * M, assoc=assoc))
+    assert w.rec(ISSUE_KEY)["reacted"] is None and w.actions("alarm_reacted") == []
+    w.tick(cfg, NOW + 61 * M)                                       # the alarm is still woken again
+    assert len(w.actions("alarm_rewoken")) == 1
+
+
+@pytest.mark.parametrize("assoc", TRUSTED)
+def test_a_collaborator_comment_is_a_reaction(tmp_path, monkeypatch, assoc):
+    w, _ = react_to(tmp_path, monkeypatch, ev("commented", "alice", NOW + 10 * M, assoc=assoc))
+    assert w.rec(ISSUE_KEY)["reacted"] == {"at": NOW + 10 * M, "how": "commented", "by": "alice"}
+
+
+def test_a_stranger_comment_before_a_collaborator_one_does_not_hide_it(tmp_path, monkeypatch):
+    w, cfg = react_to(tmp_path, monkeypatch, ev("commented", "mallory", NOW + 5 * M, assoc="NONE"))
+    w.timelines[7].append(ev("commented", "alice", NOW + 8 * M))
+    touch(w, 7, NOW + 9 * M)
+    w.tick(cfg, NOW + 20 * M)
+    assert w.rec(ISSUE_KEY)["reacted"] == {"at": NOW + 8 * M, "how": "commented", "by": "alice"}
+
+
+@pytest.mark.parametrize("assoc,source,counts", [
+    ("MEMBER", "acme/other", True), ("OWNER", "ACME/Other", True), ("COLLABORATOR", "acme/other", True),
+    ("NONE", "acme/other", False), ("CONTRIBUTOR", "acme/other", False), (None, "acme/other", False),
+    ("MEMBER", "evil/other", False), ("MEMBER", "acmefoo/other", False), ("OWNER", "evil/acme", False)])
+def test_a_cross_reference_counts_only_from_the_same_organisation(tmp_path, monkeypatch, assoc, source, counts):
+    w, _ = react_to(tmp_path, monkeypatch, ev("cross-referenced", "bob", NOW + 10 * M, assoc=assoc, source=source))
+    assert (w.rec(ISSUE_KEY)["reacted"] is not None) is counts
+
+
+def test_a_cross_reference_names_its_repository_by_url_or_not_at_all(tmp_path, monkeypatch):
+    by_url = ev("cross-referenced", "bob", NOW + 10 * M)
+    issue_ = by_url["source"]["issue"]
+    issue_["repository_url"] = "https://api.github.com/repos/acme/other"
+    del issue_["repository"]
+    w, _ = react_to(tmp_path, monkeypatch, by_url)
+    assert w.rec(ISSUE_KEY)["reacted"]["how"] == "cross-referenced"
+
+
+@pytest.mark.parametrize("source", [
+    {}, {"type": "issue"}, {"issue": {"author_association": "OWNER"}},
+    {"issue": {"repository_url": "https://api.github.com/repos/evil/x", "author_association": "OWNER"}},
+    {"issue": {"repository": "acme/other", "author_association": "OWNER"}}])
+def test_a_cross_reference_without_a_usable_source_is_no_reaction(tmp_path, monkeypatch, source):
+    bare = ev("cross-referenced", "bob", NOW + 10 * M)
+    bare["source"] = source
+    w, _ = react_to(tmp_path, monkeypatch, bare)
+    assert w.rec(ISSUE_KEY)["reacted"] is None
+
+
+@pytest.mark.parametrize("event", ["assigned", "labeled", "closed"])
+def test_the_other_events_need_write_access_and_count(tmp_path, monkeypatch, event):
+    w, _ = react_to(tmp_path, monkeypatch, ev(event, "mallory", NOW + 10 * M, assoc=None))
+    assert w.rec(ISSUE_KEY)["reacted"]["how"] == event
+
+
+def test_a_comment_of_an_ignored_actor_is_a_recurrence_whatever_its_association(tmp_path, monkeypatch):
+    w, _ = react_to(tmp_path, monkeypatch, ev("commented", "github-actions[bot]", NOW + 10 * M, assoc=None))
+    assert w.rec(ISSUE_KEY)["recurrences"] == 1 and w.rec(ISSUE_KEY)["reacted"] is None
+
+
+def test_read_timeline_marks_who_may_react():
+    events = [ev("commented", "a", NOW), ev("commented", "b", NOW + 1, assoc="NONE"),
+              ev("commented", "c", NOW + 2, assoc=None),
+              ev("cross-referenced", "d", NOW + 3), ev("cross-referenced", "e", NOW + 4, source="evil/x"),
+              ev("assigned", "f", NOW + 5)]
+    got = ab.read_timeline(lambda args: events, "acme/widgets", 7)
+    assert [e["trusted"] for e in got] == [True, False, False, True, False, True]

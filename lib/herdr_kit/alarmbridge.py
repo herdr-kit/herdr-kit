@@ -272,10 +272,37 @@ def recent_runs(run, repo, wf_id, branch) -> list[dict]:
     return out
 
 
+WRITERS = {"OWNER", "MEMBER", "COLLABORATOR"}      # the `author_association` of someone who belongs to the repository
+
+
+def _same_org(repo, other) -> bool:
+    org = repo.split("/")[0].lower()
+    return isinstance(other, str) and other.count("/") == 1 and other.split("/")[0].lower() == org
+
+
+def _trusted(e, repo) -> bool:
+    """Whether the timeline event `e` of an issue of `repo` may count as a reaction. On a public repository anyone can
+    comment on an issue, or mention it from an issue of their own, so a comment counts only from someone who belongs to
+    the repository (`WRITERS`) and a cross-reference only from an issue of the same organisation by one of them; a
+    missing field is no trust. Every other kind of event (assigned, labeled, closed, ...) needs write access."""
+    if e.get("event") == "commented":
+        return e.get("author_association") in WRITERS
+    if e.get("event") != "cross-referenced":
+        return True
+    issue = (e.get("source") or {}).get("issue") if isinstance(e.get("source"), dict) else None
+    if not isinstance(issue, dict) or issue.get("author_association") not in WRITERS:
+        return False
+    named = issue.get("repository")
+    named = named.get("full_name") if isinstance(named, dict) else None
+    if named is None and isinstance(issue.get("repository_url"), str):
+        named = issue["repository_url"].rsplit("/repos/", 1)[-1]
+    return _same_org(repo, named)
+
+
 def read_timeline(run, repo, number) -> list[dict]:
-    """The events of issue `number` of `repo`, as [{"event", "actor", "at"}] (`actor` normalised by `actor`, from
-    `actor.login`, else `user.login`); an event without a `created_at` (a commit) is left out. Raises GhError on an
-    answer of another shape."""
+    """The events of issue `number` of `repo`, as [{"event", "actor", "at", "trusted"}] (`actor` normalised by `actor`,
+    from `actor.login`, else `user.login`; `trusted` as `_trusted`); an event without a `created_at` (a commit) is left
+    out. Raises GhError on an answer of another shape."""
     answer = run(["api", f"repos/{repo}/issues/{number}/timeline?per_page={PER_PAGE}", "--paginate"])
     if not isinstance(answer, list):
         raise GhError("gh api issues/timeline: unexpected output")
@@ -286,7 +313,7 @@ def read_timeline(run, repo, number) -> list[dict]:
                 continue
             who = (e.get("actor") or {}).get("login") or (e.get("user") or {}).get("login")
             out.append({"event": str(e.get("event") or ""), "actor": actor(who),
-                        "at": repohygiene.parse_ts(e["created_at"])})
+                        "at": repohygiene.parse_ts(e["created_at"]), "trusted": _trusted(e, repo)})
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise GhError(f"gh api issues/timeline: unexpected answer ({type(err).__name__}: {err})") from err
     return out
@@ -542,11 +569,12 @@ REACTION_EVENTS = {"commented", "assigned", "labeled", "cross-referenced", "clos
 
 def timeline_reaction(events, since, ignore):
     """(at, event, actor) of the first issue event after `since` that is a reaction: one of REACTION_EVENTS by an actor
-    outside `ignore` (both normalised by `actor`, so both bot shapes match); None when there is none."""
+    outside `ignore` (both normalised by `actor`, so both bot shapes match) and `trusted` (`read_timeline`: an event
+    without that mark is not); None when there is none."""
     ignore = {actor(a) for a in ignore}
     for e in sorted(events, key=lambda e: e["at"]):
         who = actor(e["actor"])
-        if e["at"] > since and e["event"] in REACTION_EVENTS and who and who not in ignore:
+        if e["at"] > since and e["event"] in REACTION_EVENTS and e.get("trusted") is True and who and who not in ignore:
             return e["at"], e["event"], who
     return None
 
