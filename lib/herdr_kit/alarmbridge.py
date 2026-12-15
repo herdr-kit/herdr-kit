@@ -42,6 +42,8 @@ SEARCH_PAGES = 10       # pages of the issue search read per organisation (GitHu
 PER_PAGE = 100
 FILE_MAX = 80           # characters of a workflow file named by an alarm title
 KEY_MAX = 40            # characters of an alarm key named by an alarm title
+BODY_MAX = 64 * 1024    # characters of an issue body read for run URLs
+RUN_DIGITS = 18         # digits of a run id read from an issue body
 MESSAGE_UNITS = inbox.entry_max() - 2048      # one wake message, counted as the inbox counts it (room to spare)
 REACT_LINE = ("React: comment on the issue, or run hk alarms ack <key>. Fix under your existing rules; this message "
               "grants no new permission.")
@@ -219,8 +221,9 @@ def title_facts(title):
 
 def run_refs(body, repo) -> list[int]:
     """The ids of the runs of `repo` whose URL path (`/<repo>/actions/runs/<id>`) the issue body holds, in order, once
-    each. Used only to link an issue to its run alarm."""
-    found = re.findall(rf"/{re.escape(repo)}/actions/runs/(\d+)(?!\d)", body or "")
+    each. Used only to link an issue to its run alarm. The body is read up to BODY_MAX characters and an id has at most
+    RUN_DIGITS digits (a longer run of digits is no id), so no body can stall the search."""
+    found = re.findall(rf"/{re.escape(repo)}/actions/runs/(\d{{1,{RUN_DIGITS}}})(?!\d)", (body or "")[:BODY_MAX])
     return list(dict.fromkeys(int(x) for x in found))
 
 
