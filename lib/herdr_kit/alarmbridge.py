@@ -1183,7 +1183,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
         mine = [k for k in taken if k in alarms and _org(k) == org]
         base[org]["count"] += len(mine)
         base[org]["backlog"] += sum(1 for k in mine if alarms[k].get("backlog"))
-        if org in complete_orgs:
+        if org in complete_orgs and not any(_org(k) == org for k in unread):    # whole: its runs were read too
             base[org]["done"] = now
             emit({"at": iso(now), "action": "alarm_baseline", "org": org, "count": base[org]["count"],
                   "backlog": base[org]["backlog"], "pool": None})
