@@ -219,11 +219,10 @@ Each pass reads, per organisation, the non-archived repositories (`gh repo list 
 `skip_repos`), then the open issues `org:<org> label:<label> is:issue is:open` through the REST search (pages of 100, at
 most 10). An issue of a repository outside that list (archived, skipped) is no alarm. An issue whose author is not in
 `authors` is no alarm either, since anyone may set a label: it is logged once as `alarm_skipped`. Both bot shapes `gh`
-prints (`app/<name>` and `<name>[bot]`) match `authors` and `ignore_actors`, and logins are compared without regard to case, as on GitHub. Organisation
-names are
-case-insensitive, as on GitHub: entries of `orgs` that differ only in case are one, and the state keeps every key,
-repository and baseline in the spelling of the config (a state written under another spelling is renamed in the next
-pass, not dropped).
+prints (`app/<name>` and `<name>[bot]`) match `authors` and `ignore_actors`, and logins are compared without regard to
+case, as on GitHub. Organisation names are case-insensitive, as on GitHub: entries of `orgs` that differ only in case
+are one, and the state keeps every key, repository and baseline in the spelling of the config (a state written under
+another spelling is renamed in the next pass, not dropped).
 
 The workflows of each repository are read once a day; those whose name, or file name without `.yml`/`.yaml`, matches a
 `workflows` pattern are run sources. Every pass reads the newest 20 runs of each such workflow on the default branch, in
@@ -285,10 +284,10 @@ rewakes and the escalation, and the alarm stays listed (state `reacted`) until i
   when the issue's `updated_at` changed. App bots of your agents and people with a token count; `ignore_actors` do not.
   On a public repository anyone can comment or mention an issue, so a `commented` event counts only from someone who
   belongs to the repository (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), and a `cross-referenced` one
-  only when the person who made the reference is the author of the source issue, that author belongs to the
-  repository and the issue is of the same organisation (logins are compared without regard to case). A missing
-  field counts for nothing. The other events need write access and count as they come. A comment that does not count is still a recurrence when its author is in
-  `ignore_actors`, and nothing else.
+  only when the person who made the reference is the author of the source issue, that author belongs to the repository
+  and the issue is of the same organisation (logins are compared without regard to case). A missing field counts for
+  nothing. The other events need write access and count as they come. A comment that does not count is still a
+  recurrence when its author is in `ignore_actors`, and nothing else.
 - On a run alarm: a rerun of one of its failed runs (`run_attempt` above 1, `how` `rerun`) or a `workflow_dispatch` of
   its workflow (`dispatch`), in any status, by its triggering actor (else its actor). A push (fix-forward) is no
   reaction, but its green run is the fix.
@@ -345,13 +344,13 @@ After `rewake_minutes` from its last wake the rewake and escalation rules above 
 
 An organisation is in its baseline from its first pass until one pass has read it whole (its repository list and a
 complete search, and every run it names read); a missing or unreadable `alarm-bridge.json` puts every organisation back
-in it, and an organisation added later gets its own. A pass in which a run read, or the list of a repository's workflows, failed leaves its
-organisation in the baseline, so a transient `gh` error never turns old red runs into a burst of new alarms. An alarm found during the
-baseline that started more than `backlog_hours` before the baseline began is backlog: it is woken once, under the
-backlog heading of the message, with no rewake and no escalation, and is left out of the medians (`backlog: true` on its
-`alarm_reacted` and `alarm_fixed`). Anything younger is an ordinary alarm. When an organisation leaves its baseline, one
-`alarm_baseline` line logs `org`, `count` (the alarms it took) and `backlog` (how many of them are backlog), so a lost
-state file is never a silent baseline.
+in it, and an organisation added later gets its own. A pass in which a run read, or the list of a repository's
+workflows, failed leaves its organisation in the baseline, so a transient `gh` error never turns old red runs into a
+burst of new alarms. An alarm found during the baseline that started more than `backlog_hours` before the baseline began
+is backlog: it is woken once, under the backlog heading of the message, with no rewake and no escalation, and is left
+out of the medians (`backlog: true` on its `alarm_reacted` and `alarm_fixed`). Anything younger is an ordinary alarm.
+When an organisation leaves its baseline, one `alarm_baseline` line logs `org`, `count` (the alarms it took) and
+`backlog` (how many of them are backlog), so a lost state file is never a silent baseline.
 
 ### When GitHub or the disk fails
 
@@ -410,9 +409,9 @@ messages to sessions of those pools and their blocked and dropped alarms; read f
 single pool. A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
 
 State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
-atomically through a new temp file with a unique name (created exclusively, never through a link, so a file or a
-link left at any name never blocks a write and is never followed or truncated). Every pass and every `ack` takes an exclusive lock on `alarm-bridge.json.lock`, so they never interleave; a
-dry run takes none.
+atomically through a new temp file with a unique name (created exclusively, never through a link, so a file or a link
+left at any name never blocks a write and is never followed or truncated). Every pass and every `ack` takes an exclusive
+lock on `alarm-bridge.json.lock`, so they never interleave; a dry run takes none.
 
 The `gh` calls are a fixed list of reads with the query in the path: repo hygiene's `repo list`, the issue search, one
 issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch. Any other call,
