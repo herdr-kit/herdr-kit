@@ -5,6 +5,7 @@
 import urllib.parse
 
 import pytest
+from test_alarmbridge_tick import World, issue
 
 from herdr_kit import alarmbridge as ab, config, repohygiene as rh
 
@@ -153,3 +154,22 @@ def test_owner_for_workflow_override():
                       {"repo": "acme/*", "workflow": "prod-*.yml", "agent": "agent-b"}])
     assert ab.owner_for(first, "acme/widgets", "prod-redeploy.yml", {}) == "agent-c"          # the first match wins
     assert ab.owner_for(make_cfg(hygiene_owners=()), "acme/gadgets", None, {"acme/gadgets": "agent-c"}) == "agent-c"
+
+
+def test_run_refs_survive_a_huge_digit_run():
+    ref = "/acme/widgets/actions/runs/"
+    assert ab.run_refs(f"{ref}{'9' * 5000} and {ref}42", "acme/widgets") == [42]
+    assert ab.run_refs(f"{ref}{'1' * 18} {ref}{'1' * 19} {ref}{'2' * 40}7", "acme/widgets") == [int("1" * 18)]
+    assert ab.run_refs(f"{ref}7 " + "5" * 100_000, "acme/widgets") == [7]
+
+
+def test_run_refs_read_only_the_first_64_kib_of_a_body():
+    ref = "/acme/widgets/actions/runs/"
+    assert ab.run_refs("x" * (64 * 1024 - 40) + f" {ref}5", "acme/widgets") == [5]
+    assert ab.run_refs("x" * (64 * 1024) + f" {ref}5", "acme/widgets") == []
+
+
+def test_an_issue_with_a_huge_digit_run_is_still_read(tmp_path, monkeypatch):
+    body = f"/acme/widgets/actions/runs/{'9' * 5000} /acme/widgets/actions/runs/42"
+    rows, complete = ab.search_issues(World(tmp_path, monkeypatch, [issue(7, body=body)]).run, "acme", "agent-alert")
+    assert complete and rows[0]["refs"] == [42]
