@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from docs_text import manual
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 
 ROOT = Path(__file__).resolve().parent.parent
 

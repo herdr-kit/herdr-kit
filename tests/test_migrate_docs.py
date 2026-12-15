@@ -14,7 +14,7 @@ import pytest
 
 from herdr_kit import cli, config, handoff, keys, migrate, migrate_ledger
 from docs_text import body, manual
-from private_docs import changelog_entry, private_doc
+from release_docs import changelog_entry, private_doc
 
 ROOT = Path(__file__).resolve().parents[1]
 README = manual()

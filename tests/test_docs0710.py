@@ -7,7 +7,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from private_docs import changelog_entry, is_private_repo
+from release_docs import changelog_entry, is_private_repo
 from test_docs0663 import bullet
 from test_docs0664 import public_changelog
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from herdr_kit import cli, config, keys, providers
 from herdr_kit.providers import codex
 from docs_text import body, manual
-from private_docs import changelog_entry, private_doc
+from release_docs import changelog_entry, private_doc
 
 ROOT = Path(__file__).resolve().parents[1]
 README = manual()

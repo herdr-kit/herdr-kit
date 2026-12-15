@@ -7,7 +7,7 @@ the current release, tests/test_docs0665.py.)"""
 import re
 from pathlib import Path
 
-from private_docs import changelog_entry, is_private_repo
+from release_docs import changelog_entry, is_private_repo
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

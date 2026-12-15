@@ -39,7 +39,7 @@ def pattern(name: str, root: Path = ROOT) -> re.Pattern:
 
     A token that is absent skips the test in a tree that is not the private repository (the public token file
     carries fewer tokens) and fails in the private repository, where a token that disappeared is a defect."""
-    from private_docs import is_private_repo     # here, not at the top: a tree holding only the exempt files must still import this module
+    from release_docs import is_private_repo     # here, not at the top: a tree holding only the exempt files must still import this module
 
     spec = load().get("tokens", {}).get(name)
     if spec is None:

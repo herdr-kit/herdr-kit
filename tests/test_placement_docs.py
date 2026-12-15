@@ -12,7 +12,7 @@ import pytest
 
 from docs_text import manual
 from herdr_kit import cli, config, layers, placement
-from private_docs import changelog_entry, private_doc
+from release_docs import changelog_entry, private_doc
 
 ROOT = Path(__file__).resolve().parents[1]
 README = manual()
