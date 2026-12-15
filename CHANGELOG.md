@@ -16,8 +16,9 @@ Review fixes of the alarm bridge. No config change; two additive keys in `alarm-
   is the author of the source issue, belongs to the repository and the issue is of the same organisation (a stranger
   who mentions the alarm in an issue a member wrote no longer counts), and a missing field counts for nothing.
   Assigned, labeled and closed need write access and count as before.
-- First pass: an organisation whose run read failed stays in its baseline until a pass reads it whole, so old red runs
-  stay backlog after a transient `gh` error instead of waking the owner in a burst.
+- First pass: an organisation whose run read, or whose list of a repository's workflows, failed stays in its baseline
+  until a pass reads it whole, so old red runs stay backlog after a transient `gh` error instead of waking the owner
+  in a burst.
 - A state file that cannot be written no longer repeats a wake every tick: a pass first writes `last_run`; when that
   fails it reads and sends nothing and logs one `alarm_state_write_failed`, and a write that fails after a delivery
   stops the pass. The process keeps the interval and the newest state meanwhile, so a delivery is delayed, never sent

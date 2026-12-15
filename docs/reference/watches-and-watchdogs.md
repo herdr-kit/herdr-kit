@@ -344,8 +344,8 @@ After `rewake_minutes` from its last wake the rewake and escalation rules above 
 
 An organisation is in its baseline from its first pass until one pass has read it whole (its repository list and a
 complete search, and every run it names read); a missing or unreadable `alarm-bridge.json` puts every organisation back
-in it, and an organisation added later gets its own. A pass in which a run read failed leaves its organisation in the
-baseline, so a transient `gh` error never turns old red runs into a burst of new alarms. An alarm found during the
+in it, and an organisation added later gets its own. A pass in which a run read, or the list of a repository's workflows, failed leaves its
+organisation in the baseline, so a transient `gh` error never turns old red runs into a burst of new alarms. An alarm found during the
 baseline that started more than `backlog_hours` before the baseline began is backlog: it is woken once, under the
 backlog heading of the message, with no rewake and no escalation, and is left out of the medians (`backlog: true` on its
 `alarm_reacted` and `alarm_fixed`). Anything younger is an ordinary alarm. When an organisation leaves its baseline, one
