@@ -453,3 +453,21 @@ def test_an_undelivered_pair_whose_run_turns_green_wakes_through_its_open_issue(
     assert [e["key"] for e in w.actions("alarm_woken")] == [ISSUE_KEY]
     w.tick(cfg, NOW + 25 * 60)
     assert len(w.sent) == 1
+
+
+def test_a_failed_run_read_keeps_the_org_in_its_baseline(tmp_path, monkeypatch):
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - 40 * H)], state=False)
+    w.fail_runs = {("acme/widgets", 11)}
+    cfg = make_cfg()
+    w.tick(cfg)                                    # the org list and the search are whole, one run read fails
+    assert w.actions("alarm_baseline") == [] and w.sent == []
+    assert w.state()["baseline"]["acme"]["done"] is None
+    w.fail_runs = set()
+    w.tick(cfg, NOW + 5 * 60)                      # the next pass reads everything: the old red run is backlog
+    (base,) = w.actions("alarm_baseline")
+    assert (base["org"], base["count"], base["backlog"]) == ("acme", 1, 1)
+    assert w.rec(RUN_KEY)["backlog"] is True and w.state()["baseline"]["acme"]["done"] == NOW + 5 * 60
+    (to, text, wake), = w.sent
+    assert ab.BACKLOG_HEAD in text.splitlines()
+    w.tick(cfg, NOW + 10 * 60)
+    assert len(w.actions("alarm_baseline")) == 1
