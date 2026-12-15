@@ -386,3 +386,14 @@ def test_tick_dry_run_shows_an_agent_only_its_pools(home, write_config, capsys, 
     monkeypatch.delenv("HERDR_ENV")
     code, out, _ = run(["alarms", "tick", "--dry-run"], capsys)      # positive control: a person sees both
     assert "would drop issue:acme/widgets#7: org removed" in out and "would drop issue:acme/gadgets#3" in out
+
+
+def test_an_ack_that_cannot_be_written_says_so_and_logs_nothing(home, write_config, capsys, monkeypatch):
+    setup(write_config, home)
+    now = time.time()
+    write_state({"issue:acme/widgets#7": rec("issue:acme/widgets#7", now, woken=[now - 30 * M])})
+    monkeypatch.setattr(ab, "save_state", lambda path, doc: False)
+    code, out, _ = run(["alarms", "ack", "issue:acme/widgets#7"], capsys)
+    assert code == 2 and "could not be written" in out and "acked" not in out
+    assert ab.load_state(ab.state_path())["alarms"]["issue:acme/widgets#7"]["reacted"] is None
+    assert logged("alarm_reacted") == []
