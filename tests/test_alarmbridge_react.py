@@ -269,7 +269,9 @@ def test_a_blocked_escalation_is_retried_not_recorded(tmp_path, monkeypatch, rea
     assert len(owner) == 4 and all(text.startswith("[wake:ALARM] again: 1 alarm(s): ") for _, text, _ in owner[1:])
     assert len(w.actions("alarm_rewoken")) == 3 and w.actions("alarm_escalated") == []
     if reason.startswith("send"):
-        assert [e["step"] for e in w.actions("alarm_bridge_failed")] == ["send"] * 4
+        at = [e["at"] for e in w.actions("alarm_bridge_failed")]
+        assert at == [ab.iso(NOW + m * M) for m in (120, 180)]                    # one line an hour
+        assert [e["step"] for e in w.actions("alarm_bridge_failed")] == ["send"] * 2
     unblock(w, cfg, reason)
     if then == "removed":
         w.tick(cfg, NOW + 185 * M)

@@ -182,6 +182,20 @@ def runner():
     return repohygiene.default_runner(check=check_read_only)
 
 
+BACKOFF_FIRST = 15 * 60     # seconds the bridge stays off after a rate limit; doubled for each one in a row
+BACKOFF_MAX = 2 * 3600
+
+
+def rate_limited(text) -> bool:
+    """Whether a gh error says GitHub's rate limit (primary or secondary), or a 403/429 with a Retry-After."""
+    t = str(text).lower()
+    return "rate limit" in t or "secondary rate" in t or ("retry-after" in t and ("http 403" in t or "http 429" in t))
+
+
+class _RateLimited(Exception):
+    """Raised by a pass's gh runner at the first rate-limited call: the rest of the pass would only add to it."""
+
+
 def actor(login) -> str:
     """A login in the one shape the config uses: gh prints an app as `app/<name>` (GraphQL) or `<name>[bot]` (REST)."""
     if not login:
@@ -677,6 +691,8 @@ def apply_runs(cfg, alarms, repo, wf, branch, runs, now, origins=None, since=Non
     """The run alarm of workflow `wf` on `branch`, from its newest completed run with a deciding conclusion (by
     `started`): red with no open alarm opens one (a fixed or stale record is replaced, never for a run it already
     held), red with a new run id in an open alarm is a recurrence, a success started after the alarm's run fixes it.
+    A run that fails less than `rewake_minutes` after the alarm's fix reopens that alarm instead (a recurrence, its
+    wakes kept): a flapping workflow does not wake its owner every pass.
     `since` is the start of the organisation's baseline while it is in one: a run started before it, and
     `backlog_hours` before it, is backlog."""
     done = [r for r in runs if r["status"] == "completed" and (r["conclusion"] == "success" or r["conclusion"] in RED)]
@@ -689,6 +705,14 @@ def apply_runs(cfg, alarms, repo, wf, branch, runs, now, origins=None, since=Non
         if rec is not None and newest["id"] in (rec.get("run_ids") or []):
             return                     # the run this alarm already holds (open, fixed or stale)
         if rec is not None and _open(rec):
+            rec["recurrences"] = rec.get("recurrences", 0) + 1
+            rec.update(run_id=newest["id"], run_started=newest["started"],
+                       url=f"https://github.com/{repo}/actions/runs/{newest['id']}")
+            rec.setdefault("run_ids", []).append(newest["id"])
+            return
+        if rec is not None and rec.get("fixed") and not rec.get("closed") \
+                and newest["started"] - rec["fixed"] < cfg.alarm_bridge["rewake_minutes"] * 60:
+            rec["fixed"] = None            # a flapping workflow: the alarm reopens as it was, with no new wake
             rec["recurrences"] = rec.get("recurrences", 0) + 1
             rec.update(run_id=newest["id"], run_started=newest["started"],
                        url=f"https://github.com/{repo}/actions/runs/{newest['id']}")
@@ -749,8 +773,11 @@ def mail(to, body, wake):
 
 
 def _gated(cfg, state, now, path=None):
-    """The interval since the last pass has not passed: by the state file, or by this process's record of a pass whose
-    state it could not write."""
+    """The bridge stays quiet: a rate-limit backoff is on, or the interval since the last pass has not passed (by the
+    state file, or by this process's record of a pass whose state it could not write)."""
+    until = state.get("backoff_until")
+    if isinstance(until, (int, float)) and now < until:
+        return True
     times = [x for x in (state.get("last_run"), _LAST_RUN.get(str(path))) if isinstance(x, (int, float))]
     return bool(times) and now - max(times) < cfg.alarm_bridge["every_minutes"] * 60
 
@@ -855,7 +882,11 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     now = time.time() if now is None else now
     path = Path(path or state_path())
     if dry_run:
-        return _pass(cfg, load_state(path), now, run, send, agents, path, True, out)
+        try:
+            return _pass(cfg, load_state(path), now, run, send, agents, path, True, out)
+        except _RateLimited as err:
+            out["failed"].append(f"backoff: {err}"[:300])
+            return out
     if _gated(cfg, load_state(path), now, path):
         return out
     with locked(path) as got:
@@ -870,14 +901,42 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
             return out
         try:
             return _pass(cfg, state, now, run, send, agents, path, False, out)
+        except _RateLimited as err:
+            return _back_off(state, now, str(err), path, out)
         except BaseException:
             _write(path, {**load_state(path), "last_run": now}, now)      # what the pass saved, and the interval
             raise
 
 
+def _back_off(state, now, error, path, out):
+    """GitHub's rate limit stopped the pass: no pass runs until `backoff_until`, `BACKOFF_FIRST` from now, twice as long
+    as the last one when no clean pass came between (the last one's length is `backoff_until` less `last_run`, both from
+    before this pass), at most `BACKOFF_MAX`. One `alarm_bridge_backoff` line."""
+    until, last = state.get("backoff_until"), state.get("last_run")
+    before = until - last if isinstance(until, (int, float)) and isinstance(last, (int, float)) and until > last else 0
+    seconds = min(BACKOFF_MAX, max(BACKOFF_FIRST, 2 * before))
+    _write(path, {**load_state(path), "last_run": now, "backoff_until": now + seconds}, now)
+    log({"at": iso(now), "action": "alarm_bridge_backoff", "until": iso(now + seconds), "minutes": int(seconds // 60),
+         "error": error[:300], "pool": None})
+    out["failed"].append(f"backoff: rate limited, no pass for {int(seconds // 60)} min"[:300])
+    return out
+
+
 def _write_failed(now) -> None:
     """The one `alarm_state_write_failed` line of a pass."""
     log({"at": iso(now), "action": "alarm_state_write_failed", "pool": None})
+
+
+FAILED_EVERY = 3600     # seconds between two log lines of the same failure
+
+
+def _logged_failures(state, now) -> dict:
+    """`state["failed_logged"]`, {fingerprint of an `alarm_bridge_failed` line: when it was logged}, without the entries
+    older than FAILED_EVERY: the same failure (step, org, repo, workflow, key and the first 80 characters of its error)
+    is logged once an hour, however many passes it fails."""
+    old = state.get("failed_logged") if isinstance(state.get("failed_logged"), dict) else {}
+    state["failed_logged"] = {k: t for k, t in old.items() if isinstance(t, (int, float)) and now - t < FAILED_EVERY}
+    return state["failed_logged"]
 
 
 def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
@@ -1154,8 +1213,17 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
 def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
     st = cfg.alarm_bridge
     emit = (lambda entry: None) if dry_run else log
-    run = run or runner()
+    raw = run or runner()
     send = send or mail
+
+    def run(args):                # a rate limit ends the pass at once (`_RateLimited`): the next call would fail too
+        try:
+            return raw(args)
+        except GhError as err:
+            if rate_limited(err):
+                raise _RateLimited(str(err)[:300]) from err
+            raise
+
     alarms = state.get("alarms") if isinstance(state.get("alarms"), dict) else {}
     old_skipped = state.get("skipped") if isinstance(state.get("skipped"), dict) else {}
     authors = {actor(a) for a in st["authors"]}
@@ -1166,9 +1234,16 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             cache.append(repohygiene.project_origins(cfg))
         return cache[0]
 
+    logged = _logged_failures(state, now)
+
     def note(entry):              # a log line of this pass; a failure is also in the pass's result
         if entry.get("action") == "alarm_bridge_failed":
             out["failed"].append(f"{entry['step']}: {entry['error']}"[:300])
+            fingerprint = "|".join(str(entry.get(k) or "") for k in ("step", "org", "repo", "workflow", "key"))
+            fingerprint += "|" + str(entry["error"])[:80]
+            if fingerprint in logged:          # the same failure, logged within the hour: only the result says it
+                return
+            logged[fingerprint] = now
         emit(entry)
 
     def failed(step, err, **extra):
@@ -1237,6 +1312,8 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             base[org]["done"] = now
             emit({"at": iso(now), "action": "alarm_baseline", "org": org, "count": base[org]["count"],
                   "backlog": base[org]["backlog"], "pool": None})
+
+    state.pop("backoff_until", None)       # a pass that got this far was not rate limited: the backoff is over
 
     def save():
         """True when the state is recorded. After a failed write nothing more is sent in this pass (`_wake`): a delivery
