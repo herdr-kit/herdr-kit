@@ -327,6 +327,24 @@ def test_tick_without_dry_run_is_refused(home, write_config, capsys, fake_pass):
     assert code == 2 and fake_pass.calls == []
 
 
+HYGIENE_ORGS = PROJ.replace("orgs = {orgs}", "").replace(
+    'notify = "agent-hq"', 'notify = "agent-hq"\n[repo_hygiene]\norgs = ["acme"]')
+
+
+def test_with_no_alarm_orgs_the_commands_use_the_orgs_of_repo_hygiene(home, write_config, capsys, fake_pass):
+    write_config(HYGIENE_ORGS.format(home=home, enabled="false"))
+    cfg = config.load(check_paths=False)
+    assert cfg.alarm_bridge["orgs"] == [] and ab.orgs_of(cfg) == ["acme"]
+    code, out, err = run(["alarms", "tick", "--dry-run"], capsys)             # not "alarm_bridge.orgs ... are empty"
+    assert code == 0 and err == "" and "[wake:ALARM] 1 alarm(s): acme/widgets #7" in out
+    assert fake_pass.calls and all("acme" in c or "repos/acme" in c for c in fake_pass.calls)
+    assert not ab.state_path().exists()
+    now = time.time()
+    write_state({"issue:acme/widgets#7": rec("issue:acme/widgets#7", now, woken=[now - 30 * M])})
+    code, out, _ = run(["alarms", "list"], capsys)
+    assert code == 0 and "issue:acme/widgets#7" in out and "no open alarms" not in out
+
+
 def as_agent(monkeypatch, session):
     monkeypatch.setenv("HERDR_ENV", "1")
     monkeypatch.setenv("HERDR_SESSION", session)
