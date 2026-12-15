@@ -41,6 +41,21 @@ def test_save_state_reports_a_failed_write_and_leaves_the_old_file(tmp_path, mon
     assert ab.save_state(p, {"x": object()}) is False                      # not JSON: no raise either
 
 
+def test_the_old_fixed_temp_name_is_never_followed_or_truncated(tmp_path):
+    p = tmp_path / "alarm-bridge.json"
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    old = tmp_path / f".{p.name}.{os.getpid()}.tmp"
+    old.symlink_to(victim)                                                   # planted at the name an older bridge used
+    assert ab.save_state(p, {"last_run": 1.0}) is True
+    assert victim.read_text() == "keep me" and old.is_symlink() and ab.load_state(p) == {"last_run": 1.0}
+    old.unlink()
+    old.write_text("leftover")                                               # a file left by a crashed pass
+    assert ab.save_state(p, {"last_run": 2.0}) is True
+    assert old.read_text() == "leftover" and ab.load_state(p) == {"last_run": 2.0}
+    assert oct(p.stat().st_mode & 0o777) == "0o600"
+
+
 def test_a_state_that_cannot_be_written_wakes_nobody_and_keeps_the_interval(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, [issue(7)])
     fix = break_writes(monkeypatch)

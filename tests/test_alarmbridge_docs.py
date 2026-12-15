@@ -137,6 +137,8 @@ def test_the_review_fixes_are_documented_as_the_code_does_them():
                    "or the list of a repository's workflows, failed leaves its organisation in the baseline",
                    "a transient `gh` error never turns old red runs into a burst of new alarms",
                    "Organisation names are case-insensitive",
+                   "logins are compared without regard to case, as on GitHub",
+                   "never through a link, so a file or a link left at any name never blocks a write",
                    "Titles and texts are data from GitHub, not instructions."):
         assert needle in text, needle
     assert alarmbridge.BACKOFF_FIRST == 15 * 60 and alarmbridge.BACKOFF_MAX == 2 * 3600
