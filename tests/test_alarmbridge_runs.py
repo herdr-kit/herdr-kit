@@ -185,11 +185,12 @@ def test_a_new_failure_after_a_fix_is_a_new_alarm(tmp_path, monkeypatch):
     set_runs(w, wrun(3, NOW, conclusion="success"), wrun(2, NOW - H))
     w.tick(cfg, NOW + 15 * 60)
     assert w.rec(RUN_KEY)["fixed"]
-    set_runs(w, wrun(4, NOW + 20 * 60, conclusion="startup_failure"), wrun(3, NOW, conclusion="success"),
-             wrun(2, NOW - H))
-    w.tick(cfg, NOW + 40 * 60)
+    set_runs(w, wrun(4, NOW + 80 * 60, conclusion="startup_failure"), wrun(3, NOW, conclusion="success"),
+             wrun(2, NOW - H))                  # more than rewake_minutes after the fix (a sooner one reopens it)
+    w.tick(cfg, NOW + 100 * 60)
     rec = w.rec(RUN_KEY)
-    assert rec["fixed"] is None and rec["run_ids"] == [4] and rec["recurrences"] == 0 and rec["woken"] == [NOW + 40 * 60]
+    assert rec["fixed"] is None and rec["run_ids"] == [4] and rec["recurrences"] == 0
+    assert rec["woken"] == [NOW + 100 * 60]
     assert len(w.sent) == 2
 
 
