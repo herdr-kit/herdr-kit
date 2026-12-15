@@ -761,8 +761,9 @@ def test_read_timeline_marks_who_may_react():
     assert [e["trusted"] for e in got] == [True, False, False, True, False, True]
 
 
-@pytest.mark.parametrize("configured,who", [("Bot", "bot"), ("Bot", "BOT"), ("bot", "Bot"), ("acme-agent[bot]", "Acme-Agent[bot]"),
-                                            ("app/Acme-Agent", "acme-agent[bot]")])
+@pytest.mark.parametrize("configured,who", [
+    ("Bot", "bot"), ("Bot", "BOT"), ("bot", "Bot"), ("acme-agent[bot]", "Acme-Agent[bot]"),
+    ("app/Acme-Agent", "acme-agent[bot]")])
 def test_ignore_actors_match_a_timeline_actor_in_any_case(tmp_path, monkeypatch, configured, who):
     w, cfg = woken(tmp_path, monkeypatch, cfg=make_cfg(ignore_actors=[configured]))
     w.timelines[7] = [ev("commented", who, NOW + 10 * M, assoc=None), ev("labeled", who, NOW + 11 * M)]
