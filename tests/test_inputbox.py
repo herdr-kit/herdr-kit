@@ -59,6 +59,18 @@ def test_state_of_the_input_box(name, text, expected):
     assert inputbox.state(text) == expected, name
 
 
+def test_dialog_words_in_the_old_transcript_are_no_dialog():
+    """A transcript that quotes a dialog's footer ("esc to cancel") more than DIALOG_LINES above the bottom does not turn
+    the empty box under it into a menu."""
+    filler = [f"● line {n}" for n in range(inputbox.DIALOG_LINES + 3)]
+    for words in ("  Esc to cancel", "  esc to cancel", "  Enter to confirm · Esc to close", "  enter to confirm"):
+        old = ["● the dialog said:", words, *filler]
+        assert inputbox.state("\r\n".join([*old, EMPTY])) == "empty", words
+        assert inputbox.state("\r\n".join([*old, DRAFT])) == "draft", words
+        assert inputbox.state("\r\n".join([*old, "$ "])) == "unknown", words           # no box at all: not a menu either
+        assert inputbox.state("\r\n".join(["● the dialog said:", words, "$ "])) == "menu", words    # control: close
+
+
 def test_the_box_is_the_last_one_on_the_screen_not_a_quoted_one_above():
     quoted = "\r\n".join([RULE, "❯\xa0old draft in a pasted log", RULE, "● answer"])
     assert inputbox.state(quoted + "\r\n" + EMPTY) == "empty"
