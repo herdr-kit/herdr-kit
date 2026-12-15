@@ -8,7 +8,9 @@ import re
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
 RULE = "─" * 8             # the lines above and below the box (the upper one may end with the agent's name)
 PROMPT, SHELL = "❯", "!"   # the box starts with one of these; `!` is the shell mode
-DIALOG = ("Esc to cancel", "Enter to confirm")     # the footer of a dialog that stands where the box was
+# The footer of a dialog that stands where the box was, in lower case: Claude Code 2.1.341 writes the key hints of
+# dialogs in lower case ("enter to confirm · esc to close"), older versions capitalise them. Matched without case.
+DIALOG = ("esc to cancel", "enter to confirm", "esc to close")
 DIALOG_LINES = 12
 HELD = ("draft", "menu")        # states in which nothing may be typed
 
@@ -45,7 +47,7 @@ def _rules(lines):
 
 
 def _dialog(lines):
-    text = SGR.sub("", "\n".join(lines))
+    text = SGR.sub("", "\n".join(lines)).lower()
     return any(mark in text for mark in DIALOG)
 
 
