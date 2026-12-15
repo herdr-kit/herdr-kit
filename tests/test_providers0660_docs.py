@@ -16,7 +16,7 @@ from herdr_kit import cli, config, keys, providers
 from herdr_kit.providers import codex
 
 from docs_text import manual
-from private_docs import changelog_entry, private_doc
+from release_docs import changelog_entry, private_doc
 from test_providers_docs import COMMANDS_0_64_0
 
 ROOT = Path(__file__).resolve().parents[1]

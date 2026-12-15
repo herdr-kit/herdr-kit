@@ -256,7 +256,7 @@ def test_the_full_token_file_extends_the_public_one():
 
 
 def test_private_doc_helper_builds_its_path_from_parts():
-    text = (Path(__file__).resolve().parent / "private_docs.py").read_text(encoding="utf-8")
+    text = (Path(__file__).resolve().parent / "release_docs.py").read_text(encoding="utf-8")
     assert not load_tokens()["dangling-spec"][0].search(text), "the helper must stay out of the debt"
 
 

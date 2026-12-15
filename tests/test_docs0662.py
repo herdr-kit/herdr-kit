@@ -13,7 +13,7 @@ from herdr_kit import config, migrate
 import pytest
 
 from docs_text import manual
-from private_docs import changelog_entry, is_private_repo, private_doc
+from release_docs import changelog_entry, is_private_repo, private_doc
 from test_ci_config import CI_YML, gitleaks_command, page_names_the_gitleaks_command
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,7 @@ CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 # The pages the export does not ship. Their names are built from parts, so that no file of the public tree names them
-# (a test of the export proves that), the way private_docs.py builds the path of a private design document.
+# (a test of the export proves that), the way release_docs.py builds the path of a private design document.
 PRIVATE_PAGES = {"publishing": "publish" + "ing.md", "ready": "public-" + "ready.md"}
 
 

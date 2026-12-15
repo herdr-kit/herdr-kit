@@ -6,7 +6,7 @@ its entry says how to go back to 0.66.4."""
 from pathlib import Path
 
 from docs_text import REFERENCE
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 from test_docs0663 import bullet
 
 ROOT = Path(__file__).resolve().parents[1]

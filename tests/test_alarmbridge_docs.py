@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from herdr_kit import alarmbridge, config
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 from test_docs0664 import public_changelog
 
 ROOT = Path(__file__).resolve().parents[1]

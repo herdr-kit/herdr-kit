@@ -4,7 +4,7 @@
 """The 0.67.0 release: its entry says how to go back to 0.66.9."""
 from pathlib import Path
 
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 from test_docs0663 import bullet
 
 ROOT = Path(__file__).resolve().parents[1]

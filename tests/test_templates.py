@@ -4,7 +4,7 @@
 """Shipped instruction templates carry the contracts the platform relies on."""
 from pathlib import Path
 
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 
 REPO = Path(__file__).resolve().parents[1]
 

@@ -21,7 +21,7 @@ import pytest
 
 from docs_text import manual
 from herdr_kit import cli, herdr
-from private_docs import changelog_entry
+from release_docs import changelog_entry
 
 ROOT = Path(__file__).resolve().parent.parent
 

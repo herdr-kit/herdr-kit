@@ -7,7 +7,7 @@ three places is checked by the test of the current release, tests/test_docs0665.
 import re
 from pathlib import Path
 
-from private_docs import changelog_entry, is_private_repo
+from release_docs import changelog_entry, is_private_repo
 from test_docs0663 import INTERNAL_WORDS, bullet, bullets, flat, forbidden_in, one_bullet_each
 
 ROOT = Path(__file__).resolve().parents[1]
