@@ -365,7 +365,10 @@ state file is never a silent baseline.
   When that fails the pass reads and sends nothing and logs one `alarm_state_write_failed`; when a write fails after a
   message was delivered, nothing more goes out in that pass and it logs one. While the file cannot be written no wake is
   sent, and this process keeps the interval and the newest state in memory, so a delivery is delayed, never sent
-  twice. `hk alarms ack` says it could not record the reaction and exits 2.
+  twice. `hk alarms ack` says it could not record the reaction and exits 2; an ack is applied on top of that newest
+  state, and an ack written to the file in the meantime is kept, so the next successful save writes both. That
+  newest state lives only in the memory of the process: if the process restarts before the disk works again, it is
+  lost, and the alarms woken in the failed pass are woken once more (at most one repeated delivery each).
 
 ### Alarm log and commands (`hk alarms`)
 

@@ -4,6 +4,7 @@
 """hk alarms list|report|ack|tick --dry-run: the operator's view of the alarm bridge, its acknowledgement, the
 reaction and fix times, a pass that sends nothing, and the pool wall (no real gh, no real inbox)."""
 import json
+import os
 import threading
 import time
 
@@ -220,6 +221,75 @@ def test_ack_waits_for_a_running_pass(home, write_config, capsys, monkeypatch):
         release.set()
         t.join()
     assert ab.load_state(path)["alarms"]["issue:acme/widgets#7"]["reacted"] is None
+
+
+def break_state_writes(monkeypatch):
+    """Every replace of the state file fails until the returned switch is called."""
+    real, broken = os.replace, [True]
+
+    def replace(src, dst, *a, **kw):
+        if broken[0] and str(dst).endswith("alarm-bridge.json"):
+            raise OSError(30, "Read-only file system")
+        return real(src, dst, *a, **kw)
+    monkeypatch.setattr(os, "replace", replace)
+    return lambda: broken.__setitem__(0, False)
+
+
+def test_an_ack_after_a_failed_save_is_applied_on_the_newest_state_and_written_with_it(
+        home, write_config, capsys, monkeypatch):
+    setup(write_config, home)
+    now = time.time()
+    path, seen, fresh = ab.state_path(), "issue:acme/widgets#7", "issue:acme/widgets#9"
+    write_state({seen: rec(seen, now, woken=[now - 30 * M])})
+    fix = break_state_writes(monkeypatch)
+    pending = {**ab.load_state(path), "last_run": now + H,   # a pass whose write failed: #9 was woken
+               "alarms": {seen: rec(seen, now, woken=[now - 30 * M]), fresh: rec(fresh, now, woken=[now])}}
+    assert ab._write(path, pending, now + H) is False
+    assert fresh not in ab.load_state(path)["alarms"]                         # the file still has the older document
+    code, out, _ = run(["alarms", "ack", fresh], capsys)                      # an alarm only the newest state knows
+    assert code == 2 and "could not be written" in out and "unknown" not in out
+    code, out, _ = run(["alarms", "ack", seen], capsys)
+    assert code == 2 and "could not be written" in out
+    assert logged("alarm_reacted") == []                                      # nothing is logged before it is on disk
+    fix()
+    code, out, _ = run(["alarms", "ack", fresh], capsys)                      # nothing was lost: it had reacted already
+    assert code == 0 and "already" in out
+    assert ab._write(path, ab.current_state(path), now + 2 * H) is True                # the next pass's save
+    alarms = ab.load_state(path)["alarms"]
+    assert alarms[seen]["reacted"]["how"] == "ack" and alarms[fresh]["reacted"]["how"] == "ack"
+
+
+def test_an_ack_that_is_written_while_a_newer_state_is_unsaved_carries_that_state(home, write_config, monkeypatch):
+    cfg = setup(write_config, home)
+    now = time.time()
+    path, seen, fresh = ab.state_path(), "issue:acme/widgets#7", "issue:acme/widgets#9"
+    write_state({seen: rec(seen, now, woken=[now - 30 * M])})
+    fix = break_state_writes(monkeypatch)
+    pending = {**ab.load_state(path), "last_run": now + H,
+               "alarms": {seen: rec(seen, now, woken=[now - 30 * M]), fresh: rec(fresh, now, woken=[now])}}
+    assert ab._write(path, pending, now + H) is False
+    fix()
+    assert ab.ack(cfg, seen, "person", now=now + M) == "acked"
+    alarms = ab.load_state(path)["alarms"]                                    # the file is whole, #9 kept
+    assert alarms[seen]["reacted"]["how"] == "ack" and alarms[fresh]["woken"] == [now]
+    assert str(path) not in ab._UNSAVED
+
+
+def test_an_ack_the_cli_wrote_survives_the_retry_of_a_failed_pass(home, write_config, monkeypatch):
+    setup(write_config, home)
+    now = time.time()
+    path, seen = ab.state_path(), "issue:acme/widgets#7"
+    write_state({seen: rec(seen, now, woken=[now - 30 * M])})
+    fix = break_state_writes(monkeypatch)
+    pending = {**ab.load_state(path), "last_run": now + H, "alarms": {seen: rec(seen, now, woken=[now - 30 * M])}}
+    assert ab._write(path, pending, now + H) is False                             # the daemon's failed pass
+    fix()
+    other = ab.load_state(path)                                               # `hk alarms ack` in another process
+    other["alarms"][seen]["reacted"] = {"at": now + M, "how": "ack", "by": "person"}
+    assert ab.save_state(path, other)
+    assert ab.current_state(path)["alarms"][seen]["reacted"]["how"] == "ack"       # the retry starts from both
+    assert ab._write(path, ab.current_state(path), now + 2 * H) is True
+    assert ab.load_state(path)["alarms"][seen]["reacted"]["by"] == "person"
 
 
 def test_report_counts_and_medians(home, write_config, capsys):

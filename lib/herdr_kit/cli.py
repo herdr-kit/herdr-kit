@@ -1182,7 +1182,7 @@ def cmd_alarms(a):
         if not a.key:
             print("hk alarms ack needs the KEY of an alarm (hk alarms list)")
             sys.exit(2)
-        rec = ab.load_state(ab.state_path()).get("alarms", {})
+        rec = ab.current_state(ab.state_path()).get("alarms", {})
         rec = rec.get(a.key) if isinstance(rec, dict) else None
         if not isinstance(rec, dict) or not pools_mod.visible(cfg, who, [rec], pools_of)[0]:
             print(f"unknown alarm {a.key}")
