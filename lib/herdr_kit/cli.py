@@ -1194,6 +1194,9 @@ def cmd_alarms(a):
         if got == "busy":
             print(f"busy: an alarm-bridge pass held the state file for {ab.ACK_WAIT:.0f}s; nothing was recorded, try again")
             sys.exit(2)
+        if got == "unwritable":
+            print("the alarm-bridge state file could not be written; nothing was recorded")
+            sys.exit(2)
         print({"acked": f"acked {a.key}: no more rewakes or escalation for it",
                "already": f"{a.key} already had a reaction: nothing changed",
                "fixed": f"{a.key} is fixed or ended: nothing to ack"}[got])

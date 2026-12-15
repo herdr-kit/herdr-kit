@@ -67,19 +67,53 @@ def load_state(path) -> dict:
         return {}
 
 
-def save_state(path, doc: dict) -> None:
-    """Readers never see a half-written file, and no one but the user reads it: a 0600 temp file, then a rename."""
+def save_state(path, doc: dict) -> bool:
+    """Readers never see a half-written file, and no one but the user reads it: a 0600 temp file, then a rename. True
+    when the file was replaced; False (the old file stays, no temp file is left) when it could not be written, so a
+    full or read-only disk never raises into a pass."""
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.fchmod(fd, 0o600)                       # an older temp file of the same name keeps its own mode otherwise
-        with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(doc))
-    except BaseException:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)                   # an older temp file of the same name keeps its own mode otherwise
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(doc))
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError, TypeError):
         tmp.unlink(missing_ok=True)
-        raise
-    os.replace(tmp, path)
+        return False
+
+
+# What this process knows of a state file it could not write, by path: the start of the last pass (it keeps the
+# interval without the file) and the newest document (a wake already delivered stays recorded, so nothing is sent twice
+# once the disk works again).
+_LAST_RUN: dict = {}
+_UNSAVED: dict = {}
+
+
+def _write(path, doc, now) -> bool:
+    """`save_state`, remembering in this process what a failed write lost (and forgetting it after a good one)."""
+    key = str(path)
+    if save_state(path, doc):
+        _LAST_RUN.pop(key, None)
+        _UNSAVED.pop(key, None)
+        return True
+    _LAST_RUN[key] = now
+    _UNSAVED[key] = doc
+    return False
+
+
+def _current(path) -> dict:
+    """The state document: the file, or the newer one this process could not write."""
+    state, pending = load_state(path), _UNSAVED.get(str(path))
+    if isinstance(pending, dict) and (pending.get("last_run") or 0) >= (state.get("last_run") or 0):
+        return pending
+    return state
 
 
 @contextmanager
@@ -714,9 +748,11 @@ def mail(to, body, wake):
     return inbox.send(to, body, sender=SENDER, wake=wake, system=True, lang=inbox.language())
 
 
-def _gated(cfg, state, now):
-    last = state.get("last_run")
-    return isinstance(last, (int, float)) and now - last < cfg.alarm_bridge["every_minutes"] * 60
+def _gated(cfg, state, now, path=None):
+    """The interval since the last pass has not passed: by the state file, or by this process's record of a pass whose
+    state it could not write."""
+    times = [x for x in (state.get("last_run"), _LAST_RUN.get(str(path))) if isinstance(x, (int, float))]
+    return bool(times) and now - max(times) < cfg.alarm_bridge["every_minutes"] * 60
 
 
 def _incidents(alarms):
@@ -809,7 +845,10 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     alarms (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). A
     `dry_run` ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's
     lines: `sent` lists what would go out, `dropped` what would end. A pass that raises still stamps `last_run`, so a
-    failing pass runs once per `every_minutes`, not per daemon tick."""
+    failing pass runs once per `every_minutes`, not per daemon tick. A pass first writes the state file (the interval):
+    when that fails the pass reads and sends nothing (`alarm_state_write_failed`, one line per failing pass), and when a
+    later write fails no further message goes out in that pass; this process keeps the interval and the newest state
+    meanwhile (`_LAST_RUN`, `_UNSAVED`), so a delivery is delayed, never repeated."""
     out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
         return out
@@ -817,19 +856,28 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     path = Path(path or state_path())
     if dry_run:
         return _pass(cfg, load_state(path), now, run, send, agents, path, True, out)
-    if _gated(cfg, load_state(path), now):
+    if _gated(cfg, load_state(path), now, path):
         return out
     with locked(path) as got:
         if not got:
             return {**out, "busy": True}
-        state = load_state(path)           # read again under the lock: another pass may have just written it
-        if _gated(cfg, state, now):
+        state = _current(path)             # read again under the lock: another pass may have just written it
+        if _gated(cfg, state, now, path):
+            return out
+        if not _write(path, {**state, "last_run": now}, now):       # the probe: with no file to record in, send nothing
+            _write_failed(now)
+            out["failed"].append("state: the state file could not be written")
             return out
         try:
             return _pass(cfg, state, now, run, send, agents, path, False, out)
         except BaseException:
-            save_state(path, {**load_state(path), "last_run": now})      # what the pass saved, and the interval
+            _write(path, {**load_state(path), "last_run": now}, now)      # what the pass saved, and the interval
             raise
+
+
+def _write_failed(now) -> None:
+    """The one `alarm_state_write_failed` line of a pass."""
+    log({"at": iso(now), "action": "alarm_state_write_failed", "pool": None})
 
 
 def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
@@ -1042,6 +1090,8 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
                   "pool": alarm_pools(cfg, rec)[0], "reason": reason})
 
     def deliver(to, rows, mode):
+        if getattr(save, "failed", False):         # the state cannot be written: whatever goes out now could go twice
+            return
         text, keys = compose(rows, mode, cfg)
         if dry_run:
             out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
@@ -1076,7 +1126,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
             emit({"at": iso(now), "action": "alarm_bridge_failed", "step": "send", "error": str(error)[:300], "to": to,
                   "pool": pool, "delivered": "mailbox"})
         out["sent"].append({"to": to, "keys": keys, "mode": mode, "text": text})
-        save()                    # a crash after this cannot forget a delivered message
+        save()                    # a crash after this cannot forget a delivered message; a failed write stops the pass
 
     escalations = {}
     for key in by_raised(escalate):
@@ -1189,8 +1239,18 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
                   "backlog": base[org]["backlog"], "pool": None})
 
     def save():
-        if not dry_run:
-            save_state(path, {**state, "last_run": now, "alarms": alarms, "skipped": skipped, "baseline": base})
+        """True when the state is recorded. After a failed write nothing more is sent in this pass (`_wake`): a delivery
+        is delayed, never repeated."""
+        if dry_run:
+            return True
+        if _write(path, {**state, "last_run": now, "alarms": alarms, "skipped": skipped, "baseline": base}, now):
+            return True
+        if not save.failed:
+            _write_failed(now)
+            out["failed"].append("state: the state file could not be written")
+        save.failed = True
+        return False
+    save.failed = False
 
     _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save)
     save()
@@ -1333,7 +1393,7 @@ def report(cfg, days=7, now=None, log=None, who=None, path=None) -> dict:
 def ack(cfg, key, by, now=None, path=None, wait=ACK_WAIT) -> str:
     """`hk alarms ack`: the incident of `key` reacted now (`how` "ack", `by`), under the state file's lock, waiting up to
     `wait` seconds for a running pass. "acked", "already" (it had reacted), "unknown", "fixed" (it has no open member,
-    or ended as stale) or "busy" (the lock stayed taken)."""
+    or ended as stale), "busy" (the lock stayed taken) or "unwritable" (the state file could not be written)."""
     path = Path(path or state_path())
     with locked(path, wait) as got:
         if not got:
@@ -1345,7 +1405,11 @@ def ack(cfg, key, by, now=None, path=None, wait=ACK_WAIT) -> str:
         if alarms[key].get("closed") or not any(_open(alarms[k]) for k in group(alarms, key)):
             return "fixed"
         now = time.time() if now is None else now
-        if not mark_reacted(alarms, key, now, "ack", by, now, cfg=cfg):
+        lines = []                                 # logged only once the reaction is on disk
+        if not mark_reacted(alarms, key, now, "ack", by, now, cfg=cfg, emit=lines.append):
             return "already"
-        save_state(path, {**state, "alarms": alarms})
+        if not save_state(path, {**state, "alarms": alarms}):
+            return "unwritable"
+        for entry in lines:
+            log(entry)
         return "acked"
