@@ -127,6 +127,7 @@ def test_the_review_fixes_are_documented_as_the_code_does_them():
     text = flat(section())
     for needle in ("`[compact] enabled = false` and a HALT file stop the bridge",
                    "`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`", "A missing field counts for nothing",
+                   "only when the person who made the reference is the author of the source issue",
                    "reason `issue gone`", "HTTP 404 or 410", "its first 64 KiB, for run ids of at most 18 digits",
                    "`backoff_until`", "`failed_logged`", "at most 2 hours", "`alarm_state_write_failed`",
                    "delayed, never sent twice", "less than `rewake_minutes` after its fix is reopened",
