@@ -342,14 +342,19 @@ def _same_org(repo, other) -> bool:
 def _trusted(e, repo) -> bool:
     """Whether the timeline event `e` of an issue of `repo` may count as a reaction. On a public repository anyone can
     comment on an issue, or mention it from an issue of their own, so a comment counts only from someone who belongs to
-    the repository (`WRITERS`) and a cross-reference only from an issue of the same organisation by one of them; a
-    missing field is no trust. Every other kind of event (assigned, labeled, closed, ...) needs write access."""
+    the repository (`WRITERS`) and a cross-reference only when the one who made it (`actor`) is the author of its source
+    issue, that author belongs to the repository and the issue is of the same organisation; a missing field is no
+    trust. Every other kind of event (assigned, labeled, closed, ...) needs write access."""
     if e.get("event") == "commented":
         return e.get("author_association") in WRITERS
     if e.get("event") != "cross-referenced":
         return True
     issue = (e.get("source") or {}).get("issue") if isinstance(e.get("source"), dict) else None
     if not isinstance(issue, dict) or issue.get("author_association") not in WRITERS:
+        return False
+    who = actor((e.get("actor") or {}).get("login") if isinstance(e.get("actor"), dict) else None)
+    author = actor((issue.get("user") or {}).get("login") if isinstance(issue.get("user"), dict) else None)
+    if not who or who.lower() != author.lower():
         return False
     named = issue.get("repository")
     named = named.get("full_name") if isinstance(named, dict) else None

@@ -12,9 +12,10 @@ Review fixes of the alarm bridge. No config change; two additive keys in `alarm-
 
 - A stranger no longer silences an alarm: on a public repository anyone can comment on an alarm issue or mention it
   from an issue of their own. A comment now counts as the reaction only from someone who belongs to the repository
-  (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a cross-reference only from an issue of the same
-  organisation by such a person, and a missing field counts for nothing. Assigned, labeled and closed need write
-  access and count as before.
+  (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a cross-reference only when the person who made it
+  is the author of the source issue, belongs to the repository and the issue is of the same organisation (a stranger
+  who mentions the alarm in an issue a member wrote no longer counts), and a missing field counts for nothing.
+  Assigned, labeled and closed need write access and count as before.
 - First pass: an organisation whose run read failed stays in its baseline until a pass reads it whole, so old red runs
   stay backlog after a transient `gh` error instead of waking the owner in a burst.
 - A state file that cannot be written no longer repeats a wake every tick: a pass first writes `last_run`; when that

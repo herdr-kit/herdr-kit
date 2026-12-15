@@ -284,8 +284,9 @@ rewakes and the escalation, and the alarm stays listed (state `reacted`) until i
   when the issue's `updated_at` changed. App bots of your agents and people with a token count; `ignore_actors` do not.
   On a public repository anyone can comment or mention an issue, so a `commented` event counts only from someone who
   belongs to the repository (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), and a `cross-referenced` one
-  only from an issue of the same organisation by such a person. A missing field counts for nothing. The other events
-  need write access and count as they come. A comment that does not count is still a recurrence when its author is in
+  only when the person who made the reference is the author of the source issue, that author belongs to the
+  repository and the issue is of the same organisation (logins are compared without regard to case). A missing
+  field counts for nothing. The other events need write access and count as they come. A comment that does not count is still a recurrence when its author is in
   `ignore_actors`, and nothing else.
 - On a run alarm: a rerun of one of its failed runs (`run_attempt` above 1, `how` `rerun`) or a `workflow_dispatch` of
   its workflow (`dispatch`), in any status, by its triggering actor (else its actor). A push (fix-forward) is no

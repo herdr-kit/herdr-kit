@@ -57,14 +57,16 @@ def woken(tmp_path, monkeypatch, cfg=None, **kw):
     return w, cfg
 
 
-def ev(event, who, at, user=False, assoc="MEMBER", source="acme/other"):
+def ev(event, who, at, user=False, assoc="MEMBER", source="acme/other", author=None):
     """A timeline event as GitHub serves it: a comment carries the commenter's `author_association`, a cross-reference
-    the repository and the `author_association` of its source issue (a trusted one by default)."""
+    the repository, the author (`author`, the one who made the reference by default) and the `author_association` of
+    its source issue (a trusted one by default)."""
     e = {"event": event, ("user" if user else "actor"): {"login": who}, "created_at": ts(at)}
     if event == "commented" and assoc:
         e["author_association"] = assoc
     if event == "cross-referenced":
         e["source"] = {"type": "issue", "issue": {"number": 3, "repository": {"full_name": source},
+                                                   "user": {"login": author or who},
                                                    **({"author_association": assoc} if assoc else {})}}
     return e
 
@@ -702,6 +704,20 @@ def test_a_stranger_comment_before_a_collaborator_one_does_not_hide_it(tmp_path,
     ("MEMBER", "evil/other", False), ("MEMBER", "acmefoo/other", False), ("OWNER", "evil/acme", False)])
 def test_a_cross_reference_counts_only_from_the_same_organisation(tmp_path, monkeypatch, assoc, source, counts):
     w, _ = react_to(tmp_path, monkeypatch, ev("cross-referenced", "bob", NOW + 10 * M, assoc=assoc, source=source))
+    assert (w.rec(ISSUE_KEY)["reacted"] is not None) is counts
+
+
+@pytest.mark.parametrize("who,author,counts", [
+    ("mallory", "alice", False),            # a stranger mentions the alarm in an issue a member wrote
+    ("alice", "alice", True), ("Alice", "alice", True), ("alice", "ALICE", True),
+    ("acme-agent[bot]", "app/acme-agent", True), ("alice", None, False), (None, "alice", False)])
+def test_a_cross_reference_counts_only_from_the_author_of_its_source_issue(tmp_path, monkeypatch, who, author, counts):
+    e = ev("cross-referenced", who or "x", NOW + 10 * M, author=author or "x")
+    if who is None:
+        del e["actor"]
+    if author is None:
+        del e["source"]["issue"]["user"]
+    w, _ = react_to(tmp_path, monkeypatch, e)
     assert (w.rec(ISSUE_KEY)["reacted"] is not None) is counts
 
 
