@@ -219,7 +219,8 @@ Each pass reads, per organisation, the non-archived repositories (`gh repo list 
 `skip_repos`), then the open issues `org:<org> label:<label> is:issue is:open` through the REST search (pages of 100, at
 most 10). An issue of a repository outside that list (archived, skipped) is no alarm. An issue whose author is not in
 `authors` is no alarm either, since anyone may set a label: it is logged once as `alarm_skipped`. Both bot shapes `gh`
-prints (`app/<name>` and `<name>[bot]`) match `authors` and `ignore_actors`. Organisation names are
+prints (`app/<name>` and `<name>[bot]`) match `authors` and `ignore_actors`, and logins are compared without regard to case, as on GitHub. Organisation
+names are
 case-insensitive, as on GitHub: entries of `orgs` that differ only in case are one, and the state keeps every key,
 repository and baseline in the spelling of the config (a state written under another spelling is renamed in the next
 pass, not dropped).
@@ -409,7 +410,8 @@ messages to sessions of those pools and their blocked and dropped alarms; read f
 single pool. A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
 
 State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
-atomically. Every pass and every `ack` takes an exclusive lock on `alarm-bridge.json.lock`, so they never interleave; a
+atomically through a new temp file with a unique name (created exclusively, never through a link, so a file or a
+link left at any name never blocks a write and is never followed or truncated). Every pass and every `ack` takes an exclusive lock on `alarm-bridge.json.lock`, so they never interleave; a
 dry run takes none.
 
 The `gh` calls are a fixed list of reads with the query in the path: repo hygiene's `repo list`, the issue search, one

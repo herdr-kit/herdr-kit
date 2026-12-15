@@ -25,6 +25,7 @@ import json
 import os
 import re
 import statistics
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -71,24 +72,22 @@ def load_state(path) -> dict:
 
 
 def save_state(path, doc: dict) -> bool:
-    """Readers never see a half-written file, and no one but the user reads it: a 0600 temp file, then a rename. True
-    when the file was replaced; False (the old file stays, no temp file is left) when it could not be written, so a
-    full or read-only disk never raises into a pass."""
+    """Readers never see a half-written file, and no one but the user reads it: a new 0600 temp file (a unique name,
+    created exclusively and never through a link, so a file or a link left at any name is neither followed nor
+    truncated), then a rename. True when the file was replaced; False (the old file stays, no temp file of this write is
+    left) when it could not be written, so a full or read-only disk never raises into a pass."""
     path = Path(path)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = None
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.fchmod(fd, 0o600)                   # an older temp file of the same name keeps its own mode otherwise
-            with os.fdopen(fd, "w") as f:
-                f.write(json.dumps(doc))
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        tmp = Path(name)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(doc))
         os.replace(tmp, path)
         return True
     except (OSError, ValueError, TypeError):
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
         return False
 
 
@@ -212,10 +211,12 @@ class _RateLimited(Exception):
 
 
 def actor(login) -> str:
-    """A login in the one shape the config uses: gh prints an app as `app/<name>` (GraphQL) or `<name>[bot]` (REST)."""
+    """A login in the one shape every comparison uses: gh prints an app as `app/<name>` (GraphQL) or `<name>[bot]`
+    (REST), and GitHub logins are case-insensitive, so the result is lower case (`authors`, `ignore_actors`, the actors
+    of timelines and runs are all compared through it)."""
     if not login:
         return ""
-    login = str(login)
+    login = str(login).lower()
     return f"{login[4:]}[bot]" if login.startswith("app/") else login
 
 
@@ -361,7 +362,7 @@ def _trusted(e, repo) -> bool:
         return False
     who = actor((e.get("actor") or {}).get("login") if isinstance(e.get("actor"), dict) else None)
     author = actor((issue.get("user") or {}).get("login") if isinstance(issue.get("user"), dict) else None)
-    if not who or who.lower() != author.lower():
+    if not who or who != author:
         return False
     named = issue.get("repository")
     named = named.get("full_name") if isinstance(named, dict) else None

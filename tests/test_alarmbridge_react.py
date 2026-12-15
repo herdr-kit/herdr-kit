@@ -759,3 +759,31 @@ def test_read_timeline_marks_who_may_react():
               ev("assigned", "f", NOW + 5)]
     got = ab.read_timeline(lambda args: events, "acme/widgets", 7)
     assert [e["trusted"] for e in got] == [True, False, False, True, False, True]
+
+
+@pytest.mark.parametrize("configured,who", [("Bot", "bot"), ("Bot", "BOT"), ("bot", "Bot"), ("acme-agent[bot]", "Acme-Agent[bot]"),
+                                            ("app/Acme-Agent", "acme-agent[bot]")])
+def test_ignore_actors_match_a_timeline_actor_in_any_case(tmp_path, monkeypatch, configured, who):
+    w, cfg = woken(tmp_path, monkeypatch, cfg=make_cfg(ignore_actors=[configured]))
+    w.timelines[7] = [ev("commented", who, NOW + 10 * M, assoc=None), ev("labeled", who, NOW + 11 * M)]
+    touch(w, 7, NOW + 12 * M)
+    w.tick(cfg, NOW + 15 * M)
+    assert w.rec(ISSUE_KEY)["reacted"] is None and w.rec(ISSUE_KEY)["recurrences"] == 1
+
+
+@pytest.mark.parametrize("configured,login", [("Alice", "alice"), ("alice", "ALICE")])
+def test_authors_match_the_issue_author_in_any_case(tmp_path, monkeypatch, configured, login):
+    w = rworld(tmp_path, monkeypatch, [issue(7, login=login)])
+    w.tick(make_cfg(authors=[configured]))
+    assert len(w.sent) == 1 and w.actions("alarm_skipped") == []
+
+
+@pytest.mark.parametrize("configured,login", [("Bot", "bot"), ("bot", "BOT")])
+def test_ignore_actors_match_a_run_actor_in_any_case(tmp_path, monkeypatch, configured, login):
+    cfg = make_cfg(ignore_actors=[configured])
+    w = rworld(tmp_path, monkeypatch, runs=[wrun(501, NOW - H)])
+    w.tick(cfg)
+    assert w.rec(RUN_KEY)["woken"] == [NOW]
+    set_runs(w, wrun(501, NOW + 10 * M, attempt=2, login=login))          # a rerun by the ignored actor
+    w.tick(cfg, NOW + 15 * M)
+    assert w.rec(RUN_KEY)["reacted"] is None
