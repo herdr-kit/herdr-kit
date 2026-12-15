@@ -1117,11 +1117,15 @@ def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
     """The run source of one pass: the wanted workflows of every listed repository (`repos`: {repo: default branch}),
     the newest runs of each on the default branch: a rerun or a dispatch after the first wake is the open alarm's
     reaction (`run_reaction`), then they are applied to the alarm (`apply_runs`). Appends the keys of new records to
-    `taken`; returns the keys of the alarms whose runs could not be read (left as they are)."""
+    `taken`; returns the keys of the alarms whose runs could not be read (left as they are), and `run:<repo>` for a
+    repository whose workflows could not be listed yet."""
     discover(cfg, state, run, repos, now, emit=note, origins=origins)
     known, unread = state["repos"], set()
     for repo in sorted(repos):
         entry = known.get(repo) or {}
+        if repo not in known:          # its workflows could not be listed and were never read: its runs are unread
+            unread.add(f"run:{repo}")
+            continue
         if not entry.get("workflows") or not _BRANCH.fullmatch(entry.get("branch") or ""):
             continue
         for wf in entry["workflows"]:

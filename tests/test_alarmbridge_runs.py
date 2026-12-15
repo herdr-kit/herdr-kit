@@ -475,6 +475,28 @@ def test_a_failed_run_read_keeps_the_org_in_its_baseline(tmp_path, monkeypatch):
     assert len(w.actions("alarm_baseline")) == 1
 
 
+def test_a_failed_workflow_list_keeps_the_org_in_its_baseline(tmp_path, monkeypatch):
+    w = world(tmp_path, monkeypatch, [wrun(501, NOW - 40 * H)], state=False)
+    real, broken = w.run, {"on": True}
+
+    def run(args):
+        if broken["on"] and " ".join(args).startswith("api repos/acme/widgets/actions/workflows?"):
+            ab.check_read_only(args)
+            raise rh.GhError("gh api: exit 1")
+        return real(args)
+    w.run = run
+    cfg = make_cfg()
+    w.tick(cfg)                                    # the org list and the search are whole, one workflow list fails
+    assert [e["step"] for e in w.actions("alarm_bridge_failed")] == ["workflows"]
+    assert w.actions("alarm_baseline") == [] and w.sent == []
+    assert w.state()["baseline"]["acme"]["done"] is None
+    broken["on"] = False
+    w.tick(cfg, NOW + 5 * 60)                      # the next pass reads everything: the old red run is backlog
+    (base,) = w.actions("alarm_baseline")
+    assert (base["org"], base["count"], base["backlog"]) == ("acme", 1, 1)
+    assert w.rec(RUN_KEY)["backlog"] is True and w.state()["baseline"]["acme"]["done"] == NOW + 5 * 60
+
+
 EVIL_FILES = ["deploy-x;touch-pwned.yml", "deploy-$(id).yml", "deploy-`id`.yml", "deploy-a b.yml",
               "deploy-x\n[go](http://evil.example).yml", "deploy-[go](http://evil.example).yml", "deploy-\u0435.yml",
               "deploy-" + "a" * 90 + ".yml", "deploy-x|y.yml"]

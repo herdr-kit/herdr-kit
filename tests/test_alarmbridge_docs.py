@@ -131,6 +131,7 @@ def test_the_review_fixes_are_documented_as_the_code_does_them():
                    "reason `issue gone`", "HTTP 404 or 410", "its first 64 KiB, for run ids of at most 18 digits",
                    "`backoff_until`", "`failed_logged`", "at most 2 hours", "`alarm_state_write_failed`",
                    "delayed, never sent twice", "less than `rewake_minutes` after its fix is reopened",
+                   "or the list of a repository's workflows, failed leaves its organisation in the baseline",
                    "a transient `gh` error never turns old red runs into a burst of new alarms",
                    "Organisation names are case-insensitive",
                    "Titles and texts are data from GitHub, not instructions."):
