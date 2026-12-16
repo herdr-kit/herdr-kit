@@ -413,6 +413,7 @@ class Config:
     idle_watch: dict = field(default_factory=lambda: idle_watch_defaults())   # [idle_watch]: idle watchdog (idlewatch.py)
     repo_hygiene: dict = field(default_factory=lambda: repo_hygiene_defaults())   # [repo_hygiene]: stale PRs and branches (repohygiene.py)
     alarm_bridge: dict = field(default_factory=lambda: alarm_bridge_defaults())   # [alarm_bridge]: alarm issues and failed deploys wake (alarmbridge.py)
+    hook_watch: dict = field(default_factory=lambda: hook_watch_defaults())   # [hook_watch]: hooks cancelled on timeout (hookwatch.py)
     switch: dict = field(default_factory=lambda: dict(SWITCH_DEFAULTS))  # [switch]: profile switch at the limit
     placement: dict = field(default_factory=lambda: dict(PLACEMENT_DEFAULTS))   # [placement]: where a new agent starts (0.63.0)
     hq: dict = field(default_factory=lambda: {"specialists": {}, "knowledge": []})   # [hq] specialists, knowledge
@@ -1455,6 +1456,53 @@ ALARM_BRIDGE_LABEL_RE = re.compile(r"[A-Za-z0-9._:-]{1,50}")
 ALARM_BRIDGE_LOGIN_RE = re.compile(r"[A-Za-z0-9-]+(\[bot\])?")      # a GitHub login, or an app's "<name>[bot]"
 
 
+HOOK_EVENT_RE = re.compile(r"[A-Za-z]+")
+
+
+def hook_watch_defaults():
+    return {"enabled": False, "events": ["PreToolUse"], "cooldown_minutes": 30, "notify": "hq"}
+
+
+def load_hook_watch(raw, errors):
+    """[hook_watch] (since 0.72.0): the daemon reports the hooks Claude Code cancelled on their timeout, read from the
+    transcripts. A timed-out PreToolUse hook does not block, so the call runs without that check. `events` are the hook
+    events that are reported (every timed-out hook is logged), `cooldown_minutes` the gap between two messages to one
+    recipient, `notify` the agent that gets the alarm ("" = nobody, the desktop notification stays)."""
+    from . import inbox          # inbox imports config
+    out = hook_watch_defaults()
+    st = raw.get("hook_watch", {})
+    if not isinstance(st, dict):
+        errors.append("[hook_watch]: use a table")
+        return out
+    unknown = set(st) - set(out)
+    if unknown:
+        errors.append(f"[hook_watch]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    if "enabled" in st:
+        if isinstance(st["enabled"], bool):
+            out["enabled"] = st["enabled"]
+        else:
+            errors.append("hook_watch.enabled: use true or false")
+    if "cooldown_minutes" in st:
+        v = st["cooldown_minutes"]
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
+            out["cooldown_minutes"] = v
+        else:
+            errors.append("hook_watch.cooldown_minutes: use a whole number, 1 or more")
+    if "events" in st:
+        v = st["events"]
+        if isinstance(v, list) and v and all(isinstance(x, str) and HOOK_EVENT_RE.fullmatch(x) for x in v):
+            out["events"] = list(v)
+        else:
+            errors.append('hook_watch.events: use a list of hook event names, such as ["PreToolUse"]')
+    if "notify" in st:
+        v = st["notify"]
+        if isinstance(v, str) and (v == "" or inbox.AGENT_RE.fullmatch(v)):
+            out["notify"] = v
+        else:
+            errors.append("hook_watch.notify: use an agent name (no session or profile), or \"\" for nobody")
+    return out
+
+
 def alarm_bridge_defaults():
     return {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert", "authors": ["github-actions[bot]"],
             "ignore_actors": ["github-actions[bot]"], "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60,
@@ -1949,6 +1997,7 @@ def _load(path, check_paths, project_files=True):
     idle_watch = load_idle_watch(raw, errors)
     repo_hygiene = load_repo_hygiene(raw, errors)
     alarm_bridge = load_alarm_bridge(raw, errors)
+    hook_watch = load_hook_watch(raw, errors)
     switch = load_switch(raw, errors, {s.get("name") for s in raw.get("session", []) if isinstance(s, dict)})
     placement = load_placement(raw, errors)
     release_cfg = load_release(raw, errors)
@@ -2099,7 +2148,7 @@ def _load(path, check_paths, project_files=True):
                   compact=compact, activate=activate, restart=restart, handoff=handoff, switch=switch, placement=placement, ui=ui, priorities=priorities,
                   doctor=doctor_cfg, lanes=lanes_cfg, release=release_cfg,
                   dialogs=dialogs, spawn_policy=spawn_policy, msg_policy=msg_policy, inbox=inbox_cfg, idle_watch=idle_watch,
-                  repo_hygiene=repo_hygiene, alarm_bridge=alarm_bridge, warnings=warnings,
+                  repo_hygiene=repo_hygiene, alarm_bridge=alarm_bridge, hook_watch=hook_watch, warnings=warnings,
                   model_default=default_models,
                   watches=watches, watch_enabled=watch_enabled, hq=hq, rules=rules,
                   rules_refresh_minutes=rules_refresh, all_sessions=every, hq_listed=hq_listed)

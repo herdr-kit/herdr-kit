@@ -240,6 +240,11 @@ table:
 | `dialogs.watch` | user | never | whether the daemon reads the pane of a blocked agent and records its dialog |
 | `doctor` | user | never | what doctor warns about on this machine is your choice |
 | `doctor.min_free_gib` | user | never | below how many GiB free on the home disk doctor warns |
+| `hook_watch` | user | never | the daemon reports hooks cancelled on their timeout into agents' mailboxes |
+| `hook_watch.cooldown_minutes` | user | never | the gap between two messages of the watch to one recipient |
+| `hook_watch.enabled` | user | never | turns the hook timeout watch on |
+| `hook_watch.events` | user | never | the hook events whose timeouts are reported |
+| `hook_watch.notify` | user | never | the agent that gets the hook timeout alarm |
 | `idle_watch` | user | never | the daemon wakes named agents that sit idle with no PR of their own |
 | `idle_watch.agent` | user | never | which agents are watched, the wake message and which of the author's PRs count as theirs |
 | `idle_watch.enabled` | user | never | turns the idle watchdog on |
