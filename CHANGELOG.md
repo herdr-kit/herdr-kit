@@ -15,6 +15,12 @@ A start that loses the agent's name gives it back. No config change.
   that pane, as it already did after a timed-out start. The agent list is read again for up to 17 s while the pane
   shows none, and the start command is never typed a second time.
 - `hk restart` now gives the name back too, after either answer; before, it reported a failed restart.
+- Rollout: release, every copy of `hk`; nothing to configure.
+- Rollback: `hk compact install --release v0.71.1` (an install from archives: `hk compact install --release-file`
+  with the 0.71.1 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer
+  clone: set `auto_update = false` under `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout
+  --detach v0.71.1` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked archive: run `sh <0.71.1
+  folder>/install.sh --in-place` from a terminal. 0.71.1 reads the same config and state.
 
 ## 0.71.1
 
