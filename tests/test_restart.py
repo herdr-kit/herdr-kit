@@ -942,3 +942,21 @@ def test_this_panes_idle_record_counts_as_ended(monkeypatch):
 def test_a_name_held_by_this_panes_idle_record_is_waited_for_then_cleared(env, monkeypatch):
     ok, calls, actions, _ = flow(env, monkeypatch, start_errors=[taken(status="Idle")] * 20)
     assert ok and "restart_name_cleared" in actions
+
+
+@pytest.mark.parametrize("code", ["agent_name_not_found", "timeout"])
+def test_a_restart_start_that_lost_the_name_gives_it_back(monkeypatch, code):
+    """The same loss as at a handoff (2026-12-16): claude runs, the record has no name."""
+    calls = []
+
+    def call(sname, *args, **kw):
+        calls.append(args)
+        if args[:2] == ("agent", "start"):
+            raise herdr.HerdrError(f'failed: {{"error":{{"code":"{code}"}}}}')
+        unnamed = {"name": None, "agent": "claude", "pane_id": "w1:p1", "agent_status": "idle"}
+        return {"result": {"agents": [unnamed]}}
+    monkeypatch.setattr(restart.herdr, "call", call)
+    monkeypatch.setattr(restart, "log", lambda *a: None)
+    restart.start({"session": "s", "pane": "w1:p1", "agent": "web"}, ["--resume", "sid"])
+    assert ("agent", "rename", "w1:p1", "web") in calls
+    assert [c[:2] for c in calls].count(("agent", "start")) == 1

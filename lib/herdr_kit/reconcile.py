@@ -262,8 +262,9 @@ def start_agent(sname, proj, pane_id, name, display, extra=(), cfg=None, prompt=
     repository's session also gets the flags that load its rules tree (rules.launch); `prompt`: the agent's first
     prompt, its last argument (on one line, or a pointer to a file when the line would be too long: prompt_arg), so
     it is part of the start and never typed into the TUI. A start that
-    timed out with no agent in the pane (the typed command was lost, e.g. to a shell prompt) is tried once more; with
-    an agent there it is not, since the command would be typed into the agent's input."""
+    failed with the name lost (LOST_NAME) gives the running agent its name back (claim_lost_start). One that timed out
+    with no agent in the pane (the typed command was lost, e.g. to a shell prompt) is tried once more; with an agent
+    there it is not, since the command would be typed into the agent's input."""
     command = [*agent_command(proj, display), *_rules_flags(cfg, proj, sname), *extra]
     if prompt:
         lang = cfg.ui["language"] if cfg is not None else None
@@ -274,16 +275,16 @@ def start_agent(sname, proj, pane_id, name, display, extra=(), cfg=None, prompt=
             herdr.call(sname, *args, timeout=120)
             return
         except herdr.HerdrError as e:
-            if not ('"timeout"' in str(e) or "timed out" in str(e)):
+            if not lost_the_name(str(e)):
                 raise
-            agents = agent_list(sname)      # one reading for both questions: a later one could see another pane
-            status = claim_slow_start(sname, pane_id, name, proj.agent, agents)
+            status, agents = claim_lost_start(sname, pane_id, name, proj.agent, str(e))
+            why = "lost the name" if NAME_GONE in str(e) else "timed out"
             if status == "blocked":
                 raise herdr.HerdrError(f"{e}; agent_not_ready: blocked during startup ({name} in {pane_id})") from None
             if status is not None:
-                log(f"[{sname}] ! {name}: the start timed out, but the agent runs in {pane_id}: named it {name}")
+                log(f"[{sname}] ! {name}: the start {why}, but the agent runs in {pane_id}: named it {name}")
                 return
-            if attempt == 2 or agent_in_pane(sname, pane_id, name, agents):
+            if NAME_GONE in str(e) or attempt == 2 or agent_in_pane(sname, pane_id, name, agents):
                 raise
             log(f"[{sname}] ! {name}: no agent in {pane_id} after the start timed out; starting it once more")
 
@@ -298,10 +299,34 @@ def agent_list(sname):
     return agents if isinstance(agents, list) else None
 
 
+NAME_GONE = '"agent_name_not_found"'      # Herdr's start: the named agent "no longer owns the target terminal"
+LOST_NAME = ('"timeout"', "timed out", NAME_GONE)
+NAME_GONE_WAITS = (2, 5, 10)        # seconds between readings while the pane does not show the agent yet
+
+
+def lost_the_name(error):
+    """True when this failed `agent start` may have left the agent running without its name."""
+    return any(code in error for code in LOST_NAME)
+
+
+def claim_lost_start(sname, pane_id, name, kind, error):
+    """(status, agents) after a failed `agent start`: claim_slow_start on one reading of the agent list, which is
+    returned too (the caller's second question is about the same reading). A lost name comes back at once, so the
+    agent may not be listed yet: the list is read again after each of NAME_GONE_WAITS while the pane shows none."""
+    agents = agent_list(sname)
+    if NAME_GONE in error:
+        for wait in NAME_GONE_WAITS:
+            if agents is None or agent_in_pane(sname, pane_id, name, agents):
+                break
+            time.sleep(wait)
+            agents = agent_list(sname)
+    return claim_slow_start(sname, pane_id, name, kind, agents), agents
+
+
 def claim_slow_start(sname, pane_id, name, kind, agents):
-    """After a start that timed out: Herdr drops the new agent's name, but the agent may run on (a slow start under
-    load). The one unnamed `kind` agent in `pane_id` of `agents` gets `name` back; its status, or None when there is
-    no such single agent, Herdr cannot say or the rename fails (nothing is renamed then)."""
+    """After a start that timed out or lost the name: Herdr drops the new agent's name, but the agent may run on (a
+    slow start under load). The one unnamed `kind` agent in `pane_id` of `agents` gets `name` back; its status, or
+    None when there is no such single agent, Herdr cannot say or the rename fails (nothing is renamed then)."""
     here = [a for a in agents or [] if isinstance(a, dict) and a.get("pane_id") == pane_id]
     if len(here) != 1 or here[0].get("name") or here[0].get("agent") != kind:
         return None

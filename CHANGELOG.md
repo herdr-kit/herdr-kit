@@ -5,6 +5,17 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.71.2
+
+A start that loses the agent's name gives it back. No config change.
+
+- Under load, Herdr 0.9.5 can answer `herdr agent start` with `agent_name_not_found` although the agent came up. It
+  then runs without a name: messages cannot wake it, the rules for that name do not apply to it, and `hk handoff`
+  reports it as not started. herdr-kit now gives the name back when exactly one unnamed agent of the right kind is in
+  that pane, as it already did after a timed-out start. The agent list is read again for up to 17 s while the pane
+  shows none, and the start command is never typed a second time.
+- `hk restart` now gives the name back too, after either answer; before, it reported a failed restart.
+
 ## 0.71.1
 
 Review fixes of the alarm bridge. No config change; two additive keys in `alarm-bridge.json`, `backoff_until` and
