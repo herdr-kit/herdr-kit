@@ -427,6 +427,36 @@ tick --dry-run` against live GitHub and read what it would send (the first real 
 old alarms show under the backlog heading), and only then set `enabled = true`. To stop it, set `enabled = false`; the
 alarms already in the mailboxes stay there.
 
+## Hook timeouts
+
+Claude Code cancels a hook that exceeds its timeout and goes ahead, so a `PreToolUse` guard is skipped under load without
+a word. `[hook_watch]` (the compact daemon, at most once a minute) reads what the transcripts of every configured profile
+grew by, subagents included, and reports each `hook_cancelled` record with a timeout.
+
+```toml
+[hook_watch]
+enabled = false            # default false; nothing is read while it is off
+events = ["PreToolUse"]    # hook events that are reported; every timed-out hook is logged
+cooldown_minutes = 30      # the gap between two messages to one recipient
+notify = "hq"              # the agent that gets the alarm; "" = nobody (the desktop notification stays)
+```
+
+The affected agent gets a message without a wake: which tools, how often, when and at what load, so it can check what
+those calls changed. `notify` gets `[wake:ALARM]` with the agents and counts; when `notify` is the affected agent it gets
+only the alarm. A message carries no tool input and no transcript text. What cannot be sent stays queued. A pool wall
+keeps the events of another pool out of the message of `notify`. While `[compact] enabled = false` or a HALT file stops
+the daemon's acts, timeouts are still read and logged and nothing is sent. The first pass is a baseline: nothing about
+the past.
+
+Tool, hook and directory names come from a transcript, so they are cut to plain characters and a length limit. While
+Herdr cannot list a session's agents, its events wait up to 10 minutes for their agent.
+
+A transcript says only `command hook N`, not which hook it was, and not whether it would have blocked the call.
+
+The state is `compact/hook-watch.json`, the load history `compact/load-history.ndjson` (moved to `.1` at 2 MB). Log
+actions: `hook_timeout`, `hook_load` (the load and the five busiest process names), `hook_alarm`, `hook_alarm_blocked`,
+`hook_alarm_wall`, `hook_watch_error`.
+
 ## Session crons after a compact
 
 Claude Code keeps session crons in the process, so a compact, a restart or a profile change leaves an agent without any

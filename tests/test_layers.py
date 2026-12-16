@@ -227,6 +227,7 @@ ADDED_SECTIONS = {"release": lambda lang: {"repository": "", "require_signature"
                   "idle_watch": lambda lang: config.idle_watch_defaults(),                               # 0.60.0
                   "repo_hygiene": lambda lang: config.repo_hygiene_defaults(),
                   "alarm_bridge": lambda lang: config.alarm_bridge_defaults(),                           # 0.71.0
+                  "hook_watch": lambda lang: config.hook_watch_defaults(),                               # 0.72.0
                   "priorities": lambda lang: config.priorities_defaults(),                               # 0.25.0
                   "doctor": lambda lang: config.doctor_defaults(),                                       # 0.40.0
                   "lanes": lambda lang: {**config.lanes_defaults(), "lock_dir": "<HOME>/.local/state/herdr-kit/lanes",
@@ -327,6 +328,7 @@ def test_previous_defaults_in_the_config_read_like_the_previous_release(cfgdir, 
     got.pop("idle_watch")                                                   # [idle_watch] came after (additive)
     got.pop("repo_hygiene")                                                 # [repo_hygiene] came after (additive)
     got.pop("alarm_bridge")                                                 # [alarm_bridge] came after (additive)
+    got.pop("hook_watch")                                                   # [hook_watch] came after (additive)
     got.pop("priorities")                                                   # [priorities] came after (additive)
     got.pop("doctor")                                                       # [doctor] came after (additive)
     got.pop("lanes")                                                        # [lanes] came after (additive)
@@ -616,6 +618,8 @@ SCHEMA = (
        ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
        ("alarm_bridge.owner[].repo", "acme/*"), ("alarm_bridge.owner[].workflow", "deploy-*"),
        ("alarm_bridge.owner[].agent", "agent-a")]
+    + [("hook_watch.enabled", True), ("hook_watch.events", ["PreToolUse"]), ("hook_watch.cooldown_minutes", 30),
+       ("hook_watch.notify", "hq")]
     + [("project[].priorities", {"command": "make card", "timeout": 5}), ("project[].roles", {"E": ["builder"]}),
        ("priorities.full_view_roles", ["hq"])]
     + [("doctor.min_free_gib", 50)]

@@ -5,6 +5,24 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.72.0
+
+Hooks cancelled on timeout are reported. One new table, `[hook_watch]`, off by default.
+
+- A hook that exceeds its timeout is cancelled by Claude Code and the tool call goes ahead, so under load a `PreToolUse`
+  guard can be skipped without anyone knowing. The compact daemon now reads these cancellations from the transcripts of
+  every configured profile, subagents included, and reports them: the affected agent gets a message at its next turn,
+  `notify` gets an `[wake:ALARM]`, each at most every `cooldown_minutes`.
+- The daemon keeps a history of the load average (`load-history.ndjson`) and logs the busiest processes, by name, when
+  it finds timeouts.
+- Rollout: release, then set `enabled = true` (and `notify`) in `[hook_watch]`.
+- Rollback: set `enabled = false` in `[hook_watch]`, or `hk compact install --release v0.71.2` (an install from
+  archives: `hk compact install --release-file` with the 0.71.2 archive, and its `SHA256SUMS` and
+  `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
+  `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.71.2` (with `HERDR_KIT_DIR`,
+  that folder). The command of an unpacked archive: run `sh <0.71.2 folder>/install.sh --in-place` from a terminal.
+  0.71.2 refuses the `[hook_watch]` table: remove it first.
+
 ## 0.71.2
 
 A start that loses the agent's name gives it back. No config change.
