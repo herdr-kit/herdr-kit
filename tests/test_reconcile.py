@@ -785,3 +785,46 @@ def test_ensure_panes_with_no_panes_in_the_tab_does_not_crash(home, write_config
     monkeypatch.setattr(reconcile, "agents_tab_panes", lambda *a: [])
     reconcile.ensure_panes(cfg, cfg.sessions[0], proj, "w1", dry=False)
     assert not any(c["args"][:2] == ["pane", "split"] for c in fake_herdr.calls())
+
+
+NAME_LOST = 'failed: {"error":{"code":"agent_name_not_found","message":"named agent web no longer owns the target"}}'
+UNNAMED = {"name": None, "agent": "claude", "pane_id": "w1:p1", "agent_status": "working"}
+
+
+def lost_name_start(monkeypatch, *lists):
+    """herdr.call whose `agent start` loses the name; each `agent list` gets the next of `lists`, the last repeats."""
+    calls, left = [], list(lists)
+
+    def call(sname, *args, **kw):
+        calls.append(args)
+        if args[:2] == ("agent", "start"):
+            raise reconcile.herdr.HerdrError(NAME_LOST)
+        if args[:2] == ("agent", "list"):
+            return {"result": {"agents": left.pop(0) if len(left) > 1 else left[0]}}
+        return {"result": {}}
+    monkeypatch.setattr(reconcile.herdr, "call", call)
+    monkeypatch.setattr(reconcile.time, "sleep", lambda s: None)
+    return calls
+
+
+@pytest.mark.parametrize("lists", [([UNNAMED],), ([], [], [UNNAMED])])
+def test_a_start_that_lost_the_name_gives_it_back(home, write_config, fake_herdr, monkeypatch, lists):
+    """2026-12-16 handoff: 9 of 32 starts answered agent_name_not_found at high load; claude ran on unnamed, mail
+    could not wake it and the handoff reported it not started."""
+    cfg, s, web = web_session(home, write_config, fake_herdr)
+    calls = lost_name_start(monkeypatch, *lists)
+    reconcile.start_agent(s.name, web, "w1:p1", "web", "Web")
+    assert ("agent", "rename", "w1:p1", "web") in calls
+    assert [c[:2] for c in calls].count(("agent", "start")) == 1
+
+
+@pytest.mark.parametrize("agents", [[], *CANNOT_TELL])
+def test_a_lost_name_is_not_given_when_the_pane_does_not_show_the_one_agent(home, write_config, fake_herdr,
+                                                                            monkeypatch, agents):
+    """Nothing is typed a second time either: something may be running in the pane."""
+    cfg, s, web = web_session(home, write_config, fake_herdr)
+    calls = lost_name_start(monkeypatch, agents)
+    with pytest.raises(reconcile.herdr.HerdrError, match="agent_name_not_found"):
+        reconcile.start_agent(s.name, web, "w1:p1", "web", "Web")
+    assert [c[:2] for c in calls].count(("agent", "start")) == 1
+    assert not [c for c in calls if c[:2] == ("agent", "rename")]

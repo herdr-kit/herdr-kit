@@ -39,7 +39,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import activate, compact, config as config_mod, crons, herdr, i18n, providers
+from . import activate, compact, config as config_mod, crons, herdr, i18n, providers, reconcile
 
 WINDOW = ("03:00", "05:30")
 READY_MINUTES = 10
@@ -620,9 +620,21 @@ def start(r, args):
     and terminal, ended, with no claude in the pane: any other holder fails the restart, as before."""
     kind = providers.get(r.get("kind") or "claude").kind
     command = ("agent", "start", r["agent"], "--kind", kind, "--pane", r["pane"], "--timeout", "90000", "--", *args)
-    for wait in (*NAME_WAITS, None):
+
+    def once():
         try:
             return herdr.call(r["session"], *command, timeout=120)
+        except herdr.HerdrError as err:     # claude may run on without its name (reconcile.LOST_NAME)
+            if not reconcile.lost_the_name(str(err)):
+                raise
+            status, _ = reconcile.claim_lost_start(r["session"], r["pane"], r["agent"], kind, str(err))
+            if status is None or status == "blocked":
+                raise
+            log(r, "restart_name_restored", f"the start lost the name; {r['agent']} given back to the running agent")
+
+    for wait in (*NAME_WAITS, None):
+        try:
+            return once()
         except herdr.HerdrError as err:
             if not own_ended_holder(r, str(err)):
                 raise
@@ -632,7 +644,7 @@ def start(r, args):
             time.sleep(wait)
     herdr.call(r["session"], "agent", "rename", r["pane"], "--clear", timeout=15)
     log(r, "restart_name_cleared", f"name {r['agent']} taken off this pane's ended agent")
-    return herdr.call(r["session"], *command, timeout=120)
+    return once()
 
 
 def own_ended_holder(r, detail):
