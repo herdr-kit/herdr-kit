@@ -177,7 +177,9 @@ GraphQL query with its variables. Any other call (another subcommand, a method, 
 A workflow that fails on the default branch, or a bot that opens an alarm issue, tells nobody: the issue waits until
 someone happens to look. `[alarm_bridge]` runs in the compact daemon (a thread of its own) and, every `every_minutes`,
 turns two kinds of GitHub alarm into a wake to the agent that owns the repository: an open issue labelled `label` and
-opened by one of `authors`, and a failed run of one of `workflows` on the default branch. It only reads GitHub: it never
+opened by one of `authors`, and a failed run of one of `workflows` on the default branch. With
+`[alarm_bridge.schedule]` on, a scheduled workflow that fails, misses its cron or skips its main job is a third
+([Scheduled workflows](#scheduled-workflows)). It only reads GitHub: it never
 comments, closes, labels, reruns or dispatches anything, and the message it sends grants no new permission; the agent
 fixes under the rules it already has. `[compact] enabled = false` and a HALT file stop the bridge with the rest of
 the daemon's acts: no new pass starts (a pass already running finishes).
@@ -205,6 +207,19 @@ agent = "agent-a"
 [[alarm_bridge.owner]]
 repo = "acme/*"
 agent = "agent-b"
+
+[alarm_bridge.schedule]
+enabled = false                # default false; scheduled workflows are not read while it is off
+every_hours = 24               # how often they are read
+grace_hours = 6                # a scheduled run may be this late before it counts as missed
+streak = 2                     # red scheduled runs in a row that open an alarm
+[[alarm_bridge.schedule.skip]]
+repo = "acme/widgets"          # fnmatch on "org/repo"
+reasons = ["red", "missed"]    # of red, missed, skipped; left out: all three
+[[alarm_bridge.schedule.job]]
+repo = "acme/*"
+workflow = "nightly.yml"       # fnmatch on the workflow file
+job = "build*"                 # fnmatch on the job name; "-" turns the skipped reason off
 ```
 
 `escalate_minutes` not above `rewake_minutes` is a config error. Every key is `user` class: only your own config file
@@ -243,6 +258,55 @@ most 40), those two values are shown too; any other title shows nothing but the 
 the issue to its run and never leaves the bridge: its first 64 KiB, for run ids of at most 18 digits. A run alarm's
 title is `<workflow file> failed on <branch>`, its link the failed run.
 
+### Scheduled workflows
+
+With `[alarm_bridge.schedule] enabled = true` the bridge reads, every `every_hours`, the files in `.github/workflows` of
+the default branch of each repository it lists, takes their `cron` lines (in UTC), and for every file with one reads the
+workflow's state, its newest 20 scheduled runs and the jobs of the runs it judges. That is about one call per repository
+and two per scheduled workflow, plus the file text only when the file changed. One alarm per workflow
+(`schedule:<org/repo>:<workflow file>`), for the first of these reasons:
+
+- `red`: the newest `streak` completed scheduled runs that decide (`success`, `failure`, `timed_out`,
+  `startup_failure`) all failed. A workflow that is already a run source (`workflows`) gets no `red`: its failed runs
+  are alarms already. Fixed by a later successful scheduled run or `workflow_dispatch` on the default branch, or a
+  successful rerun of a run of the alarm (a rerun runs the old commit, so after a code fix dispatch the workflow). No
+  new alarm is raised for runs such a run has already followed.
+- `missed`: no scheduled run since the last cron fire that is at least `grace_hours` old. A fire before the cron lines
+  were first seen does not count, so a new or changed schedule is not expected to have run yet. A workflow GitHub
+  turned off for inactivity is `missed` too. A rerun of an older run is not a run of the fire. A `schedule` block with any key besides `cron` (a time zone), or a cron
+  line the bridge cannot read, is never `missed`; the bridge logs one `alarm_bridge_failed` line for it. A workflow
+  enabled again expects no fire from the time it was off. Fixed by a scheduled run; a dispatch does not prove the
+  schedule works.
+- `skipped`: the main job was skipped in the two newest successful scheduled runs, or those two newest runs were skipped
+  as a whole. The main job is the one `[[alarm_bridge.schedule.job]]` names, else a job whose name holds the workflow
+  file's name (letters and digits only, any case). `job = "-"` turns `skipped` off for a workflow that is conditional on
+  purpose. A run with more than 100 jobs is not judged by its main job. Fixed by a successful run whose main job ran.
+
+A workflow a person turned off (`disabled_manually`), a file without a cron line, a removed file and a `skip` entry end
+the alarm (`alarm_dropped`). `[[alarm_bridge.schedule.skip]]` leaves out reasons per repository; with all three left out
+the repository is not read at all. What the first read of an organisation finds is backlog (one message, no
+rewake, no escalation); a repository or file that read could not get stays backlog until it was read once. A backlog
+record never joins a live issue. A change of reason in an open alarm is a
+recurrence, not a new wake. A schedule alarm open longer than `max_age_days` ends as `stale` and opens again only after
+it was fixed once. A failed read changes nothing for that file or repository and is tried at the next read; a `cron` line
+longer than 1000 characters or a workflow file over 512 KiB counts as a failed read. A 404 on `.github/workflows` of a
+repository whose files are known ends nothing unless the repository's root can still be listed.
+
+A whole read is a few hundred calls and takes minutes, so it is spread over passes: each pass first sends and records the
+other alarms, then gives the scheduled workflows at most 20 seconds and the next pass goes on from there (`cycle` in the
+state file). `hk alarms ack` therefore waits for a pass, not for a read. A rate limit here stops this source alone:
+it backs off 15 minutes, twice as long for each hit in a row, at most 2 hours (`backoff_until` under `schedule` in the
+state file, one `alarm_bridge_backoff` line with `source` `schedule`), while the other sources keep their pace and the
+schedule alarms wait. Because the source is read once a day, a schedule alarm's runs are read again
+before a rewake or an escalation: a rerun or a dispatch by someone outside `ignore_actors` is its reaction, a fix ends it,
+and when the runs cannot be read the message waits.
+
+`hk alarms tick --dry-run` reads the source when it is on; `--with-schedule` also reads it while it is off (that
+takes minutes). Either way it sends and writes nothing, and it lists the green
+`workflows with no recognised main job:` (those with more than one job), to add `[[alarm_bridge.schedule.job]]` entries before turning it on. Setting
+`enabled = false` again ends the open schedule alarms (`alarm_dropped`, reason `source off`) at the next pass and
+forgets what was read, so turning it on starts with a backlog read.
+
 ### One incident, one wake
 
 An issue whose body holds the URL of a failed run of an open run alarm in the same repository
@@ -251,7 +315,8 @@ a URL is never joined, even when it names the same workflow. The pair is woken o
 and shares its reaction, rewakes and escalation. Each member is fixed only by its own source: the issue by its close,
 the run alarm by a later success. The incident counts as fixed only when both members are, and its times count from the
 earlier member. A run that turns green while the issue stays open fixes the run member; the open issue goes on being
-woken, and a later failure of the workflow is a new run alarm that wakes again.
+woken, and a later failure of the workflow is a new run alarm that wakes again. A schedule alarm joins an issue the same
+way, by the URL of one of its runs.
 
 ### When an alarm ends
 
@@ -261,7 +326,7 @@ woken, and a later failure of the workflow is a new run alarm that wakes again.
   and reads it again next pass. An issue reopened after its fix is a new alarm.
 - A repository gone from a complete list ends its alarms (`alarm_dropped`, `repo gone`), a workflow gone from the daily
   list ends its run alarm (`workflow gone`).
-- Age limit, run alarms only: a run alarm open longer than `max_age_days`, counted from when the bridge opened it, ends
+- Age limit, run and schedule alarms: a run alarm open longer than `max_age_days`, counted from when the bridge opened it, ends
   as `alarm_stale`. A stale record is never a fix; it is left out of the medians, and an incident with a stale member
   logs its later `alarm_reacted` and `alarm_fixed` with `stale: true`. An issue alarm has no age limit.
 - An organisation taken out of `orgs` (or out of `[repo_hygiene]` while `orgs` is empty): the next pass ends its open
@@ -357,7 +422,7 @@ When an organisation leaves its baseline, one `alarm_baseline` line logs `org`, 
 - A rate limit (a `gh` error that says `rate limit` or `secondary rate`, or HTTP 403/429 with a `Retry-After`) ends the
   pass at once and keeps the bridge off for 15 minutes (`backoff_until` in the state file), twice as long for each hit
   in a row, at most 2 hours; a pass that completes ends it. One `alarm_bridge_backoff` line per hit (`until`, `minutes`,
-  `error`).
+  `error`). The scheduled workflows back off on their own ([Scheduled workflows](#scheduled-workflows)).
 - The same `alarm_bridge_failed` line (the step, the org, repository, workflow or key it names and the first 80
   characters of the error) is logged once an hour (`failed_logged` in the state file); every pass still reports it in
   its result.
@@ -397,10 +462,11 @@ the lines of the pools it sees, and a line with a null pool is a person's only.
 - `hk alarms ack KEY`: the incident's reaction (`alarm_reacted`, `how` `ack`): no more rewakes, no escalation. It waits
   up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
   reaction or is fixed changes nothing.
-- `hk alarms tick --dry-run [--json]`: one pass now, printing every message it would send (`would send to
+- `hk alarms tick --dry-run [--with-schedule] [--json]`: one pass now, printing every message it would send (`would send to
   <session/agent>:`), every blocked delivery and every alarm of a removed organisation it would end (`would drop`). It
   works while `enabled = false`, ignores the interval, takes no lock, sends nothing, writes no state and logs none of
-  the bridge's lines (a repository list at its limit still logs repo hygiene's `repo_hygiene_truncated`). Without
+  the bridge's lines (a repository list at its limit still logs repo hygiene's `repo_hygiene_truncated`). The
+  scheduled workflows are read, whole, when their source is on or with `--with-schedule`. Without
   `--dry-run`, or with no organisation configured, it exits 2: the daemon makes the real passes.
 
 The commands keep to the pool wall too: with more than one pool, an agent sees in `list`, `report` and `ack` only the

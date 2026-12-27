@@ -70,9 +70,9 @@ def test_recent_runs_shape(tmp_path, monkeypatch):
                                       wrun(3, NOW - 3 * H, status="in_progress", attempt=2, trigger="")])
     got = ab.recent_runs(w.run, "acme/widgets", 11, "main")
     assert got == [{"id": 5, "attempt": 1, "event": "push", "status": "completed", "conclusion": "success",
-                    "actor": "acme-agent[bot]", "started": NOW - H, "updated": NOW - H + 600},
+                    "actor": "acme-agent[bot]", "started": NOW - H, "updated": NOW - H + 600, "created": NOW - H},
                    {"id": 3, "attempt": 2, "event": "push", "status": "in_progress", "conclusion": None,
-                    "actor": "alice", "started": NOW - 3 * H, "updated": NOW - 3 * H + 600}]
+                    "actor": "alice", "started": NOW - 3 * H, "updated": NOW - 3 * H + 600, "created": NOW - 3 * H}]
 
 
 def test_discovery_once_a_day(tmp_path, monkeypatch):

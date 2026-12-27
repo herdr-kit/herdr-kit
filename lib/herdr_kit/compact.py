@@ -2116,13 +2116,52 @@ def retire_plists(plists, reason):
     return done
 
 
+BOOTSTRAP_DELAYS = (0.5, 1, 2, 4)       # seconds before each further try of `launchctl bootstrap`
+
+
+def bootstrap(domain, path):
+    """`launchctl bootstrap`, tried again on a refusal: right after `bootout` launchd can answer error 5 while the
+    agent it just removed is still being torn down. The last answer is returned."""
+    cmd = ["launchctl", "bootstrap", domain, str(path)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    for delay in BOOTSTRAP_DELAYS:
+        if not r.returncode:
+            break
+        time.sleep(delay)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    return r
+
+
 def restore_plists(done):
-    """Undo retire_plists: put each plist back and bootstrap it again."""
+    """Undo retire_plists: put each plist back and bootstrap it again. True when launchd loaded every one."""
     domain = f"gui/{os.getuid()}"
+    loaded = True
     for label, path, backup in done:
         shutil.copy2(backup, path)
-        subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True)
-        print(f"restored launchd agent {label} ({path})")
+        r = bootstrap(domain, path)
+        if r.returncode:
+            loaded = False
+            print(f"put the plist of {label} back at {path}, but launchd did not load it: {r.stderr.strip()}")
+        else:
+            print(f"restored launchd agent {label} ({path})")
+    return loaded
+
+
+def undo_install(domain, path, previous, moved):
+    """After the new daemon did not load: put back what ran before, and say what is there now. `previous` is the
+    plist this install overwrote, `moved` what migrate_labels retired. With neither, the new plist stays, so launchd
+    loads it at the next login."""
+    loaded = restore_plists(moved)
+    if previous is None:
+        if not moved:
+            return f"no daemon is loaded; the plist stays at {path}: run hk compact install again"
+        path.unlink(missing_ok=True)
+        return ("the earlier agents are restored" if loaded
+                else "launchd did not load the earlier agents: run hk compact install again")
+    path.write_bytes(previous)
+    if bootstrap(domain, path).returncode or not loaded:
+        return f"the previous plist is back at {path}, but launchd did not load it: run hk compact install again"
+    return "the previous daemon is restored"
 
 
 def migrate_labels():
@@ -2442,20 +2481,18 @@ def install():
         p = plist_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         target = f"gui/{os.getuid()}"
+        previous = p.read_bytes() if p.exists() else None
         moved = migrate_labels()                # an earlier release's labels: out first, so one daemon at a time
         subprocess.run(["launchctl", "bootout", f"{target}/{LABEL}"], capture_output=True)
         p.write_text(render_plist())
-        r = subprocess.run(["launchctl", "bootstrap", target, str(p)], capture_output=True, text=True)
+        r = bootstrap(target, p)
         if r.returncode:
-            p.unlink(missing_ok=True)
-            restore_plists(moved)
-            sys.exit(f"launchctl bootstrap failed: {r.stderr.strip()}"
-                     + ("; the earlier agents are restored" if moved else ""))
+            sys.exit(f"launchctl bootstrap failed: {r.stderr.strip()}; {undo_install(target, p, previous, moved)}")
         print(f"installed launchd agent {LABEL} ({p})")
         w = watchdog_plist_path()
         subprocess.run(["launchctl", "bootout", f"{target}/{WATCHDOG_LABEL}"], capture_output=True)
         w.write_text(render_watchdog_plist())
-        r = subprocess.run(["launchctl", "bootstrap", target, str(w)], capture_output=True, text=True)
+        r = bootstrap(target, w)
         if r.returncode:
             sys.exit(f"launchctl bootstrap (watchdog) failed: {r.stderr.strip()}")
         print(f"installed launchd agent {WATCHDOG_LABEL} ({w}), every {WATCHDOG_INTERVAL // 60} min")

@@ -159,12 +159,19 @@ def orgs_of(cfg) -> list[str]:
 _LABEL = r"[A-Za-z0-9._:-]{1,50}"
 _REPO = rf"repos/{_NAME}/{_REPO_NAME}"
 _ISSUE = rf"{_REPO}/issues/[1-9][0-9]{{0,9}}"
+_YAML = rf"[A-Za-z0-9_.-]{{1,{FILE_MAX - 5}}}\.ya?ml"       # a workflow file a call may name, never `..`
 _ALLOWED = (
     re.compile(rf"api {_ISSUE}"),
     re.compile(rf"api {_ISSUE}/timeline\?per_page=100 --paginate"),
     re.compile(rf"api {_REPO}/actions/workflows\?per_page=100&page=[1-9][0-9]{{0,3}}"),
     re.compile(rf"api {_REPO}/actions/workflows/[0-9]{{1,20}}/runs\?branch=[A-Za-z0-9._/-]+"
                r"&exclude_pull_requests=true&per_page=20"),
+    re.compile(rf"api {_REPO}/contents"),
+    re.compile(rf"api {_REPO}/contents/\.github/workflows"),
+    re.compile(rf"api {_REPO}/git/blobs/[0-9a-f]{{40}}"),
+    re.compile(rf"api {_REPO}/actions/workflows/{_YAML}"),
+    re.compile(rf"api {_REPO}/actions/workflows/[0-9]{{1,20}}/runs\?event=schedule&per_page=20"),
+    re.compile(rf"api {_REPO}/actions/runs/[1-9][0-9]{{0,19}}/jobs\?per_page=100"),
 )
 _SEARCH = re.compile(rf"api search/issues\?q=([^&\s]+)&per_page={PER_PAGE}&page=([1-9]|10)")
 _QUERY = re.compile(rf"org:{_NAME} label:{_LABEL} is:issue is:open")
@@ -174,8 +181,10 @@ _FULL = re.compile(rf"{_NAME}/{_REPO_NAME}")
 def check_read_only(args) -> None:
     """Raises GhError unless `args` is exactly one of the calls this module builds, all of them GET reads with the query
     in the path: repo hygiene's `repo list`, the issue search (pages 1-10 of the one query `_search_query` builds), one
-    issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch. No argument
-    may be empty or hold whitespace, so no flag (`-f`, `-X`, `--input`, a header) can ride inside another argument."""
+    issue, its timeline, the workflows of a repository, the newest runs of one workflow on one branch, and for the
+    scheduled workflows the root and the files of `.github/workflows`, one blob, one workflow by file name, its scheduled runs and
+    the jobs of one run. No argument may be empty or hold whitespace, so no flag (`-f`, `-X`, `--input`, a header) can
+    ride inside another argument."""
     args = [str(a) for a in args]
     refused = GhError(f"gh {' '.join(args[:2])}: not read-only")
     if any(not a or any(c.isspace() for c in a) for a in args):
@@ -316,10 +325,14 @@ def wanted(cfg, wf) -> bool:
 
 def recent_runs(run, repo, wf_id, branch) -> list[dict]:
     """The newest 20 runs of the workflow `wf_id` on `branch`, in any status, as [{"id", "attempt", "event", "status",
-    "conclusion", "actor", "started", "updated"}] (times in epoch seconds, `actor` the triggering actor, else the
-    actor); runs of a `pull_request` are left out. Raises GhError on an answer of another shape."""
-    answer = run(["api", f"repos/{repo}/actions/workflows/{wf_id}/runs?branch={branch}&exclude_pull_requests=true"
-                         "&per_page=20"])
+    "conclusion", "actor", "started", "updated", "created"}] (times in epoch seconds, `actor` the triggering actor, else
+    the actor; a rerun moves `started`, never `created`); runs of a `pull_request` are left out. Raises GhError on an answer of another shape."""
+    return parse_runs(run(["api", f"repos/{repo}/actions/workflows/{wf_id}/runs?branch={branch}"
+                                  "&exclude_pull_requests=true&per_page=20"]))
+
+
+def parse_runs(answer) -> list[dict]:
+    """A `workflow_runs` answer in the shape `recent_runs` gives."""
     items = answer.get("workflow_runs") if isinstance(answer, dict) else None
     if not isinstance(items, list):
         raise GhError("gh api actions/runs: unexpected output")
@@ -333,7 +346,8 @@ def recent_runs(run, repo, wf_id, branch) -> list[dict]:
                         "status": str(r.get("status") or ""),
                         "conclusion": r["conclusion"] if isinstance(r.get("conclusion"), str) else None,
                         "actor": actor(who), "started": repohygiene.parse_ts(r.get("run_started_at") or r["created_at"]),
-                        "updated": repohygiene.parse_ts(r["updated_at"])})
+                        "updated": repohygiene.parse_ts(r["updated_at"]),
+                        "created": repohygiene.parse_ts(r.get("created_at") or r.get("run_started_at"))})
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise GhError(f"gh api actions/runs: unexpected answer ({type(err).__name__}: {err})") from err
     return out
@@ -695,7 +709,7 @@ def link(alarms) -> None:
     else the run; the other takes the root's shared fields. An issue without such a run URL is never linked."""
     runs = {}
     for k, r in sorted(alarms.items()):
-        if r.get("kind") == "run" and _open(r):
+        if r.get("kind") in ("run", "schedule") and _open(r):
             for i in r.get("run_ids") or []:
                 runs.setdefault((r.get("repo"), i), k)
     for k in sorted(alarms):
@@ -705,6 +719,8 @@ def link(alarms) -> None:
         hit = next((runs[(r.get("repo"), i)] for i in r.get("refs") or [] if (r.get("repo"), i) in runs), None)
         if hit is None:
             continue
+        if alarms[hit].get("kind") == "schedule" and bool(alarms[hit].get("backlog")) != bool(r.get("backlog")):
+            continue                     # what the schedule's baseline found must not quiet a live issue, nor the reverse
         a, b = group(alarms, hit)[0], group(alarms, k)[0]          # the run's root, the issue's root
         if a == b:
             continue
@@ -886,30 +902,33 @@ def tick_background(cfg, now=None):
     return True
 
 
-def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False):
+def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, with_schedule=False):
     """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason", "what":
     "wake" or "escalation", "agent": the owner}], "dropped": [{"key", "reason": "org removed", "agent": the owner}],
-    "failed": [str], "busy": bool}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
+    "failed": [str], "busy": bool,
+    "no_main_job": ["org/repo:file"] (`schedules.read`)}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
     the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). The
     alarms of an organisation no longer configured end first (`_forget`). An organisation stays in its baseline
     (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A pass reads the issues (with the timeline
     of each whose `updated_at` changed, and the issue itself when it left a complete search: `_read_issues`), then the
     runs of the wanted workflows (`discover`, `recent_runs`, `run_reaction`, `apply_runs`), ends the stale and vanished
-    alarms (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). A
+    alarms (`drop`), joins each issue to its run (`link`) and only then wakes, rewakes and escalates (`_wake`). With the
+    scheduled source on, its read and the messages of its incidents follow (`_schedule_pass`). A
     `dry_run` ignores `enabled` and the interval, takes no lock, sends and writes nothing, and logs none of the bridge's
-    lines: `sent` lists what would go out, `dropped` what would end. A pass that raises still stamps `last_run`, so a
+    lines: `sent` lists what would go out, `dropped` what would end; `with_schedule` also reads the scheduled workflows
+    while their source is off (that takes minutes). A pass that raises still stamps `last_run`, so a
     failing pass runs once per `every_minutes`, not per daemon tick. A pass first writes the state file (the interval):
     when that fails the pass reads and sends nothing (`alarm_state_write_failed`, one line per failing pass), and when a
     later write fails no further message goes out in that pass; this process keeps the interval and the newest state
     meanwhile (`_LAST_RUN`, `_UNSAVED`), so a delivery is delayed, never repeated."""
-    out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False}
+    out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False, "no_main_job": []}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
         return out
     now = time.time() if now is None else now
     path = Path(path or state_path())
     if dry_run:
         try:
-            return _pass(cfg, load_state(path), now, run, send, agents, path, True, out)
+            return _pass(cfg, load_state(path), now, run, send, agents, path, True, out, with_schedule)
         except _RateLimited as err:
             out["failed"].append(f"backoff: {err}"[:300])
             return out
@@ -991,9 +1010,13 @@ def _respell(state, alarms, orgs) -> None:
                 rec["repo"] = repo_of(rec["repo"])
             if isinstance(rec.get("linked"), str):
                 rec["linked"] = key_of(rec["linked"])
-    for name, how in (("alarms", key_of), ("skipped", key_of), ("repos", repo_of),
-                      ("baseline", lambda org: canon.get(str(org).lower(), org))):
-        table = alarms if name == "alarms" else state.get(name)
+    def org_of(org):
+        return canon.get(str(org).lower(), org)
+
+    own = state.get("schedule") if isinstance(state.get("schedule"), dict) else {}
+    for table, how in ((alarms, key_of), (state.get("skipped"), key_of), (state.get("repos"), repo_of),
+                       (state.get("baseline"), org_of), (own.get("files"), repo_of), (own.get("owed"), repo_of),
+                       (own.get("baseline"), org_of)):
         if isinstance(table, dict):
             fixed = renamed(table, how)
             table.clear()
@@ -1012,10 +1035,14 @@ def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
             drop(alarms, key, "org removed", now, cfg=cfg, emit=note)
     for key in gone:
         alarms.pop(key, None)
-    repos = state.get("repos")
-    if isinstance(repos, dict):
-        for repo in [r for r in repos if r.split("/", 1)[0] not in orgs]:
-            del repos[repo]
+    own = state.get("schedule") if isinstance(state.get("schedule"), dict) else {}
+    for repos in (state.get("repos"), own.get("files"), own.get("owed")):
+        if isinstance(repos, dict):
+            for repo in [r for r in repos if r.split("/", 1)[0] not in orgs]:
+                del repos[repo]
+    if isinstance(own.get("baseline"), dict):
+        for org in [o for o in own["baseline"] if o not in orgs]:
+            del own["baseline"][org]
 
 
 def _baseline(state, orgs):
@@ -1159,7 +1186,8 @@ def _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
 
 def _end(cfg, alarms, known, listed, whole, unread, now, note):
     """The ends of one pass: a repository gone from a whole list (`whole`: orgs whose repository list and search came
-    back whole), a workflow gone from a fresh read of the workflows, and the age limit of a run alarm, counted from when
+    back whole), a workflow gone from a fresh read of the workflows, and the age limit of a run or schedule alarm,
+    counted from when
     the bridge opened it (so a record opened for an old run, or an issue reopened long after it was created, wakes
     before it can go stale), never for an org that was not listed in this pass or a run that could not be read."""
     for key in sorted(alarms):
@@ -1171,9 +1199,9 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
         entry = known.get(repo) if isinstance(known.get(repo), dict) else {}
         if org in whole and repo not in listed[org]:
             drop(alarms, key, "repo gone", now, cfg=cfg, emit=note)
-        elif rec.get("kind") != "run":
+        elif rec.get("kind") not in ("run", "schedule"):
             continue
-        elif entry.get("at") == now and entry.get("workflows") is not None \
+        elif rec["kind"] == "run" and entry.get("at") == now and entry.get("workflows") is not None \
                 and rec.get("workflow") not in {wf["file"] for wf in entry["workflows"]}:
             drop(alarms, key, "workflow gone", now, cfg=cfg, emit=note)
         elif org in listed and key not in unread \
@@ -1183,7 +1211,12 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
         del known[repo]
 
 
-def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> None:
+def _scheduled(alarms) -> set[str]:
+    """The keys `_wake` takes for the incidents with a schedule alarm among their members."""
+    return {k for _, k, members in _incidents(alarms) if any(alarms[m].get("kind") == "schedule" for m in members)}
+
+
+def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save, held=frozenset(), take=None) -> None:
     """The messages of one pass, sent after every read: first one to `notify` for every due escalation, then one per
     recipient for its first wakes and rewakes together (`again` in the head when it holds only rewakes, else on the line
     of each rewoken alarm; recipient re-evaluated each time). An incident whose escalation went out in this pass (or, in
@@ -1193,7 +1226,9 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
     once per alarm per reason for each of the two, and tried again in the next pass; a delivered wake clears only the
     wake's marks, a delivered escalation all of them. `save` runs after each delivered message."""
     due = _due(alarms)
-    again, escalate = _later(cfg, alarms, now)
+    again, escalate = ([k for k in keys if k not in held] for keys in _later(cfg, alarms, now))
+    if take is not None:
+        due, again, escalate = ([k for k in keys if take(k)] for keys in (due, again, escalate))
     if not (due or again or escalate):
         return
     try:
@@ -1281,7 +1316,7 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save) -> Non
         deliver(to, wakes[to], "new" if any(modes[r["key"]] == "new" for r in wakes[to]) else "again")
 
 
-def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
+def _pass(cfg, state, now, run, send, agents, path, dry_run, out, with_schedule=False):
     st = cfg.alarm_bridge
     emit = (lambda entry: None) if dry_run else log
     raw = run or runner()
@@ -1371,7 +1406,13 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
 
     repos = {repo: branch for names in listed.values() for repo, branch in names.items() if branch}
     unread = _read_runs(cfg, state, alarms, run, repos, since, now, note, origins, taken)
-    _end(cfg, alarms, state["repos"], listed, whole, unread, now, note)
+    from . import schedules              # it imports this module
+    on = st["schedule"]["enabled"] or (dry_run and with_schedule)    # asked for: what turning it on would send
+    if not on:
+        schedules.switch_off(cfg, state, alarms, now, note)
+    # the source's alarms are not stale before its read says so; the source comes after the others' messages
+    mine = {k for k, r in alarms.items() if r.get("kind") == "schedule"}
+    _end(cfg, alarms, state["repos"], listed, whole, unread | mine, now, note)
     link(alarms)
 
     for org in orgs_of(cfg):      # counted over every pass of the baseline, logged once when the org was read whole
@@ -1385,7 +1426,7 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
             emit({"at": iso(now), "action": "alarm_baseline", "org": org, "count": base[org]["count"],
                   "backlog": base[org]["backlog"], "pool": None})
 
-    state.pop("backoff_until", None)       # a pass that got this far was not rate limited: the backoff is over
+    state.pop("backoff_until", None)   # a pass that got this far was not rate limited: the backoff is over
 
     def save():
         """True when the state is recorded. After a failed write nothing more is sent in this pass (`_wake`): a delivery
@@ -1401,9 +1442,47 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out):
         return False
     save.failed = False
 
-    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save)
+    scheduled = _scheduled(alarms) if on else set()
+    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save, take=lambda k: k not in scheduled)
     save()
+    if on:
+        _schedule_pass(cfg, state, alarms, run, listed, whole, unread, now, send, agents, dry_run, out, emit, note,
+                       origins, save)
     return out
+
+
+def _schedule_pass(cfg, state, alarms, run, listed, whole, unread, now, send, agents, dry_run, out, emit, note, origins,
+                   save) -> None:
+    """The scheduled workflows of one pass and the messages of their incidents, after the others went out: the read is
+    long (`schedules.READ_BUDGET` a pass). A rate limit stops the source only (`schedules.back_off`)."""
+    from . import schedules              # it imports this module
+    limited = None
+    try:
+        skipped_keys, out["no_main_job"] = schedules.read(cfg, state, alarms, run, listed, now, note, origins,
+                                                          force=dry_run)
+        unread = unread | skipped_keys
+    except _RateLimited as err:
+        limited = err
+    _end(cfg, alarms, state["repos"], listed, whole, unread, now, note)
+    link(alarms)
+    mine = _scheduled(alarms)
+    again, escalate = _later(cfg, alarms, now)     # the daily read is too slow to tell whether these still need a wake
+    keys, held = {*again, *escalate} & mine, set()
+    waits = limited is None and not dry_run and schedules.backing_off(state, now)
+    if limited is None and not waits:
+        try:
+            held = schedules.refresh(cfg, alarms, keys, run, state, now, note)
+        except _RateLimited as err:
+            limited = err
+    if limited is not None or waits:       # the schedule alarms could not be read again: they wait
+        held = keys
+    if limited is not None:
+        seconds = schedules.back_off(state, now)
+        emit({"at": iso(now), "action": "alarm_bridge_backoff", "source": "schedule", "until": iso(now + seconds),
+              "minutes": seconds // 60, "error": str(limited)[:300], "pool": None})
+        out["failed"].append(f"backoff: scheduled workflows rate limited, not read for {seconds // 60} min")
+    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save, held, take=mine.__contains__)
+    save()
 
 
 # --- the operator: hk alarms list, report, ack ------------------------------------------------------------------------

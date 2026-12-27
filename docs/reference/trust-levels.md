@@ -231,6 +231,18 @@ table:
 | `alarm_bridge.owner.repo` | user | never | the repository pattern of an owner entry |
 | `alarm_bridge.owner.workflow` | user | never | the workflow pattern of an owner entry (none: every workflow) |
 | `alarm_bridge.rewake_minutes` | user | never | how often an alarm without a reaction is woken again |
+| `alarm_bridge.schedule` | user | never | the alarm bridge also reads scheduled workflows that are red, missed or skipped |
+| `alarm_bridge.schedule.enabled` | user | never | turns the scheduled-workflow source on |
+| `alarm_bridge.schedule.every_hours` | user | never | how often the scheduled workflows are read |
+| `alarm_bridge.schedule.grace_hours` | user | never | how late a scheduled run may be before it counts as missed |
+| `alarm_bridge.schedule.job` | user | never | names the main job of a scheduled workflow |
+| `alarm_bridge.schedule.job.job` | user | never | the job name pattern of a job entry (-: no skipped reason) |
+| `alarm_bridge.schedule.job.repo` | user | never | the repository pattern of a job entry |
+| `alarm_bridge.schedule.job.workflow` | user | never | the workflow file pattern of a job entry |
+| `alarm_bridge.schedule.skip` | user | never | repositories and reasons the scheduled-workflow source leaves out |
+| `alarm_bridge.schedule.skip.reasons` | user | never | the reasons a skip entry leaves out (none: all of them) |
+| `alarm_bridge.schedule.skip.repo` | user | never | the repository pattern of a skip entry |
+| `alarm_bridge.schedule.streak` | user | never | how many red scheduled runs in a row open an alarm |
 | `alarm_bridge.skip_repos` | user | never | repositories whose alarms are not read |
 | `alarm_bridge.workflows` | user | never | the workflows whose failed runs on the default branch are alarms |
 | `dialogs` | user | never | the permission-dialog sensor: reads blocked agents' panes, writes a file, prompts an agent |

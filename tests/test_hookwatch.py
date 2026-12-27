@@ -20,10 +20,10 @@ def ts(epoch):
 
 
 def record(uuid, at, event="PreToolUse", tool="Bash", sid="sid-a", timed_out=True, kind="hook_cancelled",
-           cwd="/work/proj"):
+           cwd="/work/proj", call=None):
     name = f"{event}:{tool}" if tool else event
     return {"type": "attachment", "uuid": uuid, "timestamp": ts(at), "sessionId": sid, "cwd": cwd,
-            "attachment": {"type": kind, "hookName": name, "hookEvent": event, "toolUseID": f"toolu_{uuid}",
+            "attachment": {"type": kind, "hookName": name, "hookEvent": event, "toolUseID": f"toolu_{call or uuid}",
                            "command": "command hook 9 --secret-looking-thing", "durationMs": 10038,
                            "timedOut": timed_out, "timeoutMs": 10000}}
 
@@ -81,6 +81,27 @@ def world(tmp_path, monkeypatch, home):
     w.write(record("old", NOW - 100), at=NOW - 100)
     assert w.tick(NOW) == []                      # the baseline pass
     return w
+
+
+def test_several_hooks_of_one_call_are_told_apart_from_several_calls(world):
+    """Ten guards cancelled on one command must not read as ten unchecked commands."""
+    later = NOW + 2 * MIN
+    world.write(record("h1", later, call="c1"), record("h2", later, call="c1"), record("h3", later, call="c1"),
+                record("h4", later, tool="Edit", call="c2"), record("h5", later, tool="Edit", call="c3"), at=later)
+    world.tick(later)
+    bodies = {to: body for to, body, _ in world.sent}
+    for body in (bodies["s1/agent-a"], bodies["s1/agent-hq"]):
+        assert "PreToolUse Bash ×3 on 1 call," in body and "PreToolUse Edit ×2 on 2 calls" in body
+    assert [e["call"] for e in world.log("hook_timeout")] == ["toolu_c1"] * 3 + ["toolu_c2", "toolu_c3"]
+
+
+def test_a_hook_without_a_tool_is_not_counted_in_calls(world):
+    later = NOW + 2 * MIN
+    world.write(record("p1", later, event="UserPromptSubmit", tool=""), at=later)
+    world.cfg.hook_watch["events"] = ["UserPromptSubmit"]
+    world.tick(later)
+    assert all("UserPromptSubmit ×1" in body and "call" not in body.split("×1")[1].split("\n")[0]
+               for _, body, _ in world.sent) and world.sent
 
 
 def test_the_baseline_pass_says_nothing_about_the_past(world):

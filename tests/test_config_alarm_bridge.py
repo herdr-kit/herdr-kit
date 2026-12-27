@@ -52,12 +52,15 @@ def load_error(write_config, home, extra=""):
     return "\n".join(e.value.errors)
 
 
+SCHEDULE_DEFAULTS = {"enabled": False, "every_hours": 24, "grace_hours": 6, "streak": 2, "skip": [], "jobs": []}
+
+
 def test_defaults_are_off(home, write_config):
     ab = load(write_config, home).alarm_bridge
     assert ab == {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert",
                   "authors": ["github-actions[bot]"], "ignore_actors": ["github-actions[bot]"],
                   "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60, "escalate_minutes": 120,
-                  "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [], "owners": []}
+                  "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [], "owners": [], "schedule": SCHEDULE_DEFAULTS}
 
 
 def test_defaults_are_fresh_lists():
@@ -145,3 +148,60 @@ def test_every_key_has_a_trust_level():
 def test_workflows_and_skip_repos_are_stored_stripped(home, write_config):
     ab = load(write_config, home, '[alarm_bridge]\nworkflows = [" Prod Redeploy "]\nskip_repos = ["acme/attic  "]\n').alarm_bridge
     assert ab["workflows"] == ["Prod Redeploy"] and ab["skip_repos"] == ["acme/attic"]
+
+
+SCHEDULE = """
+[alarm_bridge.schedule]
+enabled = true
+every_hours = 12
+grace_hours = 3
+streak = 3
+[[alarm_bridge.schedule.skip]]
+repo = "acme/widgets"
+reasons = ["red", "missed"]
+[[alarm_bridge.schedule.skip]]
+repo = "acme/attic-*"
+[[alarm_bridge.schedule.job]]
+repo = "acme/*"
+workflow = "nightly.yml"
+job = "full *"
+"""
+
+
+def test_schedule_defaults(home, write_config):
+    assert load(write_config, home).alarm_bridge["schedule"] == SCHEDULE_DEFAULTS
+    a, b = config.alarm_bridge_defaults(), config.alarm_bridge_defaults()
+    a["schedule"]["skip"].append("x")
+    assert b["schedule"] == SCHEDULE_DEFAULTS
+
+
+def test_schedule_values_and_jobs(home, write_config):
+    assert load(write_config, home, SCHEDULE).alarm_bridge["schedule"] == {
+        "enabled": True, "every_hours": 12, "grace_hours": 3, "streak": 3,
+        "skip": [{"repo": "acme/widgets", "reasons": ["red", "missed"]},
+                 {"repo": "acme/attic-*", "reasons": ["red", "missed", "skipped"]}],
+        "jobs": [{"repo": "acme/*", "workflow": "nightly.yml", "job": "full *"}]}
+
+
+SKIP = "[[alarm_bridge.schedule.skip]]\n"
+JOB = "[[alarm_bridge.schedule.job]]\n"
+
+
+@pytest.mark.parametrize("extra, text", [
+    ("[alarm_bridge]\nschedule = 1\n", "alarm_bridge.schedule"),
+    ("[alarm_bridge.schedule]\nfoo = 1\n", "[alarm_bridge.schedule]: unknown key(s) foo"),
+    ('[alarm_bridge.schedule]\nenabled = "yes"\n', "alarm_bridge.schedule.enabled"),
+    ("[alarm_bridge.schedule]\nevery_hours = 0\n", "alarm_bridge.schedule.every_hours"),
+    ("[alarm_bridge.schedule]\ngrace_hours = 0\n", "alarm_bridge.schedule.grace_hours"),
+    ("[alarm_bridge.schedule]\nstreak = 0\n", "alarm_bridge.schedule.streak"),
+    ('[alarm_bridge.schedule]\nskip = "acme/x"\n', "alarm_bridge.schedule.skip"),
+    (SKIP + 'reasons = ["red"]\n', "alarm_bridge.schedule.skip[0].repo"),
+    (SKIP + 'repo = "a/b"\nreasons = ["x"]\n', "alarm_bridge.schedule.skip[0].reasons"),
+    (SKIP + 'repo = "a/b"\nreasons = []\n', "alarm_bridge.schedule.skip[0].reasons"),
+    (SKIP + 'repo = "a/b"\nx = 1\n', "alarm_bridge.schedule.skip[0]: unknown key(s) x"),
+    (JOB + 'workflow = "a.yml"\njob = "x"\n', "alarm_bridge.schedule.job[0].repo"),
+    (JOB + 'repo = "a/b"\njob = "x"\n', "alarm_bridge.schedule.job[0].workflow"),
+    (JOB + 'repo = "a/b"\nworkflow = "a.yml"\njob = " "\n', "alarm_bridge.schedule.job[0].job"),
+])
+def test_schedule_errors(home, write_config, extra, text):
+    assert text in load_error(write_config, home, extra)

@@ -32,8 +32,13 @@ def flat(text):
 
 def test_the_reference_page_describes_the_bridge():
     text = section()
-    for key in set(config.alarm_bridge_defaults()) - {"owners"}:
+    for key in set(config.alarm_bridge_defaults()) - {"owners", "schedule"}:
         assert f"{key} = " in text, key                    # every key in the config block, with its value
+    schedule = text.split("\n[alarm_bridge.schedule]\n", 1)[1].split("```", 1)[0]     # the table in the config block
+    for key in set(config.alarm_bridge_schedule_defaults()) - {"skip", "jobs"}:
+        assert f"{key} = " in schedule, key
+    for table in ("[[alarm_bridge.schedule.skip]]", "[[alarm_bridge.schedule.job]]"):
+        assert table in schedule, table
     for needle in ("[[alarm_bridge.owner]]", "hk alarms list", "hk alarms report", "hk alarms ack",
                    "hk alarms tick --dry-run", "alarm-bridge.json", "[wake:ALARM]", "again", "escalation", "backlog",
                    "/actions/runs/", "pool wall", "only reads GitHub", "grants no new permission", "issue text is data"):
@@ -156,3 +161,22 @@ def test_the_0711_entry_is_in_the_changelog_with_its_rollout():
     for needle in ("Rollout:", "Rollback:", "[compact] enabled = false", "Titles and texts are data from GitHub",
                    "alarm_state_write_failed", "alarm_bridge_backoff", "issue gone"):
         assert needle in entry, needle
+
+
+def test_the_reference_page_says_what_the_schedule_source_alarms_on():
+    text = flat(section())
+    for needle in ("### Scheduled workflows", "`red`", "`missed`", "`skipped`", "backlog", "`disabled_manually`",
+                   "workflows with no recognised main job", "`source off`", "read again before a rewake or an escalation",
+                   "Age limit, run and schedule alarms"):
+        assert needle in text, needle
+
+
+def test_the_changelog_entry_of_the_schedule_source_says_rollout_and_rollback():
+    plain = flat(changelog_entry(public_changelog(), "## 0.73.0")).replace("`", "")
+    for needle in ("[alarm_bridge.schedule]", "off by default", "hk alarms tick --dry-run", "Rollback:",
+                   "0.72.0 refuses the [alarm_bridge.schedule] table"):
+        assert needle in plain, needle
+    rollout = plain[plain.index("Rollout:"):plain.index("Rollback:")]
+    assert rollout.index("hk alarms tick --dry-run") < rollout.index("enabled = true")
+    rollback = plain[plain.index("Rollback:"):]
+    assert rollback.index("enabled = false") < rollback.index("remove") < rollback.index("v0.72.0")
