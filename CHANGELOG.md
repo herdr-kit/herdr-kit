@@ -13,23 +13,25 @@ Scheduled workflows that fail, miss their cron or skip their main job wake their
 - With it on, the alarm bridge reads every `every_hours` the cron workflows of every repository it lists and opens one
   alarm per workflow: `red` (the newest scheduled runs failed `streak` times), `missed` (no run since a fire older than
   `grace_hours`) or `skipped` (the main job was skipped twice). Owners, wakes, escalation and `hk alarms` work as for the
-  other alarms; what the first read finds is backlog. It only reads GitHub. The daily read takes minutes; `hk alarms
-  ack` says a pass is running until it ends.
+  other alarms; what the first read finds is backlog. It only reads GitHub.
+- A whole read takes minutes and is spread over passes: the other alarms go out first, then the scheduled workflows get
+  at most 20 seconds of each pass. A rate limit met there backs off that source alone.
 - The hook timeout messages say how many calls the cancelled hooks belong to (`PreToolUse Bash ×10 on 1 call`), and each
   `hook_timeout` log line carries the call's id.
 - macOS: `hk compact install` no longer leaves the machine without a daemon when `launchctl bootstrap` is refused right
   after `bootout` (error 5). It tries again for a few seconds; if the daemon still does not load, the previous one is put
   back, and on a first install the plist stays in place.
-- Rollout: release, run `hk alarms tick --dry-run`, add `[[alarm_bridge.schedule.job]]` entries for the workflows it
-  lists as having no recognised main job and `[[alarm_bridge.schedule.skip]]` entries for what another guard already
-  watches, then set `enabled = true` in `[alarm_bridge.schedule]`.
+- Rollout: release, run `hk alarms tick --dry-run --with-schedule`, add `[[alarm_bridge.schedule.job]]` entries for the
+  workflows it lists as having no recognised main job and `[[alarm_bridge.schedule.skip]]` entries for what another guard
+  already watches, then set `enabled = true` in `[alarm_bridge.schedule]`.
 - Rollback: set `enabled = false` in `[alarm_bridge.schedule]` and wait one pass (the open schedule alarms end), then
   remove the table, then `hk compact install --release v0.72.0` (an install from archives: `hk compact install
   --release-file` with the 0.72.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command
   of an installer clone: set `auto_update = false` under `[features]` in the config, then `git -C
   ~/.local/share/herdr-kit checkout --detach v0.72.0` (with `HERDR_KIT_DIR`, that folder). The command of an unpacked
   archive: run `sh <0.72.0 folder>/install.sh --in-place` from a terminal. 0.72.0 refuses the `[alarm_bridge.schedule]`
-  table: remove it first.
+  table: remove it first. In the wrong order 0.72.0 cannot load the config, so the daemon logs `config error, not
+  acting` and does nothing at all: no compact, no watches, no alarms.
 
 ## 0.72.0
 
