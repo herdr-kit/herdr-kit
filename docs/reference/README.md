@@ -95,6 +95,7 @@ These pages hold the manual that used to be the README: every command, setting a
 - [Repo hygiene](watches-and-watchdogs.md#repo-hygiene)
 - [Alarm bridge](watches-and-watchdogs.md#alarm-bridge)
   - [Alarm sources](watches-and-watchdogs.md#alarm-sources)
+  - [Scheduled workflows](watches-and-watchdogs.md#scheduled-workflows)
   - [One incident, one wake](watches-and-watchdogs.md#one-incident-one-wake)
   - [When an alarm ends](watches-and-watchdogs.md#when-an-alarm-ends)
   - [Reaction to an alarm](watches-and-watchdogs.md#reaction-to-an-alarm)

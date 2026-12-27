@@ -9,6 +9,7 @@ import threading
 import time
 
 import pytest
+from test_alarmbridge_schedules import DAILY, SWorld, srun
 from test_alarmbridge_tick import World, issue
 
 from herdr_kit import alarmbridge as ab, cli, compact, config, idlewatch, inbox
@@ -485,3 +486,35 @@ def test_an_ack_that_cannot_be_written_says_so_and_logs_nothing(home, write_conf
     assert code == 2 and "could not be written" in out and "acked" not in out
     assert ab.load_state(ab.state_path())["alarms"]["issue:acme/widgets#7"]["reacted"] is None
     assert logged("alarm_reacted") == []
+
+
+def test_tick_dry_run_names_an_agent_its_workflows_without_a_main_job(home, write_config, capsys, monkeypatch):
+    write_config(POOLS.format(home=home))
+    (home / "w").mkdir()
+    w = SWorld(home / "w", monkeypatch, {f"acme/{r}": {"nightly.yml": DAILY} for r in ("widgets", "gadgets")},
+               repos=("widgets", "gadgets"))
+    for repo in ("acme/widgets", "acme/gadgets"):
+        w.set_runs([srun(5, at=time.time() - H)], repo=repo)
+    w.jobs[5] = [("lint", "success"), ("build", "success")]
+    monkeypatch.setattr(ab, "runner", lambda: w.run)
+    monkeypatch.setattr(idlewatch, "running_agents", lambda cfg: {})
+    as_agent(monkeypatch, "sess-b")
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--with-schedule"], capsys)
+    assert code == 0 and "workflows with no recognised main job:\n  acme/gadgets:nightly.yml\n" in out
+    assert "widgets" not in out
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--with-schedule", "--json"], capsys)
+    assert json.loads(out)["no_main_job"] == ["acme/gadgets:nightly.yml"]
+
+
+def test_tick_dry_run_reads_the_schedules_of_an_off_source_only_when_asked(home, write_config, capsys, monkeypatch):
+    write_config(POOLS.format(home=home))
+    (home / "w").mkdir()
+    w = SWorld(home / "w", monkeypatch, {"acme/widgets": {"nightly.yml": DAILY}})
+    w.set_runs([srun(5, at=time.time() - H)])
+    w.jobs[5] = [("lint", "success"), ("build", "success")]
+    monkeypatch.setattr(ab, "runner", lambda: w.run)
+    monkeypatch.setattr(idlewatch, "running_agents", lambda cfg: {})
+    code, out, _ = run(["alarms", "tick", "--dry-run"], capsys)
+    assert code == 0 and w.schedule_calls() == [] and "no recognised main job" not in out
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--with-schedule"], capsys)
+    assert code == 0 and w.schedule_calls() and "acme/widgets:nightly.yml" in out

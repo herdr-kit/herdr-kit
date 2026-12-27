@@ -1507,7 +1507,76 @@ def alarm_bridge_defaults():
     return {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert", "authors": ["github-actions[bot]"],
             "ignore_actors": ["github-actions[bot]"], "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60,
             "escalate_minutes": 120, "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [],
-            "owners": []}
+            "owners": [], "schedule": alarm_bridge_schedule_defaults()}
+
+
+def alarm_bridge_schedule_defaults():
+    return {"enabled": False, "every_hours": 24, "grace_hours": 6, "streak": 2, "skip": [], "jobs": []}
+
+
+SCHEDULE_REASONS = ("red", "missed", "skipped")
+
+
+def load_alarm_bridge_schedule(st, errors):
+    """[alarm_bridge.schedule]: once every `every_hours` the bridge also reads the workflows that have a `schedule`:
+    `streak` red scheduled runs, a fire `grace_hours` old without a run, or a main job skipped twice is an alarm.
+    Each `[[alarm_bridge.schedule.skip]]` has `repo` (fnmatch on "org/repo") and `reasons` (none given: all of them);
+    each `[[alarm_bridge.schedule.job]]` names the main job: `repo`, `workflow` (fnmatch on the file) and `job`
+    (fnmatch on the job name; "-" turns the skipped reason off)."""
+    out = alarm_bridge_schedule_defaults()
+    name = "alarm_bridge.schedule"
+    if not isinstance(st, dict):
+        errors.append(f"[{name}]: use a table")
+        return out
+    unknown = set(st) - (set(out) - {"jobs"}) - {"job"}
+    if unknown:
+        errors.append(f"[{name}]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    if "enabled" in st:
+        if isinstance(st["enabled"], bool):
+            out["enabled"] = st["enabled"]
+        else:
+            errors.append(f"{name}.enabled: use true or false")
+    for key in ("every_hours", "grace_hours", "streak"):
+        if key in st:
+            v = st[key]
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
+                out[key] = v
+            else:
+                errors.append(f"{name}.{key}: use a whole number, 1 or more")
+    for key, fields in (("skip", ("repo", "reasons")), ("job", ("repo", "workflow", "job"))):
+        items = st.get(key, [])
+        if not isinstance(items, list):
+            errors.append(f"{name}.{key}: use [[{name}.{key}]] entries")
+            continue
+        for i, item in enumerate(items):
+            where = f"{name}.{key}[{i}]"
+            if not isinstance(item, dict):
+                errors.append(f"{where}: use a table")
+                continue
+            extra = set(item) - set(fields)
+            if extra:
+                errors.append(f"{where}: unknown key(s) {', '.join(sorted(map(str, extra)))}")
+            entry, ok = {}, True
+            for part in fields:
+                if part == "reasons":
+                    v = item.get(part, list(SCHEDULE_REASONS))
+                    if isinstance(v, list) and v and all(r in SCHEDULE_REASONS for r in v):
+                        entry[part] = list(v)
+                    else:
+                        errors.append(f"{where}.reasons: use a list of \"red\", \"missed\" and \"skipped\"")
+                        ok = False
+                else:
+                    v = item.get(part)
+                    if isinstance(v, str) and v.strip():
+                        entry[part] = v.strip()
+                    else:
+                        what = {"repo": "an \"org/repo\" pattern", "workflow": "a workflow file pattern",
+                                "job": "a job name pattern"}[part]
+                        errors.append(f"{where}.{part}: use {what}")
+                        ok = False
+            if ok:
+                out["jobs" if key == "job" else key].append(entry)
+    return out
 
 
 def load_alarm_bridge(raw, errors):
@@ -1526,6 +1595,8 @@ def load_alarm_bridge(raw, errors):
         errors.append("[alarm_bridge]: use a table")
         return out
     unknown = set(st) - (set(out) - {"owners"}) - {"owner"}
+    if "schedule" in st:
+        out["schedule"] = load_alarm_bridge_schedule(st["schedule"], errors)
     if unknown:
         errors.append(f"[alarm_bridge]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
     if "enabled" in st:

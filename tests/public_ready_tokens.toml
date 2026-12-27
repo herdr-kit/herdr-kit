@@ -46,7 +46,7 @@ why = "password-manager references (vault and item names)"
 hit = "op://vault/item/field"
 
 [tokens.email]
-pattern = '(?i)\b(?!git@)[a-z0-9._%+-]+@(?!example\.(?:com|org|net|test|invalid|example)\b)(?![a-z0-9.-]*users\.noreply\.github\.com)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b'
+pattern = '(?i)\b(?!git@|noreply@github\.com\b)[a-z0-9._%+-]+@(?!example\.(?:com|org|net|test|invalid|example)\b)(?![a-z0-9.-]*users\.noreply\.github\.com)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b'
 scope = "shipped"
 why = "personal e-mail addresses (example.com and the reserved example domains, GitHub noreply and git@host SSH URLs are fine)"
 hit = "mail jane.doe@corp.io"

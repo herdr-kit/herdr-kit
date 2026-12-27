@@ -1130,7 +1130,7 @@ def _alarm_by(who):
 
 
 def cmd_alarms(a):
-    from . import alarmbridge as ab
+    from . import alarmbridge as ab, repohygiene
     what = f"hk alarms {a.action}"
     cfg = load_unwalled(what)
     who = pools_mod.caller(cfg)
@@ -1207,13 +1207,17 @@ def cmd_alarms(a):
     if not ab.orgs_of(cfg):
         print("alarm_bridge.orgs and repo_hygiene.orgs are empty: nothing to read")
         sys.exit(2)
-    res = ab.tick(cfg, dry_run=True)
+    res = ab.tick(cfg, dry_run=True, with_schedule=a.with_schedule)
     sent, hidden_sent = pools_mod.visible(cfg, who, res["sent"], lambda m: pools_mod.pool_of(cfg, m["to"].split("/", 1)[0]))
     blocked, hidden_blocked = pools_mod.visible(cfg, who, res["blocked"], lambda b: pools_of({"owner": b["agent"]}))
     dropped, hidden_dropped = pools_mod.visible(cfg, who, res["dropped"], lambda d: pools_of({"owner": d["agent"]}))
     failed = res["failed"] if who.kind == "human" or not pools_mod.multi(cfg) else []
+    origins = repohygiene.project_origins(cfg) if res["no_main_job"] else {}
+    unnamed, _ = pools_mod.visible(cfg, who, res["no_main_job"],      # an agent needs its own names to write the entries
+                                   lambda w: ab.repo_pool(cfg, *w.split(":", 1), origins))
     if a.json:
         print(json.dumps({**res, "sent": sent, "blocked": blocked, "dropped": dropped, "failed": failed,
+                          "no_main_job": unnamed,
                           "hidden": hidden_sent + hidden_blocked + hidden_dropped}, indent=2))
         return 0
     for msg in sent:
@@ -1224,6 +1228,8 @@ def cmd_alarms(a):
         print(f"would drop {d['key']}: {d['reason']}")
     for f in failed:
         print(f"failed: {f}")
+    if unnamed:
+        print("workflows with no recognised main job:\n" + "\n".join(f"  {w}" for w in unnamed))
     print(f"{len(sent)} message(s) would be sent, {len(blocked)} delivery(ies) blocked, {len(res['failed'])} read(s) "
           "failed (dry run: nothing sent, no state written)")
     for n, noun in ((hidden_sent, "message"), (hidden_blocked + hidden_dropped, "alarm")):
@@ -2344,6 +2350,8 @@ def build_parser():
     p.add_argument("--days", type=int, default=7, help="report: the last N days (default 7)")
     p.add_argument("--dry-run", action="store_true", help="tick: one pass that prints what it would send; it sends "
                                                           "nothing and writes no state")
+    p.add_argument("--with-schedule", action="store_true",
+                   help="tick --dry-run: also read the scheduled workflows while that source is off (takes minutes)")
     p.add_argument("--json", action="store_true", help="machine-readable")
     p = sub.add_parser("lanes", help="the heavy lane ([lanes]): `run -- COMMAND` holds the machine's exclusive lane "
                                      "while it runs, `abort` stops your own holder, `status` shows the holder and what "

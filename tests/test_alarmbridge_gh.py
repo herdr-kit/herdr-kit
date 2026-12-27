@@ -173,3 +173,29 @@ def test_an_issue_with_a_huge_digit_run_is_still_read(tmp_path, monkeypatch):
     body = f"/acme/widgets/actions/runs/{'9' * 5000} /acme/widgets/actions/runs/42"
     rows, complete = ab.search_issues(World(tmp_path, monkeypatch, [issue(7, body=body)]).run, "acme", "agent-alert")
     assert complete and rows[0]["refs"] == [42]
+
+
+@pytest.mark.parametrize("args", [
+    ["api", "repos/acme/widgets/contents/.github/workflows"],
+    ["api", "repos/acme/widgets/git/blobs/" + "a" * 40],
+    ["api", "repos/acme/widgets/actions/workflows/nightly.yml"],
+    ["api", "repos/acme/widgets/actions/workflows/11/runs?event=schedule&per_page=20"],
+    ["api", "repos/acme/widgets/actions/runs/5/jobs?per_page=100"],
+])
+def test_only_these_shapes_are_allowed(args):
+    ab.check_read_only(args)
+
+
+@pytest.mark.parametrize("args", [
+    ["api", "repos/a/b/contents/.github/workflows/../secrets"],
+    ["api", "repos/a/b/contents/.github/workflows/x.yml"],
+    ["api", "repos/a/b/git/blobs/HEAD"],
+    ["api", "repos/a/b/actions/workflows/x.yml/dispatches"],
+    ["api", "repos/a/b/actions/workflows/.."],
+    ["api", "repos/a/b/actions/workflows/11/runs?event=push&per_page=20"],
+    ["api", "repos/a/b/actions/runs/5/logs"],
+    ["api", "repos/a/b/actions/runs/5/rerun"],
+])
+def test_neighbouring_shapes_are_refused(args):
+    with pytest.raises(rh.GhError, match="not read-only"):
+        ab.check_read_only(args)

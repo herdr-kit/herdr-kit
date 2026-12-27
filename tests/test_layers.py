@@ -618,6 +618,11 @@ SCHEMA = (
        ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
        ("alarm_bridge.owner[].repo", "acme/*"), ("alarm_bridge.owner[].workflow", "deploy-*"),
        ("alarm_bridge.owner[].agent", "agent-a")]
+    + [("alarm_bridge.schedule.enabled", True), ("alarm_bridge.schedule.every_hours", 24),
+       ("alarm_bridge.schedule.grace_hours", 6), ("alarm_bridge.schedule.streak", 2),
+       ("alarm_bridge.schedule.skip[].repo", "acme/*"), ("alarm_bridge.schedule.skip[].reasons", ["red"]),
+       ("alarm_bridge.schedule.job[].repo", "acme/*"), ("alarm_bridge.schedule.job[].workflow", "nightly.yml"),
+       ("alarm_bridge.schedule.job[].job", "build")]
     + [("hook_watch.enabled", True), ("hook_watch.events", ["PreToolUse"]), ("hook_watch.cooldown_minutes", 30),
        ("hook_watch.notify", "hq")]
     + [("project[].priorities", {"command": "make card", "timeout": 5}), ("project[].roles", {"E": ["builder"]}),

@@ -7,7 +7,7 @@ writes each one to the transcript as a `hook_cancelled` attachment. `tick` (the 
 SWEEP_SECONDS, `[hook_watch]`) reads what the transcripts of every configured profile grew by since the last pass,
 logs each timeout, keeps a history of the load average and queues one message per recipient: the affected agent
 (without a wake) and `notify` (with one), each at most every `cooldown_minutes`. The messages carry tool names,
-counts, times and the load, never a tool's input or transcript text; names that come from a transcript are cut to
+counts of hooks and calls, times and the load, never a tool's input or transcript text; names that come from a transcript are cut to
 plain characters. The first pass is a baseline."""
 import glob
 import json
@@ -147,7 +147,8 @@ def timeout_of(line):
         event, name = clean(str(att.get("hookEvent") or ""), 40), str(att.get("hookName") or "")
         return {"at": at, "sid": str(rec.get("sessionId") or ""), "cwd": str(rec.get("cwd") or ""),
                 "uuid": str(rec.get("uuid") or f"{att.get('toolUseID')}:{name}:{at}"), "event": event,
-                "tool": clean(name.partition(":")[2], 64), "timeout_s": int(att.get("timeoutMs") or 0) // 1000}
+                "tool": clean(name.partition(":")[2], 64), "call": clean(str(att.get("toolUseID") or ""), 64),
+                "timeout_s": int(att.get("timeoutMs") or 0) // 1000}
     except Exception:          # noqa: BLE001 - whatever a line holds, it must not stop the lines after it
         return None
 
@@ -270,8 +271,18 @@ def span(events):
 
 
 def kinds(events):
-    count = Counter(" ".join(x for x in (e["event"], e["tool"]) if x) for e in events)
-    text = ", ".join(f"{name} ×{n}" for name, n in sorted(count.most_common(KINDS_MAX)))
+    """"event tool ×hooks on N calls": several hooks can be cancelled on one call."""
+    count, calls = Counter(), {}
+    for e in events:
+        name = " ".join(x for x in (e["event"], e["tool"]) if x)
+        count[name] += 1
+        if e["tool"]:                     # a hook without a tool belongs to no call
+            calls.setdefault(name, set()).add(e.get("call") or e.get("uuid"))
+
+    def on(name):
+        n = len(calls.get(name, ()))
+        return f" on {n} call{'' if n == 1 else 's'}" if n else ""
+    text = ", ".join(f"{name} ×{n}{on(name)}" for name, n in sorted(count.most_common(KINDS_MAX)))
     return text + (f", and {len(count) - KINDS_MAX} more kinds" if len(count) > KINDS_MAX else "")
 
 
@@ -372,7 +383,8 @@ def tick(cfg, now=None, *, muted=False, agents=None, send=None, alarm=compact.al
     events = [{**e, "load": loads} for e in events]
     for e in events:
         log({"at": iso(now), "event_at": iso(e["at"]), "session": e["session"], "agent": e["agent"],
-             "action": "hook_timeout", "hook_event": e["event"], "tool": e["tool"], "timeout_s": e["timeout_s"],
+             "action": "hook_timeout", "hook_event": e["event"], "tool": e["tool"], "call": e["call"],
+             "timeout_s": e["timeout_s"],
              "load": loads[0]})
     if events:
         log({"at": iso(now), "action": "hook_load", "load": loads, "top": top()})
