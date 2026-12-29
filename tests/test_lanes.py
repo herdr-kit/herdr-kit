@@ -115,9 +115,45 @@ class Prio:
 def lanes_cfg(tmp_path, **kw):
     owner = tmp_path / "owner.json"
     owner.write_text(json.dumps({"pid": 50, "childPid": 51, "pgid": 51}))
-    st = {"enabled": True, "dry_run": False, "patterns": list(lanes.DEFAULT_PATTERNS), "protect": [str(owner)]}
+    st = {"enabled": True, "dry_run": False, "patterns": list(lanes.DEFAULT_PATTERNS), "protect": [str(owner)],
+          "lock_dir": str(tmp_path / "lanes"), "light_slots": 2}
     st.update(kw)
     return type("Cfg", (), {"lanes": st})()
+
+
+def light_slot(tmp_path, slot, **owner):
+    held = tmp_path / "lanes" / "heavy-lane.light" / f"slot-{slot}"
+    held.mkdir(parents=True)
+    (held / "owner.json").write_text(json.dumps(owner))
+
+
+LIGHT = ((60, 1, 60, ME, 31, "python3 herdr-kit lanes run --lane light -- pytest -q"), (61, 60, 61, ME, 4, "pytest -q"),
+         (20, 1, 20, ME, 31, "node vitest"))
+HEAVY = ((50, 1, 50, ME, 31, "node heavy-lane-lock.mjs"), (51, 50, 51, ME, 31, "mise run ci:local"))
+
+
+def test_a_light_slot_holder_keeps_normal_priority_while_the_heavy_lock_is_held(tmp_path):
+    light_slot(tmp_path, 1, pid=60, childPid=61, pgid=61)
+    state = tmp_path / "lanes.json"
+    state.write_text(json.dumps({"was_enabled": True, "ours": [[61, 940]]}))     # backgrounded before it took the slot
+    prio = Prio()
+    lanes.tick(lanes_cfg(tmp_path), run_ps=lambda: ps(*HEAVY, *LIGHT), setprio=prio, log=lambda e: None,
+               state_path=state, uid=ME, now=1000, clock=lambda: 1000)
+    assert prio.calls == [(4, 20, 0x1000), (4, 61, 0)]
+    out = lanes.status(lanes_cfg(tmp_path), run_ps=lambda: ps(*HEAVY, *LIGHT), uid=ME, state_path=state,
+                       clock=lambda: 1000)
+    assert any(line.split()[:3] == ["60", "31", "protected"] for line in out.splitlines())
+
+
+def test_a_light_slot_holder_alone_backgrounds_nobody(tmp_path):
+    light_slot(tmp_path, 0, pid=60, childPid=61, pgid=61)
+    prio = Prio()
+    cfg = lanes_cfg(tmp_path, protect=[str(tmp_path / "no-heavy-holder.json")])
+    lanes.tick(cfg, run_ps=lambda: ps(*LIGHT), setprio=prio, log=lambda e: None, state_path=tmp_path / "lanes.json",
+               uid=ME)
+    assert prio.calls == []
+    out = lanes.status(cfg, run_ps=lambda: ps(*LIGHT), uid=ME, state_path=tmp_path / "lanes.json")
+    assert "protected" not in out
 
 
 HELD = ps((50, 1, 50, ME, 4, "node heavy-lane-lock.mjs -- mise run ci:local"), (51, 50, 51, ME, 31, "mise run ci:local"),

@@ -29,6 +29,8 @@ and `hk lanes run --min-free-mb`.
 - Fixed: `hk inbox send --wake` to an agent the daemon was clearing failed (`agent_not_found`, or "no agent"),
   because the pane has no name for a few seconds after the `/clear`. The wake is now owed and typed after the
   resume.
+- Fixed: the lane governor put a `hk lanes run --lane light` run into Darwin background while the heavy-lane lock
+  was held, so its tests ran into their own time limits. Holders of light slots now keep normal priority.
 - Fixed: a priority waiter (`[lanes] priority_prefixes`) that started to wait while another waiter was taking its turn
   could be overtaken by that waiter when the lane came free at the same moment.
 - `[[idle_watch.agent]] pr_authors`: pull requests of further authors, a GitHub App too, count as the agent's

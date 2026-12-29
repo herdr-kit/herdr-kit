@@ -49,7 +49,8 @@ def row(pid, cmd, pri=31):
 
 
 def lanes_cfg(tmp_path, **kw):
-    st = {"enabled": True, "dry_run": True, "patterns": list(lanes.DEFAULT_PATTERNS), "protect": []}
+    st = {"enabled": True, "dry_run": True, "patterns": list(lanes.DEFAULT_PATTERNS), "protect": [],
+          "lock_dir": str(tmp_path), "light_slots": 2}
     st.update(kw)
     return type("Cfg", (), {"lanes": st})()
 
