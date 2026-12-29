@@ -270,6 +270,7 @@ table:
 | `lanes` | user | never | which processes this machine's daemon moves to background is your choice |
 | `lanes.dry_run` | user | never | log what the lane governor would do, change nothing |
 | `lanes.enabled` | user | never | the daemon backgrounds heavy lanes while a heavy-lane lock is held |
+| `lanes.heavy_patterns` | user | never | commands that take the heavy lane even when a light slot was asked for |
 | `lanes.held_env` | user | never | environment variable names that mark a command as already running inside the heavy lane |
 | `lanes.light_held_env` | user | never | environment variable names that mark a command as already running inside a light slot |
 | `lanes.light_slots` | user | never | how many light-lane slots there are |

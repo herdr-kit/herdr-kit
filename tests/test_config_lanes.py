@@ -87,3 +87,15 @@ def test_stage2_bad_values_are_errors_naming_the_key():
         got = config.load_lanes({"lanes": {key: value}}, errors)
         assert errors == [MESSAGES[key]], (key, value, errors)
         assert got[key] == config.lanes_defaults()[key]          # the default stays
+
+
+def test_heavy_patterns_default_empty_and_must_compile():
+    errors = []
+    assert config.load_lanes({}, errors)["heavy_patterns"] == []
+    assert config.load_lanes({"lanes": {"heavy_patterns": [r"sim-test( |$)"]}}, errors)["heavy_patterns"] == [
+        r"sim-test( |$)"]
+    assert not errors
+    for value in ("x", [""], [1], ["("]):
+        errors = []
+        config.load_lanes({"lanes": {"heavy_patterns": value}}, errors)
+        assert any(e.startswith("lanes.heavy_patterns:") for e in errors), (value, errors)

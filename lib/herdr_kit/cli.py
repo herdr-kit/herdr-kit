@@ -1001,7 +1001,9 @@ def cmd_lanes(a):
     lock_dir = cfg.lanes["lock_dir"]
     if a.action == "status":
         print(lanes.status(cfg, run_ps=lanes.run_ps))
-        print("\n".join(lane_lock.status_lines(lock_dir, cfg.lanes["light_slots"])))
+        print("\n".join(lane_lock.status_lines(lock_dir, cfg.lanes["light_slots"],
+                                                priority_prefixes=cfg.lanes["priority_prefixes"],
+                                                yield_max_min=cfg.lanes["priority_yield_max_min"])))
     elif a.action == "release":
         n = lanes.release_all(cfg, run_ps=lanes.run_ps, setprio=lanes.os.setpriority)
         print(f"released {n} lane process(es) from background")
@@ -1029,7 +1031,8 @@ def cmd_lanes(a):
                                held_env=cfg.lanes["held_env"], env=env, lane=a.lane,
                                light_slots=cfg.lanes["light_slots"], light_held_env=cfg.lanes["light_held_env"],
                                priority_prefixes=cfg.lanes["priority_prefixes"],
-                               yield_max_min=cfg.lanes["priority_yield_max_min"]))
+                               yield_max_min=cfg.lanes["priority_yield_max_min"],
+                               heavy_patterns=cfg.lanes["heavy_patterns"]))
 
 
 def cmd_watch(a):
