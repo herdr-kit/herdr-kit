@@ -82,8 +82,10 @@ pr_branch = "^chore/tracking-hygiene"       # only these head branches count as 
 ```
 
 An agent counts as stalled when its status is `idle` for `idle_minutes` and none of the author's open PRs in its folder
-(`gh pr list --author @me`) has a head branch matching `pr_branch` and not `pr_branch_not`. Herdr reports an agent as
-working while its subagents run, so idle already means none is working. When `gh` cannot answer, the PR condition is
+(`gh pr list --author @me`) has a head branch matching `pr_branch` and not `pr_branch_not`. A background shell,
+Monitor or subagent the agent waits for counts as work, read from its transcript, until 2 hours after its start: no
+wake in that time, and `idle_minutes` count from the moment it ends. A task older than that no longer counts, so a hung
+process still leads to a wake. When `gh` cannot answer, the PR condition is
 left out (one needless wake beats a missed stall). The check repeats every `idle_minutes`. After `wakes_before_alarm`
 wakes without a PR or a long stretch of work in between, `notify` gets the ALARM once and the agent is left alone until
 it works for `idle_minutes` or opens a PR. A wake that cannot be sent counts as a failed wake. `hk doctor` warns about a
