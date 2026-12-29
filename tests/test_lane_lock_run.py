@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from herdr_kit import lane_lock as ll
+from herdr_kit import lane_queue
 
 LIB = str(Path(__file__).resolve().parents[1] / "lib")
 PY = sys.executable
@@ -265,6 +266,37 @@ def test_priority_waiter_goes_before_ordinary_waiter(lock_dir, tmp_path):
         assert ll.read_marker(lock_dir) is None
     finally:
         for p in (holder, ordinary):
+            p.kill()
+            p.wait()
+
+
+def test_a_priority_waiter_that_joins_during_a_poll_is_not_overtaken(lock_dir, tmp_path, monkeypatch):
+    """An ordinary waiter reads the tickets, then the marker. A priority waiter that joins in between is not in the
+    list the turn comes from, so its marker must still hold the ordinary one back when the holder ends right then."""
+    holder = live_holder(lock_dir, tmp_path)
+    urgent = sleeper()
+    real = lane_queue.Queue.ordered
+    polls = []
+
+    def ordered(self, *args, **kwargs):
+        if polls:                       # the next poll: the priority run is over
+            urgent.kill()
+            urgent.wait()
+        seen = real(self, *args, **kwargs)
+        if not polls:
+            other = lane_queue.Queue(lock_dir, pid=urgent.pid, owner="promote:b", cwd=str(tmp_path), argv=["x"])
+            assert other.join() and ll.register_marker(lock_dir, urgent.pid, "promote:b")
+            holder.kill()
+            holder.wait()
+        polls.append(1)
+        return seen
+
+    monkeypatch.setattr(lane_queue.Queue, "ordered", ordered)
+    try:
+        rc, err = run(lock_dir, [PY, "-c", "pass"])
+        assert rc == 0 and len(polls) > 1 and "YIELDING to 'promote:b'" in err
+    finally:
+        for p in (holder, urgent):
             p.kill()
             p.wait()
 

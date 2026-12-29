@@ -161,9 +161,6 @@ class Queue:
     def tickets(self):
         return read_tickets(self.folder) if self.joined else []
 
-    def pids(self):
-        return {t.pid for t in self.tickets()}
-
     def _stale(self, ticket):
         """True for a ticket that does not count: its pid was reused (checked at first sight, so that a short-lived
         reader sees it too), or nobody has touched it for `stale_s` of this reader's running time."""
@@ -195,9 +192,10 @@ class Queue:
         self.beat()
         return all((t.name, t.mtime_ns) in before for t in self._ahead(prefixes, max_min))
 
-    def ordered(self, prefixes, max_min):
-        """The tickets in the order they take the lane (`order_key`), the stale ones left out."""
-        return sorted((t for t in self.tickets() if not self._stale(t)),
+    def ordered(self, prefixes, max_min, tickets=None):
+        """The tickets in the order they take the lane (`order_key`), the stale ones left out. `tickets`: the read to
+        order, for a caller that also asks who is in it."""
+        return sorted((t for t in (self.tickets() if tickets is None else tickets) if not self._stale(t)),
                       key=order_key(prefixes, max_min, self.clock()))
 
     def position(self, prefixes, max_min):
