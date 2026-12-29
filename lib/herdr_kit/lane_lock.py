@@ -894,17 +894,18 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
         free_since = None      # since when this waiter has seen the lane free without its turn
         while True:
             stand_aside, aside_text = False, ""
-            waiting, place = [], 0
+            seen, waiting, place = [], [], 0
             if queue.joined:
                 queue.beat()
-                waiting = queue.ordered(priority_prefixes, yield_max_min)
+                seen = queue.tickets()      # one read for the turn and for the marker: a later one may hold a newcomer
+                waiting = queue.ordered(priority_prefixes, yield_max_min, seen)
                 place = next((n for n, tk in enumerate(waiting, 1) if tk.name == queue.name), 0)
             # place 0: no queue to be had, so the lock is polled as without one
             turn = (inside_heavy or not place
                     or place <= (takeable_slots(lock_dir, light_slots, clock=clock) if light else 1))
             if not light and not prio and yield_max_min > 0:
                 marker = live_marker(lock_dir)
-                if marker and (marker["pid"] == pid or marker["pid"] in queue.pids()):
+                if marker and (marker["pid"] == pid or any(tk.pid == marker["pid"] for tk in seen)):
                     marker = None      # the tickets already order the two: a marker must not leave the lane idle
                 verdict, aside_text = decide_yield(label, marker, yielding_since, clock(), prefixes=priority_prefixes,
                                                    max_min=yield_max_min)

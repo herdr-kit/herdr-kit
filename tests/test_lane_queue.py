@@ -102,7 +102,7 @@ def test_untouched_ticket_is_skipped_only_after_the_reader_watched_it(lock_dir, 
     mono.now += 2
     assert names(a) == ["a"] and a.position(PREFIXES, 45) == 1
     assert os.path.exists(front.path)         # skipped, never removed
-    assert front.pid in a.pids()
+    assert front.pid in [t.pid for t in a.tickets()]
     os.utime(front.path, ns=(1, 1))           # it wakes and touches its ticket
     assert names(a) == ["stopped", "a"]
 
@@ -121,7 +121,7 @@ def test_priority_goes_first_but_not_past_an_aged_ticket(lock_dir, pids):
     prio = queue(lock_dir, pids[2], "priority:x", since=1000.0 + 45 * 60)
     prio.wall.now = T + 1000.0 + 46 * 60      # `old` has waited 46 min, `young` 2 min
     assert names(prio) == ["old", "priority:x", "young"]
-    assert old.pid in prio.pids() and young.pid in prio.pids()
+    assert {old.pid, young.pid} <= {t.pid for t in prio.tickets()}
 
 
 def test_zero_yield_means_arrival_order(lock_dir, pids):

@@ -26,6 +26,8 @@ and `hk lanes run --min-free-mb`.
 - Outside a Herdr pane `hk inbox send` takes a bare agent name (`hk inbox send --from nightly api "..."`) and finds
   the one running session that holds the agent, so a script keeps reaching it after a handoff. None or several: refused
   with the addresses to choose from. Behind a pool wall nothing is looked up. Inside a pane nothing changes.
+- Fixed: a priority waiter (`[lanes] priority_prefixes`) that started to wait while another waiter was taking its turn
+  could be overtaken by that waiter when the lane came free at the same moment.
 - Rollout: release. Nothing changes until `[lanes] gates` lists a gate. Add `gates`, `[lanes.headroom]` or
   `[lanes.pressure]`, or pass `--min-free-mb`, once every copy of `hk` that reads the config or runs the command is
   0.75.0. Read the verdicts in `hk lanes status` before you list a gate.
