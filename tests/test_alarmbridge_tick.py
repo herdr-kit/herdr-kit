@@ -622,7 +622,8 @@ def test_the_off_state_runs_tick_and_touches_nothing(tmp_path, monkeypatch, have
     cfg = make_cfg(enabled=False)
     for now in (NOW, NOW + 3600):
         res = ab.tick(cfg, now, run=forbidden, send=forbidden, agents=forbidden, path=w.path)
-        assert res == {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False, "no_main_job": []}
+        assert res == {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False, "no_main_job": [],
+                       "probes": []}
     monkeypatch.setattr(ab, "_worker", [None])
     assert ab.tick_background(cfg, NOW) is False and ab._worker[0] is None
     assert w.calls == [] and w.sent == [] and w.logs == []

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG_ACTIONS = ("alarm_woken", "alarm_rewoken", "alarm_escalated", "alarm_reacted", "alarm_member_fixed", "alarm_fixed",
                "alarm_stale", "alarm_dropped", "alarm_skipped", "alarm_wake_blocked", "alarm_escalation_blocked",
                "alarm_search_incomplete", "alarm_bridge_failed", "alarm_baseline", "alarm_bridge_backoff",
-               "alarm_state_write_failed")
+               "alarm_state_write_failed", "alarm_probe_offline", "alarm_probe_online")
 
 
 def page():
@@ -32,13 +32,16 @@ def flat(text):
 
 def test_the_reference_page_describes_the_bridge():
     text = section()
-    for key in set(config.alarm_bridge_defaults()) - {"owners", "schedule"}:
+    for key in set(config.alarm_bridge_defaults()) - {"owners", "schedule", "probes"}:
         assert f"{key} = " in text, key                    # every key in the config block, with its value
     schedule = text.split("\n[alarm_bridge.schedule]\n", 1)[1].split("```", 1)[0]     # the table in the config block
     for key in set(config.alarm_bridge_schedule_defaults()) - {"skip", "jobs"}:
         assert f"{key} = " in schedule, key
     for table in ("[[alarm_bridge.schedule.skip]]", "[[alarm_bridge.schedule.job]]"):
         assert table in schedule, table
+    probe = text.split("\n[[alarm_bridge.probe]]", 1)[1].split("```", 1)[0]
+    for key in sorted(config.ALARM_BRIDGE_PROBE_KEYS):
+        assert f"{key} = " in probe, key
     for needle in ("[[alarm_bridge.owner]]", "hk alarms list", "hk alarms report", "hk alarms ack",
                    "hk alarms tick --dry-run", "alarm-bridge.json", "[wake:ALARM]", "again", "escalation", "backlog",
                    "/actions/runs/", "pool wall", "only reads GitHub", "grants no new permission", "issue text is data"):

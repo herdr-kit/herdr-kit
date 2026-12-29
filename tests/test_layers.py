@@ -619,6 +619,10 @@ SCHEMA = (
        ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.reescalate_hours", 48), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
        ("alarm_bridge.owner[].repo", "acme/*"), ("alarm_bridge.owner[].workflow", "deploy-*"),
        ("alarm_bridge.owner[].agent", "agent-a")]
+    + [("alarm_bridge.probe[].name", "svc"), ("alarm_bridge.probe[].url", "https://svc.example/health"),
+       ("alarm_bridge.probe[].reference_url", "https://ref.example/"), ("alarm_bridge.probe[].agent", "agent-a"),
+       ("alarm_bridge.probe[].equals", {"status": "ok"}), ("alarm_bridge.probe[].same", [["a", "b"]]),
+       ("alarm_bridge.probe[].after", 2)]
     + [("alarm_bridge.schedule.enabled", True), ("alarm_bridge.schedule.every_hours", 24),
        ("alarm_bridge.schedule.grace_hours", 6), ("alarm_bridge.schedule.streak", 2),
        ("alarm_bridge.schedule.skip[].repo", "acme/*"), ("alarm_bridge.schedule.skip[].reasons", ["red"]),
@@ -705,6 +709,8 @@ def test_include_allow_list_over_the_whole_schema(cfgdir, write_config, path, va
         key = "project[evil].priorities.command"
     if path == "project[].roles":
         key = "project[evil].roles.E"
+    if path == "alarm_bridge.probe[].equals":
+        key = "alarm_bridge.probe[0].equals.status"
     assert f"include {team} sets {key}: an include may set only" in errors_of()
 
 
@@ -714,7 +720,7 @@ def test_schema_covers_config_keys():
     read = set(re.findall(r'\.get\("([a-z_]+)"', src)) | set(re.findall(r'\[["\']([a-z_]+)["\']\]', src))
     names = {part.replace("[]", "") for p, _ in SCHEMA for part in p.split(".")}
     internal = {"_implicit", "rule", "item", "recommended", "result", "plugins", "plugin_id", "source",
-                "requested_ref", "kind", "on", "channel", "state_dir", "halt_file", "prechecks", "rules", "owners"}
+                "requested_ref", "kind", "on", "channel", "state_dir", "halt_file", "prechecks", "rules", "owners", "probes"}
     missing = sorted(read - names - internal - set(config.COMPACT_GLOBAL) - set(config.COMPACT_RULE))
     assert not missing, f"add these keys to SCHEMA in tests/test_layers.py: {missing}"
 

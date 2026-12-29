@@ -230,6 +230,14 @@ table:
 | `alarm_bridge.owner.agent` | user | never | the agent woken for the alarms of an owner entry |
 | `alarm_bridge.owner.repo` | user | never | the repository pattern of an owner entry |
 | `alarm_bridge.owner.workflow` | user | never | the workflow pattern of an owner entry (none: every workflow) |
+| `alarm_bridge.probe` | user | never | health URLs whose bad answer wakes an agent |
+| `alarm_bridge.probe.after` | user | never | how many bad reads in a row open a probe's alarm |
+| `alarm_bridge.probe.agent` | user | never | the agent woken by a probe's alarm |
+| `alarm_bridge.probe.equals` | user | never | fields of a probe's answer and the values they must have |
+| `alarm_bridge.probe.name` | user | never | the name of a probe, in its alarm key |
+| `alarm_bridge.probe.reference_url` | user | never | the https URL read to tell that the machine is offline |
+| `alarm_bridge.probe.same` | user | never | pairs of number fields of a probe's answer that must be equal |
+| `alarm_bridge.probe.url` | user | never | the https URL a probe reads |
 | `alarm_bridge.reescalate_hours` | user | never | how often notify hears of an alarm still open after its reaction |
 | `alarm_bridge.rewake_minutes` | user | never | how often an alarm without a reaction is woken again |
 | `alarm_bridge.schedule` | user | never | the alarm bridge also reads scheduled workflows that are red, missed or skipped |
