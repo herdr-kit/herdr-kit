@@ -781,10 +781,56 @@ def lanes_defaults():
     return {"enabled": False, "dry_run": True, "patterns": list(DEFAULT_PATTERNS),
             "protect": lanes_protect_default(lock_dir), "lock_dir": lock_dir, "held_env": [], "owner_env": [],
             "priority_prefixes": ["promote:"], "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": [],
-            "heavy_patterns": []}
+            "heavy_patterns": [], "gates": [],
+            "headroom": {"swap_pct": 90, "free_pct": 20, "override_env": [], "reason_env": [], "on_block": "refuse"},
+            "pressure": {"free_pct": 10, "disk_pct": 3, "disk_min_gib": 16, "volume": "", "override_env": [],
+                         "reason_env": [], "on_block": "refuse"}}
 
 
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+GATE_NAMES = ("headroom", "pressure")
+
+
+def _env_names(value):
+    return isinstance(value, list) and all(isinstance(x, str) and ENV_NAME_RE.fullmatch(x) for x in value)
+
+
+def _gate_entry(entry):
+    """A built-in gate name, or {command = [argv...]} for a project's own check."""
+    if isinstance(entry, str):
+        return entry in GATE_NAMES
+    if not isinstance(entry, dict) or set(entry) != {"command"}:
+        return False
+    argv = entry["command"]
+    return isinstance(argv, list) and bool(argv) and all(isinstance(x, str) and x for x in argv)
+
+
+def _load_gate(name, value, out, errors):
+    """[lanes.headroom] / [lanes.pressure] over the defaults in `out`."""
+    if not isinstance(value, dict):
+        errors.append(f"[lanes.{name}]: use a table")
+        return
+    unknown = set(value) - set(out)
+    if unknown:
+        errors.append(f"[lanes.{name}]: unknown key(s) {', '.join(sorted(map(str, unknown)))}")
+    for key, v in value.items():
+        if key not in out:
+            continue
+        if key in ("override_env", "reason_env"):
+            ok, message = _env_names(v), "use a list of environment variable names"
+        elif key == "on_block":
+            ok, message = v in ("refuse", "wait"), 'use "refuse" or "wait"'
+        elif key == "volume":
+            ok, message = isinstance(v, str), "use a path"
+            v = os.path.expanduser(v) if ok else v
+        else:
+            top = None if key == "disk_min_gib" else 100
+            ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0 and (top is None or v <= top)
+            message = "use a whole number" + (" of GiB, 0 or more" if top is None else " from 0 to 100")
+        if ok:
+            out[key] = list(v) if isinstance(v, list) else v
+        else:
+            errors.append(f"lanes.{name}.{key}: {message}")
 
 
 def load_lanes(raw, errors):
@@ -846,6 +892,15 @@ def load_lanes(raw, errors):
                 out[key] = n
             else:
                 errors.append(f"lanes.{key}: {message}")
+    if "gates" in st:
+        gates = st["gates"]
+        if isinstance(gates, list) and all(_gate_entry(x) for x in gates):
+            out["gates"] = list(gates)
+        else:
+            errors.append('lanes.gates: use a list of "headroom", "pressure" or {command = ["path", "arg"]}')
+    for name in GATE_NAMES:
+        if name in st:
+            _load_gate(name, st[name], out[name], errors)
     if "protect" in st:
         paths = st["protect"]
         if isinstance(paths, list) and all(isinstance(x, str) and x for x in paths):

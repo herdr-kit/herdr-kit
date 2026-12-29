@@ -75,7 +75,10 @@ def test_lanes_config_defaults_values_and_errors():
         "enabled": False, "dry_run": True, "patterns": list(lanes.DEFAULT_PATTERNS),
         "protect": [f"{lock_dir}/heavy-lane.lock/owner.json"], "lock_dir": lock_dir, "held_env": [], "owner_env": [],
         "priority_prefixes": ["promote:"], "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": [],
-        "heavy_patterns": []}
+        "heavy_patterns": [], "gates": [],
+        "headroom": {"swap_pct": 90, "free_pct": 20, "override_env": [], "reason_env": [], "on_block": "refuse"},
+        "pressure": {"free_pct": 10, "disk_pct": 3, "disk_min_gib": 16, "volume": "", "override_env": [],
+                     "reason_env": [], "on_block": "refuse"}}
     errors = []
     got = config.load_lanes({"lanes": {"enabled": True, "dry_run": False, "patterns": ["x"], "protect": ["~/a"]}},
                             errors)
@@ -83,7 +86,7 @@ def test_lanes_config_defaults_values_and_errors():
     assert got == {"enabled": True, "dry_run": False, "patterns": ["x"], "protect": [os.path.expanduser("~/a")],
                    "lock_dir": lock_dir, "held_env": [], "owner_env": [], "priority_prefixes": ["promote:"],
                    "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": [],
-                   "heavy_patterns": []}
+                   **{k: config.lanes_defaults()[k] for k in ("heavy_patterns", "gates", "headroom", "pressure")}}
     for raw, want in (({"patterns": "x"}, "lanes.patterns: use a list of regular expressions"),
                       ({"patterns": ["("]}, "lanes.patterns: not a regular expression: ("),
                       ({"protect": "x"}, "lanes.protect: use a list of paths to owner.json files"),

@@ -340,7 +340,16 @@ def try_acquire(lock_dir, *, pid, cwd, argv, owner, cwd_missing=cwd_missing, kil
     return True
 
 
-def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before_reclaim, err):
+def reap_stale(lock_dir, *, cwd_missing=cwd_missing, kill=os.kill, clock=time.time, caller=caller_identity,
+               holder_alive=holder_alive, err=None):
+    """Reclaim a lock the reap rules would reclaim, without taking it: a waiter that may not have the lane yet still
+    frees it from a holder that is gone or orphaned."""
+    if os.path.isdir(_lane(lock_dir).lock):
+        _reclaim(lock_dir, cwd_missing=cwd_missing, kill=kill, clock=clock, caller=caller, holder_alive=holder_alive,
+                 before_reclaim=lambda: None, err=err or sys.stderr, remake=False)
+
+
+def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before_reclaim, err, remake=True):
     judge = dict(cwd_missing=cwd_missing, holder_alive=holder_alive, clock=clock)
     if _verdict(lock_dir, **judge) is None:
         return False
@@ -357,6 +366,8 @@ def _reclaim(lock_dir, *, cwd_missing, kill, clock, caller, holder_alive, before
             _reap(lock_dir, reason, existing, kill=kill, caller=caller, clock=clock, err=err)
         lock = _lane(lock_dir).lock
         shutil.rmtree(lock, ignore_errors=True)
+        if not remake:
+            return True
         try:
             os.mkdir(lock)
         except FileExistsError:
@@ -401,12 +412,18 @@ def light_owners(lock_dir, slots, *, alive=holder_alive):
     return owners
 
 
+def takeable(lock_dir, *, cwd_missing=cwd_missing, holder_alive=holder_alive, clock=time.time):
+    """True when an attempt on this lock would get it now: it is free, or the reap rules would reclaim it."""
+    lane = _lane(lock_dir)
+    return not os.path.isdir(lane.lock) or _verdict(lane, cwd_missing=cwd_missing, holder_alive=holder_alive,
+                                                    clock=clock) is not None
+
+
 def takeable_slots(lock_dir, slots, *, cwd_missing=cwd_missing, holder_alive=holder_alive, clock=time.time):
     """How many light slots a waiter could take now: the free ones and those the reap rules would reclaim. Counted this
     way, the queue never waits for a slot that only a waiter's own attempt can free."""
     judge = dict(cwd_missing=cwd_missing, holder_alive=holder_alive, clock=clock)
-    lanes = (light_lane(lock_dir, n) for n in range(slots))
-    return sum(1 for lane in lanes if not os.path.isdir(lane.lock) or _verdict(lane, **judge) is not None)
+    return sum(1 for n in range(slots) if takeable(light_lane(lock_dir, n), **judge))
 
 
 MARKER_FILE = "heavy-lane.promote-waiting.json"
@@ -611,9 +628,9 @@ def _holder_line(owner):
 
 
 def status_lines(lock_dir, slots=2, *, alive=holder_alive, cwd_missing=cwd_missing, priority_prefixes=("promote:",),
-                 yield_max_min=45):
+                 yield_max_min=45, extra=()):
     """The lock's part of `hk lanes status`: the exclusive lock, each held light slot, the live priority marker, the
-    queues; the last line is `exclusive: HELD|free; light: n/N` (n live-held slots of N)."""
+    queues, the `extra` lines (the gates); the last line is `exclusive: HELD|free; light: n/N` (n live-held slots of N)."""
     owner = read_owner(lock_dir)
     if not owner:
         lines = [f"heavy lane: free ({lock_dir})"]
@@ -637,6 +654,7 @@ def status_lines(lock_dir, slots=2, *, alive=holder_alive, cwd_missing=cwd_missi
                      f"{marker.get('at', '?')}) goes first; other waiters stand aside for it")
     from . import lane_queue
     lines += lane_queue.status_lines(lock_dir, priority_prefixes, yield_max_min)
+    lines += extra
     lines.append(f"exclusive: {'HELD' if owner else 'free'}; light: {live_slots}/{slots}")
     return lines
 
@@ -718,7 +736,7 @@ def _queue_line(lock_dir, lane, light_slots):
 def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=None, poll_s=POLL_S, report_s=REPORT_S,
         sleep=time.sleep, clock=time.time, kill_grace_s=KILL_GRACE_S, lane="heavy", light_slots=2, light_held_env=(),
         priority_prefixes=("promote:",), yield_max_min=45, release_wait_s=RECLAIM_WAIT_S, stale_s=None,
-        quiet_s=None, heavy_patterns=(), idle_s=None):
+        quiet_s=None, heavy_patterns=(), idle_s=None, gates=None, min_free_mb=0, recheck_s=10.0):
     """Run `argv` while holding the heavy lane (`lane="light"`: one of `light_slots` light slots); returns the exit
     status of `hk lanes run`: the command's, 2 when the lane did not run (timeout, unusable lock_dir), 127 when the
     command did not start, 130 on a signal. A heavy waiter whose label starts with a priority prefix registers a
@@ -729,7 +747,9 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
     untouched for `quiet_s` seconds. A lane that stays free for `idle_s` seconds is tried out of turn: waiters that
     read different priority settings can each see the other ahead, and `mkdir` still lets only one in. A light run
     of the heavy holder does not wait in the light queue. A light run whose command line matches one of
-    `heavy_patterns` takes the exclusive lane."""
+    `heavy_patterns` takes the exclusive lane. `gates` (`lane_gates.Gates`) may refuse an exclusive run before it
+    queues (the gate's exit status), or hold it at the front of the queue, measuring every `recheck_s` seconds; while
+    it waits there for memory, light waiters take no new slot. `min_free_mb` is the run's own declared need."""
     env = dict(os.environ if env is None else env)
     err = err or sys.stderr
     light = lane == "light"
@@ -753,16 +773,45 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
         _say(err, f"lock directory {lock_dir} is not usable: {e.strerror or e}")
         return 2
     pid = os.getpid()
+    asked = None          # what a gate needs to know about this run; None when no gate applies to it
+    if gates and not light:
+        asked = {"env": env, "label": label, "argv": argv, "say": lambda text: _say(err, text),
+                 "audit": lambda line: append_audit(lock_dir, f"{iso_now(clock)} {line}")}
+        handlers = {}
+        try:
+            try:
+                for sig in SIGNALS:
+                    handlers[sig] = signal.signal(sig, _raise_signalled)
+            except ValueError:
+                pass          # not the main thread: the caller owns its signals
+            if gates.entries:
+                reap_stale(lock_dir, clock=clock, err=err)
+            status = gates.before_queue(min_free_mb=min_free_mb, **asked)
+        except _Signalled as s:
+            _say(err, f"{signal.Signals(s.signum).name} while a gate ran — exiting, the lane did not run")
+            return 130
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+        if status is not None:
+            _say(err, f"REFUSED by a gate — exit {status} (the lane did not run)")
+            return status
     queued_at = clock()
     deadline = queued_at + timeout_min * 60
     cmd_text = " ".join(argv)
     # the heavy lane is held until such a light run ends: behind the queue it would hold it longer, or for ever
     inside_heavy = light and _nested(lock_dir, env, held_env)
     old, acquired, child, rc, started = {}, None, None, 2, clock()
+    last_report = None
     prio = not light and is_priority(label, priority_prefixes)
     marker_ours = False
     yielding_since = bound_said = None
-    from . import lane_queue
+    from . import lane_gates, lane_queue
+    front = asked is not None and gates.waits
+    block = judged_at = None          # the gate that holds this run at the front, and when it was last judged
+    block_watch = (lane_gates.BlockWatch(lock_dir, yield_max_min, clock=clock,
+                                         stale_s=lane_queue.STALE_S if stale_s is None else stale_s)
+                   if light and not inside_heavy else None)
     queue = lane_queue.Queue(
         lock_dir, lane, pid=pid, owner=label, cwd=os.getcwd(), argv=argv, clock=clock,
         stale_s=lane_queue.STALE_S if stale_s is None else stale_s, err=err)
@@ -785,6 +834,28 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
             if old:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
 
+    def front_passes():
+        """A run that waits for its gates tries the lock only right after they passed."""
+        nonlocal block, judged_at
+        if not front:
+            return True
+        if not takeable(lock_dir, clock=clock):
+            block = judged_at = None       # a holder, not a gate, is in the way
+            return False
+        reap_stale(lock_dir, clock=clock, err=err)
+        if judged_at is None or clock() - judged_at >= recheck_s:
+            was, block, judged_at = block, gates.front(**asked), clock()
+            if block is None or not block.memory:
+                lane_gates.clear_block(lock_dir)
+            if block is None:
+                if was:
+                    _say(err, "the gates pass — taking the lane")
+            elif not block.fatal and (was is None or was.gate != block.gate):     # its readings change all the time
+                _say(err, f"BLOCKED — {block.line}; keeping the place in the queue")
+        if block is not None and block.memory and not block.fatal:
+            lane_gates.write_block(lock_dir, pid=pid, owner=label, reason=block.line, clock=clock)
+        return block is None
+
     def lane_free():
         if light:
             return takeable_slots(lock_dir, light_slots, clock=clock) > 0
@@ -800,7 +871,7 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
         queue.join()
         if prio:
             marker_ours = register_marker(lock_dir, pid, label, clock=clock)
-        last_report, last_owner = None, read_owner(lock_dir)
+        last_owner = read_owner(lock_dir)
         idle_s = lane_queue.IDLE_S if idle_s is None else idle_s
         free_since = None      # since when this waiter has seen the lane free without its turn
         while True:
@@ -841,18 +912,32 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
                         holder = read_owner(lock_dir)
                         free = not holder or not pid_alive(holder.get("pid"))
                     free_since = (time.monotonic() if free_since is None else free_since) if free else None
-                if turn or (free_since is not None and time.monotonic() - free_since >= idle_s):
-                    take()
+                paused = block_watch.paused() if block_watch else None
+                if not paused and (turn or (free_since is not None and time.monotonic() - free_since >= idle_s)):
+                    if front_passes():
+                        take()
+                    elif block is not None and block.fatal:
+                        return block.status
+                else:
+                    block = judged_at = None
                 if acquired:
                     break
+            else:
+                block = judged_at = None
             now = clock()
             if now > deadline:
                 # a short timeout never watches a ticket long enough to call it stale: look once before giving up
-                if (not turn and not stand_aside and lane_free() and queue.quiet_ahead(
-                        priority_prefixes, yield_max_min, lane_queue.QUIET_S if quiet_s is None else quiet_s, sleep)):
+                if (not turn and not stand_aside and not (block_watch and block_watch.paused()) and lane_free()
+                        and queue.quiet_ahead(priority_prefixes, yield_max_min,
+                                              lane_queue.QUIET_S if quiet_s is None else quiet_s, sleep)
+                        and front_passes()):
                     take()
                     if acquired:
                         break
+                if block is not None:
+                    _say(err, f"TIMEOUT after {timeout_min:g} min blocked by a gate: {block.line} — exit "
+                              f"{block.status}")
+                    return block.status
                 if light:
                     _say(err, f"TIMEOUT after {timeout_min:g} min waiting for a light slot — exit 2")
                 else:
@@ -867,7 +952,12 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
             if last_report is None or now - last_report > report_s:
                 verb = "QUEUED" if last_report is None else "STILL QUEUED"
                 spot = f"; position {place} of {len(waiting)}" if place else ""
-                _say(err, f"{verb} — {_queue_line(lock_dir, lane, light_slots)}; waiting… (queued as '{label}'){spot}")
+                paused = block_watch.paused() if block_watch else None
+                what = (f"the heavy run '{paused.get('owner')}' waits for memory, so the light lane waits too "
+                        f"({paused.get('reason')})" if paused
+                        else f"the lane is free; a gate blocks: {block.line}" if block is not None
+                        else _queue_line(lock_dir, lane, light_slots))
+                _say(err, f"{verb} — {what}; waiting… (queued as '{label}'){spot}")
                 if stand_aside:
                     print(aside_text, file=err, flush=True)
                 last_report = now
@@ -875,6 +965,8 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
         if marker_ours:
             clear_marker(lock_dir, pid)
             marker_ours = False
+        if not light:
+            lane_gates.clear_block(lock_dir)
         queue.leave()
         started = clock()
         where = f" light slot {acquired.slot}" if light else ""

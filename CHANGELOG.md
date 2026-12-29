@@ -5,6 +5,19 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.75.0
+
+A heavy run can now be refused, or made to wait, on a machine that is short of memory, swap or disk. New keys
+`[lanes] gates` (empty by default: nothing changes until you list a gate), `[lanes.headroom]` and `[lanes.pressure]`,
+and `hk lanes run --min-free-mb`.
+
+- Built-in gates `headroom` (swap nearly full and little memory free; exit 4) and `pressure` (floors on free memory and
+  free disk; exit 2), and your own command gates. Overrides are recorded in the audit log before the run starts.
+- With `on_block = "wait"` the run keeps its place at the front of the queue until the gate passes; meanwhile light
+  runs take no new slot while the block is for memory.
+- `hk lanes status` shows what each built-in gate says now, listed or not.
+- Before going back to an older release, remove the three new keys: it rejects them.
+
 ## 0.74.0
 
 `hk lanes run` takes a lane in the order the waiters arrived, a soft compact can wait for the context to really grow,

@@ -1000,10 +1000,12 @@ def cmd_lanes(a):
     cfg = config_mod.load(check_paths=False)
     lock_dir = cfg.lanes["lock_dir"]
     if a.action == "status":
+        from . import lane_gates
         print(lanes.status(cfg, run_ps=lanes.run_ps))
         print("\n".join(lane_lock.status_lines(lock_dir, cfg.lanes["light_slots"],
                                                 priority_prefixes=cfg.lanes["priority_prefixes"],
-                                                yield_max_min=cfg.lanes["priority_yield_max_min"])))
+                                                yield_max_min=cfg.lanes["priority_yield_max_min"],
+                                                extra=lane_gates.Gates(cfg.lanes).status_lines(lock_dir))))
     elif a.action == "release":
         n = lanes.release_all(cfg, run_ps=lanes.run_ps, setprio=lanes.os.setpriority)
         print(f"released {n} lane process(es) from background")
@@ -1016,10 +1018,13 @@ def cmd_lanes(a):
         print(message, file=sys.stdout if ok else sys.stderr)
         sys.exit(0 if ok else 1)
     else:
+        from . import lane_gates
         command = a.command
         problem = ("nothing to run; pass the command after `--`" if not command
                    else "--owner needs a label" if a.owner is not None and not a.owner.strip()
-                   else "--timeout-min must be a positive number" if a.timeout_min <= 0 else "")
+                   else "--timeout-min must be a positive number" if a.timeout_min <= 0
+                   else "--min-free-mb must be a positive number" if a.min_free_mb is not None and a.min_free_mb <= 0
+                   else "")
         if problem:
             print(f"hk lanes run: {problem}", file=sys.stderr)
             sys.exit(2)
@@ -1032,7 +1037,8 @@ def cmd_lanes(a):
                                light_slots=cfg.lanes["light_slots"], light_held_env=cfg.lanes["light_held_env"],
                                priority_prefixes=cfg.lanes["priority_prefixes"],
                                yield_max_min=cfg.lanes["priority_yield_max_min"],
-                               heavy_patterns=cfg.lanes["heavy_patterns"]))
+                               heavy_patterns=cfg.lanes["heavy_patterns"], gates=lane_gates.Gates(cfg.lanes),
+                               min_free_mb=a.min_free_mb or 0))
 
 
 def cmd_watch(a):
@@ -2373,6 +2379,8 @@ def build_parser():
     p.add_argument("--owner", help="run: the label of this lane (default $HK_LANE_OWNER, or unknown-<pid>)")
     p.add_argument("--timeout-min", type=float, default=120.0, help="run: give up queueing after N minutes (exit 2)")
     p.add_argument("--as", dest="as_label", help="abort: the label of the holder to stop (default: your own label)")
+    p.add_argument("--min-free-mb", type=int, help="run: the memory this run needs; the pressure gate refuses when "
+                                                   "less is available")
     p.add_argument("--lane", choices=["heavy", "light"], default="heavy",
                    help="run, abort: the exclusive lane (default) or one slot of the light lane")
     p = sub.add_parser("improve", help="HQ's ledger of improvements: `add` one with its evidence, `close` it as done or "

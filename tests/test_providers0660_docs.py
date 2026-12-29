@@ -188,7 +188,9 @@ def test_known_limits_cover_the_cross_wall_table_and_no_new_command():
     assert "`hk profile add --providers`" in flat(entry())                            # the flag is deferred, not added
     # the registry gains no pattern: `compact` is classed as a whole, so the two new keys are the class of their parents
     old_keys = set(json.loads(KEYS_0_64_0.read_text(encoding="utf-8")))
-    new_keys = {k.pattern for k in keys.REGISTRY if k.pattern.split(".")[0] not in ("repo_hygiene", "alarm_bridge", "hook_watch")}   # own tests
+    new_keys = {k.pattern for k in keys.REGISTRY
+                if k.pattern.split(".")[0] not in ("repo_hygiene", "alarm_bridge", "hook_watch")    # own tests
+                and not k.pattern.startswith(("lanes.gates", "lanes.headroom.", "lanes.pressure."))}  # 0.75.0, own tests
     assert new_keys - old_keys == {"profile.providers", "features.migrate_same_profile",
                                                                       "lanes.lock_dir", "lanes.held_env", "lanes.owner_env",
                                                                           "lanes.priority_prefixes", "lanes.priority_yield_max_min",
