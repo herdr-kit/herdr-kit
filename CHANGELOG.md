@@ -16,7 +16,19 @@ and `hk lanes run --min-free-mb`.
 - With `on_block = "wait"` the run keeps its place at the front of the queue until the gate passes; meanwhile light
   runs take no new slot while the block is for memory.
 - `hk lanes status` shows what each built-in gate says now, listed or not.
-- Before going back to an older release, remove the three new keys: it rejects them.
+- `hk lanes status`, the lane's messages and audit log and the daemon's lane lines show a program and fixed words
+  (`go test ...`) instead of other processes' arguments. A restart's launch line shows `...` for inline JSON and
+  prompts. The daemon log and the lane audit log are readable by their owner only.
+- Rollout: release. Nothing changes until `[lanes] gates` lists a gate. Add `gates`, `[lanes.headroom]` or
+  `[lanes.pressure]`, or pass `--min-free-mb`, once every copy of `hk` that reads the config or runs the command is
+  0.75.0. Read the verdicts in `hk lanes status` before you list a gate.
+- Rollback: remove `gates`, `[lanes.headroom]` and `[lanes.pressure]` from the config and `--min-free-mb` from the
+  callers of `hk lanes run`, then `hk compact install --release v0.74.0` (an install from archives:
+  `hk compact install --release-file` with the 0.74.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json`
+  next to it). The command of an installer clone: set `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.74.0` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: run `sh <0.74.0 folder>/install.sh --in-place` from a terminal. 0.74.0 reports the three keys as
+  unknown `[lanes]` keys and does not know `--min-free-mb`.
 
 ## 0.74.0
 

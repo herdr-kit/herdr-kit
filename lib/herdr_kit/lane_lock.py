@@ -29,6 +29,8 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from .procargs import brief
+
 LOCK_NAME = "heavy-lane.lock"
 LIGHT_DIR = "heavy-lane.light"
 LIGHT_HELD_ENV = "HK_LANE_LIGHT_HELD"
@@ -216,15 +218,31 @@ def _q(value):
     return json.dumps(" ".join(text.split()))
 
 
+def open_private_append(path):
+    """A log opened for appending that only its owner reads; a wider mode left by an earlier release is narrowed."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        if os.fstat(fd).st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    return os.fdopen(fd, "a", encoding="utf-8")
+
+
 def append_audit(lock_dir, line):
     """One line to the audit log; False (never raises) when it cannot be written."""
     try:
         os.makedirs(_lane(lock_dir).root, exist_ok=True)
-        with open(audit_path(lock_dir), "a", encoding="utf-8") as f:
+        with open_private_append(audit_path(lock_dir)) as f:
             f.write(line + "\n")
     except OSError:
         return False
     return True
+
+
+def _shown(owner):
+    """The command of a lane holder as it may be printed; "" when the owner file names none."""
+    return brief(owner["argv"]) if owner.get("argv") else ""
 
 
 def format_kill_record(*, at, event, signal_name, reason, caller, target, lane="heavy"):
@@ -233,13 +251,13 @@ def format_kill_record(*, at, event, signal_name, reason, caller, target, lane="
         parts.append(f"reason={reason}")
     parts.append(f"lane={lane}")
     if caller:
-        parts += [f"caller_pid={caller['pid']} caller_ppid={caller['ppid']} caller_ppid_cmd={_q(caller['ppid_cmd'])}",
-                  f"caller_cwd={_q(caller['cwd'])} caller_argv={_q(caller['argv'])}"]
+        parts += [f"caller_pid={caller['pid']} caller_ppid={caller['ppid']} caller_ppid_cmd={_q(brief(caller['ppid_cmd']))}",
+                  f"caller_cwd={_q(caller['cwd'])} caller_argv={_q(brief(caller['argv']))}"]
     if target:
         pid = target.get("pid")
         parts += [f"target_owner={_q(target.get('owner') or f'unknown-{pid}')} target_pid={pid if pid else '?'}",
                   f"target_child_pid={target.get('childPid') or '?'} target_pgid={target.get('pgid') or '?'}",
-                  f"target_cwd={_q(target.get('cwd'))} target_cmd={_q(target.get('argv'))}"]
+                  f"target_cwd={_q(target.get('cwd'))} target_cmd={_q(_shown(target))}"]
     return " ".join(parts)
 
 
@@ -615,7 +633,7 @@ def abort_light(lock_dir, caller_label, slots, *, kill=os.kill, caller=caller_id
 
 
 def format_stall_record(*, at, owner, stall_ms, run_ms, rc, cmd, lane="heavy"):
-    text = " ".join(" ".join(cmd).split())
+    text = brief(cmd)
     return (f"{at} owner={owner} stall_ms={max(0, round(stall_ms))} run_ms={max(0, round(run_ms))} rc={rc} "
             f"cmd={text} lane={lane}")
 
@@ -624,7 +642,7 @@ def _holder_line(owner):
     if not owner:
         return "pid ? owner '?' since ? (?)"
     label = owner.get("owner") or f"unknown-{owner.get('pid')}"
-    return f"pid {owner.get('pid')} owner '{label}' since {owner.get('since', '?')} ({' '.join(owner.get('argv') or ['?'])})"
+    return f"pid {owner.get('pid')} owner '{label}' since {owner.get('since', '?')} ({_shown(owner) or '?'})"
 
 
 def status_lines(lock_dir, slots=2, *, alive=holder_alive, cwd_missing=cwd_missing, priority_prefixes=("promote:",),
@@ -642,7 +660,7 @@ def status_lines(lock_dir, slots=2, *, alive=holder_alive, cwd_missing=cwd_missi
         child = f", child pid {owner['childPid']}" if owner.get("childPid") else ""
         group = f", pgid {owner['pgid']}" if owner.get("pgid") else ""
         lines = [f"heavy lane: held by '{label}' (pid {owner.get('pid')}, {live}{child}{group}, "
-                 f"since {owner.get('since')})", f"  cwd: {where}", f"  cmd: {' '.join(owner.get('argv') or ['?'])}"]
+                 f"since {owner.get('since')})", f"  cwd: {where}", f"  cmd: {_shown(owner) or '?'}"]
     live_slots = 0
     for slot, held in enumerate(light_owners(lock_dir, slots, alive=alive)):
         if held:
@@ -758,10 +776,10 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
         if _nested(lock_dir, env, held_env):
             return _run_nested(argv, env, err)
         if _nested(lock_dir, env, light_held_env, light_slots):
-            _say(err, f"'{' '.join(argv)}' matches [lanes] heavy_patterns and belongs to the heavy lane — running "
+            _say(err, f"'{brief(argv)}' matches [lanes] heavy_patterns and belongs to the heavy lane — running "
                       "inside the light slot it already holds")
             return _run_nested(argv, env, err)
-        _say(err, f"'{' '.join(argv)}' matches [lanes] heavy_patterns — taking the heavy lane instead of a light slot")
+        _say(err, f"'{brief(argv)}' matches [lanes] heavy_patterns — taking the heavy lane instead of a light slot")
         lane, light = "heavy", False
     if _nested(lock_dir, env, light_held_env if light else held_env, light_slots if light else None):
         return _run_nested(argv, env, err)
@@ -798,7 +816,7 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
             return status
     queued_at = clock()
     deadline = queued_at + timeout_min * 60
-    cmd_text = " ".join(argv)
+    cmd_text = brief(argv)
     # the heavy lane is held until such a light run ends: behind the queue it would hold it longer, or for ever
     inside_heavy = light and _nested(lock_dir, env, held_env)
     old, acquired, child, rc, started = {}, None, None, 2, clock()
@@ -947,7 +965,7 @@ def run(argv, *, lock_dir, label, timeout_min=120.0, held_env=(), env=None, err=
                                   f"{waiting[0].pid}) in the queue — exit 2")
                     else:
                         _say(err, f"TIMEOUT after {timeout_min:g} min waiting for pid {holder.get('pid', '?')} "
-                                  f"({' '.join(holder.get('argv') or ['?'])}) — exit 2")
+                                  f"({_shown(holder) or '?'}) — exit 2")
                 return 2
             if last_report is None or now - last_report > report_s:
                 verb = "QUEUED" if last_report is None else "STILL QUEUED"

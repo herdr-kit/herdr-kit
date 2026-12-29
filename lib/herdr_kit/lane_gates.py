@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .lane_lock import _q, heavy_lane, iso_now, pid_alive, takeable, write_json_atomic
+from .procargs import brief
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -285,7 +286,7 @@ class Gates:
             return Block(EXIT[name], line, memory, True, name)
         if name not in self._recorded:
             record = (f"event=OVERRIDE gate={name} owner={_q(label)} reason={_q(reason)} verdict={_q(line)} "
-                      f"cmd={_q(argv)}")
+                      f"cmd={_q(brief(argv))}")
             if not audit(record):
                 say(f"{line} — the override could not be recorded in the audit log, so the lane does not start")
                 return Block(2, line, memory, True, name)

@@ -298,8 +298,8 @@ def test_kill_group_never_signals_init_or_everything():
 
 def test_stall_record_format():
     line = ll.format_stall_record(at="2026-12-06T10:00:00Z", owner="agent:x", stall_ms=1234.6, run_ms=5.2, rc=3,
-                                  cmd=["mise", "run", "ci  test"])
-    assert line == "2026-12-06T10:00:00Z owner=agent:x stall_ms=1235 run_ms=5 rc=3 cmd=mise run ci test lane=heavy"
+                                  cmd=["mise", "run", "ci"])
+    assert line == "2026-12-06T10:00:00Z owner=agent:x stall_ms=1235 run_ms=5 rc=3 cmd=mise run ci lane=heavy"
 
 
 def test_status_lines_free_and_held(lock_dir, tmp_path):
@@ -309,7 +309,7 @@ def test_status_lines_free_and_held(lock_dir, tmp_path):
     held = ll.status_lines(lock_dir)
     text = "\n".join(held)
     assert held[-1] == "exclusive: HELD; light: 0/2"
-    assert "held by 'alice'" in text and f"pid {os.getpid()}" in text and "MISSING (was:" in text and "sleep 9" in text
+    assert "held by 'alice'" in text and f"pid {os.getpid()}" in text and "MISSING (was:" in text and "cmd: sleep ..." in text
     assert json.dumps(held)      # plain strings
 
 

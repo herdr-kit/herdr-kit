@@ -108,6 +108,7 @@ These pages hold the manual that used to be the README: every command, setting a
 - [Session crons after a compact](watches-and-watchdogs.md#session-crons-after-a-compact)
 - [Lane governor](watches-and-watchdogs.md#lane-governor)
 - [Heavy-lane lock](watches-and-watchdogs.md#heavy-lane-lock)
+  - [Lane gates](watches-and-watchdogs.md#lane-gates)
 
 ## [Subagent model policy and message policy](subagent-and-message-policy.md)
 

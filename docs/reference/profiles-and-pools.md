@@ -75,7 +75,7 @@ Operator tools whose data is not kept per pool (every profile's agent files, hos
 processes, the CI board), so an agent can still read them:
 
 - `hk agents status`: the agent catalog (`agents.toml`) is installation-wide by design; its targets are profile folders and project folders with no session behind them, so there is no pool to filter by
-- `hk lanes status`: lists host processes, which any process of the same user can read with `ps`
+- `hk lanes status`: lists host processes by program (arguments are not printed), which any process of the same user can see with `ps`
 - `hk ci`: shows a host CI board feed whose model has no herdr-kit pool field (its `pool` is a CI runner pool)
 
 Writing tools that act on a project of any pool, as do the other operator tools above:

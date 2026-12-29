@@ -617,11 +617,9 @@ def test_other_runs_lists_the_other_runners_lines_and_never_this_one(monkeypatch
     fake = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=out), SubprocessError=subprocess.SubprocessError)
     monkeypatch.setattr(migrate, "subprocess", fake)
     real = REAL_OTHER_RUNS
-    assert real(303) == ["202 python -P -m herdr_kit handoff --run /a.json",
-                         "3030 python -P -m herdr_kit handoff --run /c.json"]
-    assert real(1) == ["202 python -P -m herdr_kit handoff --run /a.json",
-                       "303 python -P -m herdr_kit handoff --run /b.json",
-                       "3030 python -P -m herdr_kit handoff --run /c.json"]
+    shown = "python -m herdr_kit ..."       # the program, never the rest of the command line
+    assert real(303) == [f"202 {shown}", f"3030 {shown}"]
+    assert real(1) == [f"202 {shown}", f"303 {shown}", f"3030 {shown}"]
 
 
 def test_other_runs_without_ps_finds_none(monkeypatch):

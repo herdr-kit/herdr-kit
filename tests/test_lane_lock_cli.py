@@ -103,7 +103,7 @@ def test_status_free_and_held_last_line(hk, lock_dir):
         assert wait_for(lambda: (ll.read_owner(lock_dir) or {}).get("childPid"))
         held = hk("lanes", "status")
         assert held.stdout.splitlines()[-1] == "exclusive: HELD; light: 0/2"
-        assert "held by 'agent:x'" in held.stdout and "sleep 30" in held.stdout
+        assert "held by 'agent:x'" in held.stdout and "cmd: sleep ..." in held.stdout
     finally:
         holder.send_signal(signal.SIGTERM)
         holder.communicate(timeout=30)

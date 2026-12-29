@@ -960,3 +960,16 @@ def test_a_restart_start_that_lost_the_name_gives_it_back(monkeypatch, code):
     restart.start({"session": "s", "pane": "w1:p1", "agent": "web"}, ["--resume", "sid"])
     assert ("agent", "rename", "w1:p1", "web") in calls
     assert [c[:2] for c in calls].count(("agent", "start")) == 1
+
+
+def test_the_launch_line_does_not_print_inline_content(env, monkeypatch, capsys):
+    secret = "zq9-marker-secret"
+    argv = ["claude", "--mcp-config", '{"url": "' + secret + '"}', '--settings={"k":"' + secret + '"}',
+            "-n", "Release Bot", "--resume", "sid1"]
+    monkeypatch.setattr(activate, "rows", lambda cfg, now=None, only=None: [env.row])
+    monkeypatch.setattr(restart, "refusals", lambda *a, **k: [])
+    monkeypatch.setattr(restart, "processes", lambda s, p: [{"argv": argv, "argv0": "claude", "cwd": "/p"}])
+    assert restart.restart(env.cfg, "release-bot", dry_run=True)
+    out = capsys.readouterr().out
+    assert secret not in out
+    assert "launch: claude --mcp-config ... --settings=... -n 'Release Bot'" in out and "--resume sid1" in out
