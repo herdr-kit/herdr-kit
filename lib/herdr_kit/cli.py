@@ -1286,6 +1286,10 @@ def cmd_inbox(a):
                 print(f"saved {msg['id']} for {msg['to']}, but the wake failed ({err}); "
                       "it is read at the recipient's next turn", file=sys.stderr)
                 sys.exit(1)
+            if msg.get("clearing"):
+                print(f"saved {msg['id']} for {msg['to']}; not woken: its pane is being cleared. It arrives after the "
+                      "resume; do not send it again")
+                return 0
             if msg.get("held"):
                 print(f"saved {msg['id']} for {msg['to']}; not woken: unsent text in its input box. It arrives with "
                       "the next prompt typed there, or when the box is empty; do not send it again")

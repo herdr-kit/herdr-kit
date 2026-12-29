@@ -40,6 +40,8 @@ sends it as soon as the box is empty. Compaction waits the same way and raises o
 `herdr agent prompt` is outside herdr-kit and is not checked. `[features] input_guard = false` turns the check off (the
 default is `true`): prompts are then typed without reading the pane, as before 0.70.2. An older release rejects an
 unknown `[features]` key, so install this release on every machine that reads the config before writing the key.
+While the daemon's `/clear` of an agent is in flight its pane has no name for a few seconds. A `--wake` in that
+window reports "not woken: its pane is being cleared" and succeeds, and the daemon types it after the resume.
 `hk doctor` shows the check in its `input_guard` row, and warns when Herdr cannot read a pane with its colours
 (`herdr agent read --format ansi`): then prompts are typed without looking at the input box, and `herdr update` fixes it.
 Messages live in `$HERDR_KIT_INBOX_DIR` or `~/.local/state/herdr-kit/inbox/<session>/<agent>/` (for a session of a pool

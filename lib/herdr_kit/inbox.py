@@ -253,13 +253,21 @@ def moved_out(sname, agent):
         return None
 
 
+def clearing(sname, agent):
+    """Whether the daemon's /clear of `agent` is in flight. Herdr drops the pane's name with the ended conversation and
+    the daemon gives it back at its next tick: until then the agent is there but cannot be addressed."""
+    from . import compact
+    return any(key.startswith(f"{sname}/") and isinstance(e, dict) and e.get("agent") == agent
+               and (e.get("inflight") or {}).get("kind") == "clear" for key, e in compact.read_state().items())
+
+
 def unknown_agent(sname, agent):
     """Why a message to `agent` would wait in a mailbox nobody reads, or None: the session is running and lists
     agents, and `agent` is neither one of them nor declared in the config; or `hk migrate` moved it out of the session
     (it runs in another one, which the second line names; a message is never forwarded, it goes to the address it
     names)."""
     names = running_agents(sname)
-    if names is None:
+    if names is None or (agent not in names and clearing(sname, agent)):
         return None
     entry = moved_out(sname, agent)
     if (entry is None or entry["state"] != "moved") and (agent in names or agent in configured_agents()):
@@ -372,7 +380,12 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
         msg["held"] = True
         return msg, None
     except (herdr.HerdrError, OSError) as e:
-        return msg, str(e)
+        # only "no such agent": any other failure (a timeout too) may have typed the text, and owing it would repeat it
+        if "agent_not_found" not in str(e) or not clearing(sname, agent):
+            return msg, str(e)
+        path.with_suffix(HELD).touch()      # owed like a wake that found unsent text: the daemon types it after the /clear
+        msg["held"] = msg["clearing"] = True
+        return msg, None
     claim(path)
     return msg, None
 
