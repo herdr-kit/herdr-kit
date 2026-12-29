@@ -1133,7 +1133,7 @@ def _alarm_by(who):
 
 
 def cmd_alarms(a):
-    from . import alarmbridge as ab, repohygiene
+    from . import alarmbridge as ab, compact, repohygiene
     what = f"hk alarms {a.action}"
     cfg = load_unwalled(what)
     who = pools_mod.caller(cfg)
@@ -1176,6 +1176,9 @@ def cmd_alarms(a):
         print(f"reaction: n {doc['reacted']['n']}, median {_span(doc['reacted']['median_s'])}, max "
               f"{_span(doc['reacted']['max_s'])}; fix: n {doc['fixed']['n']}, median {_span(doc['fixed']['median_s'])}, "
               f"max {_span(doc['fixed']['max_s'])} (backlog and stale alarms left out)")
+        if doc["went_offline"] or doc["offline"]:
+            now_off = "".join(f", now since {compact.iso(since)} (probe {name})" for name, since in doc["offline"].items())
+            print(f"machine offline: {doc['went_offline']} time(s){now_off}")
         if doc["owners"]:
             print("\n".join(_table(("OWNER", "ALARMS", "REACTED n/median/max", "FIXED n/median/max", "ESCALATED", "RECUR",
                                      "BACKLOG", "STALE"), [(o, *cells(d)) for o, d in doc["owners"].items()])))
@@ -1218,16 +1221,19 @@ def cmd_alarms(a):
     blocked, hidden_blocked = pools_mod.visible(cfg, who, res["blocked"], lambda b: pools_of({"owner": b["agent"]}))
     dropped, hidden_dropped = pools_mod.visible(cfg, who, res["dropped"], lambda d: pools_of({"owner": d["agent"]}))
     failed = res["failed"] if who.kind == "human" or not pools_mod.multi(cfg) else []
+    probed, _ = pools_mod.visible(cfg, who, res["probes"], lambda p: pools_of({"owner": p["agent"]}))
     origins = repohygiene.project_origins(cfg) if res["no_main_job"] else {}
     unnamed, _ = pools_mod.visible(cfg, who, res["no_main_job"],      # an agent needs its own names to write the entries
                                    lambda w: ab.repo_pool(cfg, *w.split(":", 1), origins))
     if a.json:
         print(json.dumps({**res, "sent": sent, "blocked": blocked, "dropped": dropped, "failed": failed,
-                          "no_main_job": unnamed,
+                          "no_main_job": unnamed, "probes": probed,
                           "hidden": hidden_sent + hidden_blocked + hidden_dropped}, indent=2))
         return 0
     for msg in sent:
         print(f"would send to {msg['to']}:\n{msg['text']}\n")
+    for p in probed:
+        print(f"probe {p['name']}: {p['reading']}")
     for b in blocked:
         print(f"blocked {b['key']} ({b['what']}): {b['reason']}")
     for d in dropped:

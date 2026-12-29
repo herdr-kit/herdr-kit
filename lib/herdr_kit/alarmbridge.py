@@ -32,7 +32,7 @@ import urllib.parse
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config as config_mod, idlewatch, inbox, pools as pools_mod, repohygiene
+from . import config as config_mod, idlewatch, inbox, pools as pools_mod, probes, repohygiene
 from .compact import iso, log, log_path, root, ts_of
 from .repohygiene import GhError, _NAME, _REPO_NAME
 
@@ -931,11 +931,22 @@ def tick_background(cfg, now=None):
     return True
 
 
-def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, with_schedule=False):
+def _probe_due(cfg, state, now) -> bool:
+    """A rate limit of GitHub keeps the bridge off, and the interval since the last read of the probes has passed: they
+    are read all the same."""
+    until = state.get("backoff_until")
+    if not cfg.alarm_bridge["probes"] or not (isinstance(until, (int, float)) and now < until):
+        return False
+    times = [x for x in (state.get("last_run"), state.get("probe_run")) if isinstance(x, (int, float))]
+    return not times or now - max(times) >= cfg.alarm_bridge["every_minutes"] * 60
+
+
+def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=False, with_schedule=False, fetch=None):
     """One pass of the bridge. Returns {"sent": [{"to", "keys", "mode", "text"}], "blocked": [{"key", "reason", "what":
     "wake" or "escalation", "agent": the owner}], "dropped": [{"key", "reason": "org removed", "agent": the owner}],
     "failed": [str], "busy": bool,
-    "no_main_job": ["org/repo:file"] (`schedules.read`)}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
+    "no_main_job": ["org/repo:file"] (`schedules.read`),
+    "probes": [{"name", "agent", "reading"}] (`probes.apply`)}. It runs when `enabled` and `every_minutes` have passed since the last pass, under
     the exclusive lock of the state file (`busy` when another pass or an ack holds it: nothing is read or sent). The
     alarms of an organisation no longer configured end first (`_forget`). An organisation stays in its baseline
     (`_baseline`) until a pass reads it whole (`alarm_baseline` logged then). A pass reads the issues (with the timeline
@@ -949,32 +960,41 @@ def tick(cfg, now=None, run=None, send=None, agents=None, path=None, dry_run=Fal
     failing pass runs once per `every_minutes`, not per daemon tick. A pass first writes the state file (the interval):
     when that fails the pass reads and sends nothing (`alarm_state_write_failed`, one line per failing pass), and when a
     later write fails no further message goes out in that pass; this process keeps the interval and the newest state
-    meanwhile (`_LAST_RUN`, `_UNSAVED`), so a delivery is delayed, never repeated."""
-    out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False, "no_main_job": []}
+    meanwhile (`_LAST_RUN`, `_UNSAVED`), so a delivery is delayed, never repeated.
+
+    The probes (`probes.apply`, `fetch` reads a URL) come before anything of GitHub, their state is saved and their
+    messages sent there; while a GitHub rate limit keeps the bridge off, a pass reads only them (`probe_run`)."""
+    out = {"sent": [], "blocked": [], "dropped": [], "failed": [], "busy": False, "no_main_job": [], "probes": []}
     if not orgs_of(cfg) or not (cfg.alarm_bridge["enabled"] or dry_run):
         return out
     now = time.time() if now is None else now
     path = Path(path or state_path())
     if dry_run:
         try:
-            return _pass(cfg, load_state(path), now, run, send, agents, path, True, out, with_schedule)
+            return _pass(cfg, load_state(path), now, run, send, agents, path, True, out, with_schedule, fetch)
         except _RateLimited as err:
             out["failed"].append(f"backoff: {err}"[:300])
             return out
-    if _gated(cfg, load_state(path), now, path):
+    seen = load_state(path)
+    if _gated(cfg, seen, now, path) and not _probe_due(cfg, seen, now):
         return out
     with locked(path) as got:
         if not got:
             return {**out, "busy": True}
         state = current_state(path)             # read again under the lock: another pass may have just written it
         if _gated(cfg, state, now, path):
+            if _probe_due(cfg, state, now):
+                alarms = state.get("alarms") if isinstance(state.get("alarms"), dict) else {}
+                state["probe_run"] = now         # not `last_run`: the backoff counts from it
+                if _write(path, state, now):
+                    _probe_pass(cfg, state, alarms, now, send, agents, path, False, out, log, fetch)
             return out
         if not _write(path, {**state, "last_run": now}, now):       # the probe: with no file to record in, send nothing
             _write_failed(now)
             out["failed"].append("state: the state file could not be written")
             return out
         try:
-            return _pass(cfg, state, now, run, send, agents, path, False, out)
+            return _pass(cfg, state, now, run, send, agents, path, False, out, False, fetch)
         except _RateLimited as err:
             return _back_off(state, now, str(err), path, out)
         except BaseException:
@@ -1024,6 +1044,8 @@ def _respell(state, alarms, orgs) -> None:
         return f"{canon[org.lower()]}/{name}" if org.lower() in canon else repo
 
     def key_of(key):
+        if probes.is_probe(key):                 # a probe belongs to no organisation
+            return key
         kind, _, rest = str(key).partition(":")
         return f"{kind}:{repo_of(rest)}"
 
@@ -1034,7 +1056,7 @@ def _respell(state, alarms, orgs) -> None:
         return out
 
     for rec in alarms.values():
-        if isinstance(rec, dict):
+        if isinstance(rec, dict) and rec.get("kind") != "probe":
             if isinstance(rec.get("repo"), str):
                 rec["repo"] = repo_of(rec["repo"])
             if isinstance(rec.get("linked"), str):
@@ -1056,7 +1078,7 @@ def _forget(cfg, state, alarms, orgs, now, note, out) -> None:
     """The records of an organisation no longer in `orgs`: an open one ends (`alarm_dropped`, reason `org removed`, in
     `out["dropped"]`; no wake, no escalation, no message), an ended one is deleted without a line, and its repositories
     leave `state["repos"]` (its baseline is not carried over either: `_baseline` keeps only the orgs of `orgs`)."""
-    gone = [k for k in sorted(alarms) if _org(k) not in orgs]
+    gone = [k for k in sorted(alarms) if not probes.is_probe(k) and _org(k) not in orgs]
     for key in gone:
         rec = alarms.get(key)
         if rec is not None and _open(rec):
@@ -1221,7 +1243,7 @@ def _end(cfg, alarms, known, listed, whole, unread, now, note):
     before it can go stale), never for an org that was not listed in this pass or a run that could not be read."""
     for key in sorted(alarms):
         rec = alarms.get(key)
-        if rec is None or not _open(rec):
+        if rec is None or not _open(rec) or rec.get("kind") == "probe":
             continue
         repo = rec.get("repo") or ""
         org = repo.split("/", 1)[0]
@@ -1366,7 +1388,49 @@ def _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save, held=f
         deliver(to, reescalations[to], "reescalation")
 
 
-def _pass(cfg, state, now, run, send, agents, path, dry_run, out, with_schedule=False):
+def _noter(state, now, out, emit):
+    """`note(entry)`: a log line of this pass; a failure is also in the pass's result, and the same failure is logged
+    once an hour."""
+    logged = _logged_failures(state, now)
+
+    def note(entry):
+        if entry.get("action") == "alarm_bridge_failed":
+            out["failed"].append(f"{entry['step']}: {entry['error']}"[:300])
+            fingerprint = "|".join(str(entry.get(k) or "") for k in ("step", "org", "repo", "workflow", "key"))
+            fingerprint += "|" + str(entry["error"])[:80]
+            if fingerprint in logged:          # the same failure, logged within the hour: only the result says it
+                return
+            logged[fingerprint] = now
+        emit(entry)
+
+    return note
+
+
+def _probe_pass(cfg, state, alarms, now, send, agents, path, dry_run, out, emit, fetch, note=None, stamp=None) -> None:
+    """The probe source: read, saved and its messages sent on its own, so nothing of GitHub delays it. `stamp` goes
+    into each save and not into `state`, whose `last_run` the backoff counts from."""
+    if not (cfg.alarm_bridge["probes"] or state.get("probes") or any(probes.is_probe(k) for k in alarms)):
+        return
+    note = note or _noter(state, now, out, emit)
+    out["probes"] = probes.apply(cfg, state, alarms, now, fetch or probes.fetch, note)
+    state["alarms"] = alarms
+
+    def save():
+        if dry_run or _write(path, {**state, **(stamp or {})}, now):
+            return True
+        if not save.failed:
+            _write_failed(now)
+            out["failed"].append("state: the state file could not be written")
+        save.failed = True
+        return False
+    save.failed = False
+
+    if save():
+        _wake(cfg, alarms, now, send or mail, agents, dry_run, out, emit, note, save, take=probes.is_probe)
+        save()
+
+
+def _pass(cfg, state, now, run, send, agents, path, dry_run, out, with_schedule=False, fetch=None):
     st = cfg.alarm_bridge
     emit = (lambda entry: None) if dry_run else log
     raw = run or runner()
@@ -1390,21 +1454,12 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out, with_schedule=
             cache.append(repohygiene.project_origins(cfg))
         return cache[0]
 
-    logged = _logged_failures(state, now)
-
-    def note(entry):              # a log line of this pass; a failure is also in the pass's result
-        if entry.get("action") == "alarm_bridge_failed":
-            out["failed"].append(f"{entry['step']}: {entry['error']}"[:300])
-            fingerprint = "|".join(str(entry.get(k) or "") for k in ("step", "org", "repo", "workflow", "key"))
-            fingerprint += "|" + str(entry["error"])[:80]
-            if fingerprint in logged:          # the same failure, logged within the hour: only the result says it
-                return
-            logged[fingerprint] = now
-        emit(entry)
+    note = _noter(state, now, out, emit)
 
     def failed(step, err, **extra):
         note({"at": iso(now), "action": "alarm_bridge_failed", "step": step, "error": str(err)[:300], **extra})
 
+    _probe_pass(cfg, state, alarms, now, send, agents, path, dry_run, out, emit, fetch, note, {"last_run": now})
     _respell(state, alarms, orgs_of(cfg))
     _forget(cfg, state, alarms, orgs_of(cfg), now, note, out)
     base = _baseline(state, orgs_of(cfg))
@@ -1493,7 +1548,8 @@ def _pass(cfg, state, now, run, send, agents, path, dry_run, out, with_schedule=
     save.failed = False
 
     scheduled = _scheduled(alarms) if on else set()
-    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save, take=lambda k: k not in scheduled)
+    _wake(cfg, alarms, now, send, agents, dry_run, out, emit, note, save,
+          take=lambda k: k not in scheduled and not probes.is_probe(k))
     save()
     if on:
         _schedule_pass(cfg, state, alarms, run, listed, whole, unread, now, send, agents, dry_run, out, emit, note,
@@ -1651,7 +1707,8 @@ def report(cfg, days=7, now=None, log=None, who=None, path=None) -> dict:
     line or on the state's `stale_member`), `escalated`, `reescalated` (messages about an alarm still open after its
     reaction), `recurrences` (of the state records of those keys), `backlog`,
     `stale`, and the same per owner (`owners`, "(no owner)" for none). With `who`, only the lines of the pools it sees
-    count (`pools.visible` on the line's `pool`); `hidden` is the number of alarm keys left out."""
+    count (`pools.visible` on the line's `pool`); `hidden` is the number of alarm keys left out. `went_offline` counts
+    the `alarm_probe_offline` lines of the window, `offline` is {probe: since} of the probes offline now."""
     now = time.time() if now is None else now
     lines = _log_lines(log or log_path())
     alarms = _alarms(path)
@@ -1665,7 +1722,12 @@ def report(cfg, days=7, now=None, log=None, who=None, path=None) -> dict:
     owners = {}
     for i, e in window:
         owners.setdefault(e.get("agent") or "(no owner)", []).append((i, e))
+    offline = probes.offline(load_state(path or state_path()), cfg)
+    if who is not None:
+        offline, _ = pools_mod.visible(cfg, who, offline, lambda p: alarm_pools(cfg, {"owner": p["agent"]})[0])
     return {**_summary(window, alarms, stale_after), "days": days, "hidden": hidden,
+            "went_offline": sum(1 for _, e in window if e["action"] == "alarm_probe_offline"),
+            "offline": {p["name"]: p["since"] for p in offline},
             "owners": {o: _summary(owners[o], alarms, stale_after) for o in sorted(owners)}}
 
 

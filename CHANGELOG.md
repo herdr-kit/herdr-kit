@@ -8,8 +8,9 @@ SPDX-License-Identifier: MIT
 ## 0.74.0
 
 `hk lanes run` takes a lane in the order the waiters arrived, a soft compact can wait for the context to really grow,
-and the idle watchdog leaves an agent that waits for its own background task alone. An alarm that stays open after its reaction can go to `notify` again. Three new keys, `[lanes]
-heavy_patterns`, `[compact] first_turn_base` and `[alarm_bridge] reescalate_hours`, all off by default.
+and the idle watchdog leaves an agent that waits for its own background task alone. An alarm that stays open after its reaction can go to `notify` again, and a health URL can raise an
+alarm. Three new keys, `[lanes] heavy_patterns`, `[compact] first_turn_base` and `[alarm_bridge] reescalate_hours`, and
+the table `[[alarm_bridge.probe]]`, all off by default.
 
 - Each lane has a queue of its own under `lock_dir`; only the waiter at the front tries the lock. A priority label goes
   first, but not ahead of a waiter that has waited `priority_yield_max_min` minutes. A dead or stopped waiter does not
@@ -34,16 +35,23 @@ heavy_patterns`, `[compact] first_turn_base` and `[alarm_bridge] reescalate_hour
 - `reescalate_hours` (in `[alarm_bridge]`): an alarm still open that long after its reaction (a comment or `hk alarms
   ack`) goes to `notify` again, and then every `reescalate_hours`, one message per pass, with the recurrences since the
   reaction. Before, a reaction silenced an alarm for good, fixed or not.
-- Rollout: release. Nothing to set for the queue. Add `heavy_patterns`, `first_turn_base` or `reescalate_hours` once every copy of `hk`
-  that reads the config, the daemon's included, is 0.74.0.
-- Rollback: remove `heavy_patterns` from `[lanes]`, `first_turn_base` from `[compact]` and its rules and
-  `reescalate_hours` from `[alarm_bridge]`, then `hk compact install --release v0.73.0` (an install from
+- `[[alarm_bridge.probe]]`: each pass reads an https URL without credentials, and after `after` bad reads in a row
+  (not HTTP 200, not a JSON object, a field of `equals` or a pair of `same` that does not hold) wakes `agent` with the
+  alarm `probe:<name>`; as many good reads end it. When the URL cannot be reached, `reference_url` is read: no answer
+  from either means the machine is offline, which wakes nobody and shows in `hk alarms report`. A number field moving
+  further from what `equals` or `same` expect wakes again. The text of an answer goes into no message and no log. Probes are read also while a
+  GitHub rate limit keeps the rest of the bridge off.
+- Rollout: release. Nothing to set for the queue. Add `heavy_patterns`, `first_turn_base`, `reescalate_hours` or
+  `[[alarm_bridge.probe]]` once every copy of `hk` that reads the config, the daemon's included, is 0.74.0. Try a probe
+  with `hk alarms tick --dry-run`.
+- Rollback: remove `heavy_patterns` from `[lanes]`, `first_turn_base` from `[compact]` and its rules, and
+  `reescalate_hours` and every `[[alarm_bridge.probe]]` from `[alarm_bridge]`, then `hk compact install --release v0.73.0` (an install from
   archives: `hk compact install --release-file` with the 0.73.0 archive, and its `SHA256SUMS` and
   `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
   `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.73.0` (with `HERDR_KIT_DIR`,
   that folder). The command of an unpacked archive: run `sh <0.73.0 folder>/install.sh --in-place` from a terminal.
   0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key, `first_turn_base` as an unknown `[compact]` key and
-  `reescalate_hours` as an unknown `[alarm_bridge]` key: remove them first.
+  `reescalate_hours` and `probe` as unknown `[alarm_bridge]` keys: remove them first.
 
 ## 0.73.0
 

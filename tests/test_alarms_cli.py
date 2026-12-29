@@ -12,7 +12,7 @@ import pytest
 from test_alarmbridge_schedules import DAILY, SWorld, srun
 from test_alarmbridge_tick import World, issue
 
-from herdr_kit import alarmbridge as ab, cli, compact, config, idlewatch, inbox
+from herdr_kit import alarmbridge as ab, cli, compact, config, idlewatch, inbox, probes
 
 M = 60.0
 H = 3600.0
@@ -546,3 +546,36 @@ def test_tick_dry_run_reads_the_schedules_of_an_off_source_only_when_asked(home,
     assert code == 0 and w.schedule_calls() == [] and "no recognised main job" not in out
     code, out, _ = run(["alarms", "tick", "--dry-run", "--with-schedule"], capsys)
     assert code == 0 and w.schedule_calls() and "acme/widgets:nightly.yml" in out
+
+
+PROBE = ('[[alarm_bridge.probe]]\nname = "svc"\nurl = "https://svc.example/health"\n'
+         'reference_url = "https://ref.example/"\nagent = "agent-a"\n')
+
+
+def test_tick_dry_run_prints_what_each_probe_reads(home, write_config, capsys, fake_pass, monkeypatch):
+    write_config(PROJ.format(home=home, enabled="false", orgs='["acme"]') + PROBE)
+    monkeypatch.setattr(probes, "fetch", lambda url: (503, b""))
+    code, out, err = run(["alarms", "tick", "--dry-run"], capsys)
+    assert code == 0 and err == "" and "probe svc: HTTP 503" in out
+    code, out, _ = run(["alarms", "tick", "--dry-run", "--json"], capsys)
+    assert json.loads(out)["probes"] == [{"name": "svc", "agent": "agent-a", "reading": "HTTP 503"}]
+
+
+def test_report_shows_the_time_offline(home, write_config, capsys):
+    write_config(PROJ.format(home=home, enabled="false", orgs='["acme"]') + PROBE)
+    now = time.time()
+    line = {"key": "probe:svc", "agent": "agent-a", "pool": "default"}
+    for age, action in ((3 * H, "alarm_probe_offline"), (2 * H, "alarm_probe_online"), (H, "alarm_probe_offline")):
+        compact.log({"at": compact.iso(now - age), "action": action, **line})
+    ab.save_state(ab.state_path(), {"alarms": {}, "probes": {"svc": {"offline": now - H}}})
+    code, out, _ = run(["alarms", "report"], capsys)
+    assert code == 0 and f"machine offline: 2 time(s), now since {compact.iso(now - H)} (probe svc)" in out
+    code, out, _ = run(["alarms", "report", "--json"], capsys)
+    doc = json.loads(out)
+    assert doc["went_offline"] == 2 and list(doc["offline"]) == ["svc"]
+
+
+def test_report_says_nothing_of_offline_when_there_was_none(home, write_config, capsys):
+    setup(write_config, home)
+    code, out, _ = run(["alarms", "report"], capsys)
+    assert code == 0 and "offline" not in out

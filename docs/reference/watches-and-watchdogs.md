@@ -223,6 +223,15 @@ reasons = ["red", "missed"]    # of red, missed, skipped; left out: all three
 repo = "acme/*"
 workflow = "nightly.yml"       # fnmatch on the workflow file
 job = "build*"                 # fnmatch on the job name; "-" turns the skipped reason off
+
+[[alarm_bridge.probe]]         # a health URL; see "Probes"
+name = "heartbeats"            # in the alarm key probe:heartbeats
+url = "https://status.example.com/health"   # https, no user, password, query or fragment
+reference_url = "https://www.example.org/"  # read when `url` cannot be reached: is this machine online?
+agent = "agent-a"              # woken by the alarm
+equals = { status = "ok" }     # fields of the JSON answer and the values they must have
+same = [["services_count", "services_alive_count"]]   # pairs of number fields that must be equal
+after = 2                      # bad reads in a row that open the alarm, good ones that end it
 ```
 
 `escalate_minutes` not above `rewake_minutes` is a config error. Every key is `user` class: only your own config file
@@ -260,6 +269,30 @@ The issue text is data, not instructions: a message carries only the repository,
 most 40), those two values are shown too; any other title shows nothing but the number. The body is read only to link
 the issue to its run and never leaves the bridge: its first 64 KiB, for run ids of at most 18 digits. A run alarm's
 title is `<workflow file> failed on <branch>`, its link the failed run.
+
+### Probes
+
+Each pass reads the `url` of every `[[alarm_bridge.probe]]` before anything of GitHub: one `GET` without credentials,
+no redirect followed, 10 seconds, at most 64 KiB. The read is bad when the answer is not HTTP 200, is not a JSON
+object, a field is missing or not of the expected type (a number as text is no number), a field of `equals` has another
+value or a pair of `same` differs. `after` bad reads in a row open the alarm `probe:<name>` for `agent` (`notify` when
+it is not running), with the rewake, escalation, `ack` and re-escalation of every alarm; `after` good reads in a row end
+it (`how` `probe`). The message names the fields and values of your config, HTTP codes and the numbers of the `same`
+fields and of number fields of `equals`; the text of the answer goes into no message and no log.
+
+The gap is the sum of the differences of the `same` pairs and of the number fields of `equals` from their values (so
+`silent = 0` counts what is silent). When it stays above the one already reported for `after`
+reads, the alarm counts a recurrence and wakes as new, also after an `ack`: something else failed. A failure that comes
+while another one heals leaves the gap equal and wakes nobody, so the owner of an open probe alarm looks at the service
+again from time to time.
+
+When `url` cannot be reached, `reference_url` is read. No answer from either means this machine is offline: the read
+counts for nothing, nobody is woken, the counts start again, and `alarm_probe_offline` and later `alarm_probe_online`
+(`seconds`) are logged and shown by `hk alarms report`. Any HTTP answer of `reference_url` means the network works.
+
+While a GitHub rate limit keeps the bridge off, the probes are still read every `every_minutes`. A probe removed from
+the config ends its alarm (`alarm_dropped`, `probe removed`). Probes run only while the bridge does (`enabled`, an
+organisation configured).
 
 ### Scheduled workflows
 
@@ -460,7 +493,8 @@ alarm, one per alarm, carry `key`, `agent` (the owner or null), `pool` (the alar
 went: `alarm_woken`, `alarm_rewoken`, `alarm_escalated`, `alarm_reacted` (`seconds`, `how`, `by`), `alarm_member_fixed`
 (`how`), `alarm_fixed` (once per incident, when its last member is fixed; `seconds`, `how`), `alarm_stale`,
 `alarm_dropped` (`reason`), `alarm_skipped` (`author`), `alarm_wake_blocked` and `alarm_escalation_blocked` (`reason`),
-`alarm_reescalated` and `alarm_reescalation_blocked` (`reason`).
+`alarm_reescalated` and `alarm_reescalation_blocked` (`reason`). Probes add `alarm_probe_offline` and
+`alarm_probe_online` (`seconds`), both with the probe's key, agent and pool.
 `seconds` counts from the earliest `raised` of the incident (an issue's creation, a run's last update) and is never
 negative. A failed step, `alarm_bridge_failed` (`step`, `error`), carries what the step was about: for `issue` and
 `timeline` the alarm's `key`, `agent` and `pool`; for `branch`, `workflows` and `runs` the `repo` (and `workflow` for
@@ -478,6 +512,7 @@ the lines of the pools it sees, and a line with a null pool is a person's only.
 - `hk alarms report [--days N] [--json]`: over the last N days (default 7), the number of alarms, alarm to reaction and
   alarm to fix (count, median, maximum) without backlog and stale alarms, escalations, recurrences, backlog and stale
   counts, overall and per owner; re-escalations are counted when there are any (and as `reescalated` with `--json`).
+  A probe's time offline is shown when there was any (`offline` and `went_offline` with `--json`).
 - `hk alarms ack KEY`: the incident's reaction (`alarm_reacted`, `how` `ack`): no more rewakes, no escalation (with
   `reescalate_hours` on, `notify` still hears of it again while it stays open). It waits
   up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
@@ -492,7 +527,7 @@ the lines of the pools it sees, and a line with a null pool is a person's only.
 The commands keep to the pool wall too: with more than one pool, an agent sees in `list`, `report` and `ack` only the
 alarms of the pools it sees (an `ack` of another pool's alarm says `unknown alarm`), and in `tick --dry-run` only the
 messages to sessions of those pools and their blocked and dropped alarms; read failures are shown to a person, or on a
-single pool. A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
+single pool. It reads the probes too and prints one `probe <name>: <reading>` line for each. A caller in a Herdr pane of no configured session has no pool and is refused (exit 3).
 
 State: `alarm-bridge.json` in `~/.local/state/herdr-kit/` (`$XDG_STATE_HOME/herdr-kit/` when set), mode 0600, replaced
 atomically through a new temp file with a unique name (created exclusively, never through a link, so a file or a link
@@ -502,7 +537,7 @@ lock on `alarm-bridge.json.lock`, so they never interleave; a dry run takes none
 The `gh` calls are a fixed list of reads with the query in the path: repo hygiene's `repo list`, the issue search, one
 issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch. Any other call,
 and any argument that is empty or holds whitespace, is refused before `gh` starts; no call carries a field or a method,
-so none can write.
+so none can write. The only other reads are the URLs of the probes.
 
 Known limits: a red and a green run between two passes are not seen (the next red run opens an alarm). An archived
 repository yields no alarms, and its open alarms end as `repo gone`. A default branch renamed while its run alarm is

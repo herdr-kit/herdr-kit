@@ -19,6 +19,7 @@ import re
 import shlex
 import stat
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1459,6 +1460,9 @@ def load_repo_hygiene(raw, errors):
 
 
 ALARM_BRIDGE_OWNER_KEYS = {"repo", "workflow", "agent"}
+ALARM_BRIDGE_PROBE_KEYS = {"name", "url", "reference_url", "agent", "equals", "same", "after"}
+ALARM_BRIDGE_PROBE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+ALARM_BRIDGE_FIELD_RE = re.compile(r"[A-Za-z0-9_.-]{1,60}")
 ALARM_BRIDGE_LABEL_RE = re.compile(r"[A-Za-z0-9._:-]{1,50}")
 ALARM_BRIDGE_LOGIN_RE = re.compile(r"[A-Za-z0-9-]+(\[bot\])?")      # a GitHub login, or an app's "<name>[bot]"
 
@@ -1515,7 +1519,7 @@ def alarm_bridge_defaults():
             "ignore_actors": ["github-actions[bot]"], "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60,
             "escalate_minutes": 120, "max_age_days": 14, "backlog_hours": 24, "reescalate_hours": 0, "notify": "hq",
             "skip_repos": [],
-            "owners": [], "schedule": alarm_bridge_schedule_defaults()}
+            "owners": [], "probes": [], "schedule": alarm_bridge_schedule_defaults()}
 
 
 def alarm_bridge_schedule_defaults():
@@ -1587,6 +1591,68 @@ def load_alarm_bridge_schedule(st, errors):
     return out
 
 
+def _probe_url(v) -> bool:
+    """An https URL that names a host and carries no user, password, query or fragment: it is shown in messages, so it
+    must hold no credential."""
+    if not isinstance(v, str) or any(c.isspace() or ord(c) < 32 for c in v):
+        return False
+    try:
+        u = urllib.parse.urlsplit(v)
+        u.port                                  # noqa: B018 - raises on a port that is no number
+    except ValueError:
+        return False
+    return u.scheme == "https" and bool(u.hostname) and "@" not in u.netloc and "?" not in v and "#" not in v
+
+
+def load_alarm_bridge_probes(items, errors):
+    """[[alarm_bridge.probe]]: each pass the bridge reads `url` (no credentials) and after `after` bad reads in a row
+    (default 2) opens an alarm for `agent`. A read is bad unless it is HTTP 200 with a JSON object in which every field
+    of `equals` has that value and the two number fields of every pair in `same` are equal. `reference_url` is read when
+    `url` cannot be reached, to tell a machine that is offline from a service that is down."""
+    from . import inbox          # inbox imports config
+    if not isinstance(items, list):
+        errors.append("alarm_bridge.probe: use [[alarm_bridge.probe]] entries")
+        return []
+    out, names = [], set()
+    for i, p in enumerate(items):
+        where = f"alarm_bridge.probe[{i}]"
+        if not isinstance(p, dict):
+            errors.append(f"{where}: use a table")
+            continue
+        before = len(errors)
+        extra = set(p) - ALARM_BRIDGE_PROBE_KEYS
+        if extra:
+            errors.append(f"{where}: unknown key(s) {', '.join(sorted(map(str, extra)))}")
+        name = p.get("name")
+        if not isinstance(name, str) or not ALARM_BRIDGE_PROBE_NAME_RE.fullmatch(name):
+            errors.append(f"{where}.name: use 1 to 40 characters of a-z, 0-9 and \"-\", not starting with \"-\"")
+        elif name in names:
+            errors.append(f"{where}.name: \"{name}\" is already used")
+        else:
+            names.add(name)
+        for key in ("url", "reference_url"):
+            if not _probe_url(p.get(key)):
+                errors.append(f"{where}.{key}: use an https URL without user, password, query or fragment")
+        agent = p.get("agent")
+        if not isinstance(agent, str) or not inbox.AGENT_RE.fullmatch(agent):
+            errors.append(f"{where}.agent: use an agent name (no session or profile)")
+        equals = p.get("equals", {})
+        if not isinstance(equals, dict) or not all(ALARM_BRIDGE_FIELD_RE.fullmatch(k) and isinstance(v, (str, int, bool))
+                                                    for k, v in equals.items()):
+            errors.append(f"{where}.equals: use a table of field = string, whole number or boolean")
+        same = p.get("same", [])
+        if not isinstance(same, list) or not all(isinstance(pair, list) and len(pair) == 2 and all(
+                isinstance(f, str) and ALARM_BRIDGE_FIELD_RE.fullmatch(f) for f in pair) for pair in same):
+            errors.append(f"{where}.same: use a list of pairs of field names")
+        after = p.get("after", 2)
+        if not isinstance(after, int) or isinstance(after, bool) or after < 1:
+            errors.append(f"{where}.after: use a whole number, 1 or more")
+        if len(errors) == before:
+            out.append({"name": name, "url": p["url"], "reference_url": p["reference_url"], "agent": agent,
+                        "equals": dict(equals), "same": [list(pair) for pair in same], "after": after})
+    return out
+
+
 def load_alarm_bridge(raw, errors):
     """[alarm_bridge]: every `every_minutes` the daemon reads the open issues labelled `label` and opened by one of
     `authors`, and the failed runs of `workflows` (fnmatch patterns), in the repositories of `orgs`
@@ -1597,14 +1663,14 @@ def load_alarm_bridge(raw, errors):
     `max_age_days` ends as stale;
     alarms older than `backlog_hours` when the bridge starts are backlog. `skip_repos` are fnmatch patterns on
     "org/repo". Each `[[alarm_bridge.owner]]` has `repo` (fnmatch on "org/repo"), an optional `workflow` (fnmatch on the
-    workflow) and `agent`; the first match wins."""
+    workflow) and `agent`; the first match wins. `[[alarm_bridge.probe]]`: `load_alarm_bridge_probes`."""
     from . import inbox          # inbox imports config
     out = alarm_bridge_defaults()
     st = raw.get("alarm_bridge", {})
     if not isinstance(st, dict):
         errors.append("[alarm_bridge]: use a table")
         return out
-    unknown = set(st) - (set(out) - {"owners"}) - {"owner"}
+    unknown = set(st) - (set(out) - {"owners", "probes"}) - {"owner", "probe"}
     if "schedule" in st:
         out["schedule"] = load_alarm_bridge_schedule(st["schedule"], errors)
     if unknown:
@@ -1662,6 +1728,7 @@ def load_alarm_bridge(raw, errors):
                 out[key] = [o.strip() for o in v]          # validated stripped, so stored stripped: " x" would never match
             else:
                 errors.append(f"alarm_bridge.{key}: use a list of {what}")
+    out["probes"] = load_alarm_bridge_probes(st.get("probe", []), errors)
     items = st.get("owner", [])
     if not isinstance(items, list):
         errors.append("alarm_bridge.owner: use [[alarm_bridge.owner]] entries")

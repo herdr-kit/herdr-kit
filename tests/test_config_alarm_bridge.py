@@ -61,7 +61,7 @@ def test_defaults_are_off(home, write_config):
                   "authors": ["github-actions[bot]"], "ignore_actors": ["github-actions[bot]"],
                   "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60, "escalate_minutes": 120,
                   "max_age_days": 14, "backlog_hours": 24, "reescalate_hours": 0, "notify": "hq", "skip_repos": [], "owners": [],
-                  "schedule": SCHEDULE_DEFAULTS}
+                  "probes": [], "schedule": SCHEDULE_DEFAULTS}
 
 
 def test_defaults_are_fresh_lists():
@@ -150,7 +150,8 @@ def test_every_key_has_a_trust_level():
             "enabled", "every_minutes", "orgs", "label", "authors", "ignore_actors", "workflows", "rewake_minutes",
             "escalate_minutes", "max_age_days", "backlog_hours", "reescalate_hours", "notify", "skip_repos", "owner",
             "owner.repo",
-            "owner.workflow", "owner.agent"))):
+            "owner.workflow", "owner.agent", "probe", "probe.name", "probe.url", "probe.reference_url", "probe.agent",
+            "probe.equals", "probe.same", "probe.after"))):
         assert f"| `{key}` | user | never |" in table, key
 
 
@@ -214,3 +215,46 @@ JOB = "[[alarm_bridge.schedule.job]]\n"
 ])
 def test_schedule_errors(home, write_config, extra, text):
     assert text in load_error(write_config, home, extra)
+
+
+# --- [[alarm_bridge.probe]] -------------------------------------------------------------------------------------------
+
+PROBE = ('[alarm_bridge]\n[[alarm_bridge.probe]]\nname = "svc"\nurl = "https://svc.example/health"\n'
+         'reference_url = "https://ref.example/"\nagent = "agent-a"\n')
+
+
+def test_probe_loads_with_defaults(home, write_config):
+    assert load(write_config, home, PROBE).alarm_bridge["probes"] == [
+        {"name": "svc", "url": "https://svc.example/health", "reference_url": "https://ref.example/", "agent": "agent-a",
+         "equals": {}, "same": [], "after": 2}]
+
+
+def test_probe_loads_its_rules(home, write_config):
+    probe = load(write_config, home, PROBE + 'equals = { status = "ok", up = true }\n'
+                                             'same = [["count", "alive"]]\nafter = 3\n').alarm_bridge["probes"][0]
+    assert probe["equals"] == {"status": "ok", "up": True}
+    assert probe["same"] == [["count", "alive"]]
+    assert probe["after"] == 3
+
+
+@pytest.mark.parametrize("old, new, message", [
+    ('name = "svc"\n', '', "alarm_bridge.probe[0].name"),
+    ('name = "svc"\n', 'name = "a b"\n', "alarm_bridge.probe[0].name"),
+    ('url = "https://svc.example/health"\n', 'url = "http://svc.example/health"\n', "alarm_bridge.probe[0].url"),
+    ('url = "https://svc.example/health"\n', 'url = "https://name:word@localhost/health"\n', "alarm_bridge.probe[0].url"),
+    ('url = "https://svc.example/health"\n', 'url = "https://svc.example/health?k=1"\n', "alarm_bridge.probe[0].url"),
+    ('url = "https://svc.example/health"\n', '', "alarm_bridge.probe[0].url"),
+    ('reference_url = "https://ref.example/"\n', '', "alarm_bridge.probe[0].reference_url"),
+    ('agent = "agent-a"\n', 'agent = "a b"\n', "alarm_bridge.probe[0].agent"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nafter = 0\n', "alarm_bridge.probe[0].after"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nequals = { status = 1.5 }\n', "alarm_bridge.probe[0].equals"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nsame = [["count"]]\n', "alarm_bridge.probe[0].same"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nfoo = 1\n', "alarm_bridge.probe[0]: unknown key(s) foo"),
+])
+def test_probe_errors(home, write_config, old, new, message):
+    assert message in load_error(write_config, home, PROBE.replace(old, new))
+
+
+def test_probe_names_are_unique(home, write_config):
+    twice = PROBE + PROBE.replace("[alarm_bridge]\n", "")
+    assert "alarm_bridge.probe[1].name: \"svc\" is already used" in load_error(write_config, home, twice)
