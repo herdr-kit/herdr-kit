@@ -133,7 +133,8 @@ six non-blank lines as `screen`. Secrets are redacted before the
 write: values of assignments whose name holds TOKEN, SECRET, PASSWORD, API_KEY, PRIVATE_KEY or CREDENTIAL, known
 token shapes (GitHub, OpenAI-style `sk-`, Slack, AWS access keys, 1Password service accounts, JWTs, age and PEM
 private keys), `Bearer` tokens, the values of `--token`/`--password`/`--secret`/`--api-key` and of `-p` in
-MySQL commands, `key: value` and JSON pairs with such a key, URL credentials, `Basic` auth, and long opaque strings
+MySQL commands, `key: value` and JSON pairs with such a key, URL credentials, secrets carried in a URL path (a random
+`/private_<token>` path, Slack, Discord and Telegram webhook or bot URLs), `Basic` auth, and long opaque strings
 become `[REDACTED:sha256:<8 hex>]`. The file has mode 0600; records older than
 `retention_days` are dropped on the next write. The `report_to` agent gets one line, marked as information, with the
 first 80 characters of the redacted command (a question: its options; `unknown`: the end of the screen) in

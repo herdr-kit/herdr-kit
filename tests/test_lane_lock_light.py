@@ -97,7 +97,6 @@ def test_lanes_name_their_paths(lock_dir):
 # --- `run --lane light` ------------------------------------------------------------------------------------------------
 
 import io  # noqa: E402
-import threading  # noqa: E402
 import time  # noqa: E402
 
 PY = sys.executable
@@ -148,11 +147,21 @@ def test_light_runs_while_heavy_is_held_and_reverse(lock_dir):
 
 def test_light_third_waits_for_a_slot(lock_dir):
     slots = hold_slots(lock_dir, 1)
-    threading.Timer(0.5, lambda: stop(slots)).start()
-    t0 = time.time()
-    rc, err = run_light(lock_dir, [PY, "-c", "pass"], light_slots=1, report_s=0.1)
-    assert rc == 0 and time.time() - t0 >= 0.4
-    assert "QUEUED" in err and "light slot" in err and "ACQUIRED light slot 0" in err
+    err = io.StringIO()
+
+    def sleep(seconds):     # the slot is freed once the waiter has said it queued, however slow the machine is
+        if "QUEUED" in err.getvalue():
+            stop(slots)
+        time.sleep(seconds)
+
+    try:
+        rc = ll.run([PY, "-c", "pass"], lock_dir=str(lock_dir), label="t", err=err, lane="light", light_slots=1,
+                    poll_s=0.05, sleep=sleep, timeout_min=1.0)
+    finally:
+        stop(slots)
+    out = err.getvalue()
+    assert rc == 0, out
+    assert "QUEUED" in out and "light slot" in out and "ACQUIRED light slot 0" in out
 
 
 def test_two_light_slots_run_two_at_once(lock_dir, tmp_path):

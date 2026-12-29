@@ -28,6 +28,8 @@ and the idle watchdog leaves an agent that waits for its own background task alo
 - The idle watchdog counts a background shell, Monitor or subagent of the agent as work for up to 2 hours from its
   start: no wake while the agent waits for it, and the idle time counts from the moment it ends. Before, an agent
   that waited for its own shell looked idle and could raise the ALARM.
+- The dialog record redacts a secret carried in a URL path: a `/private_<token>` path and Slack, Discord and Telegram
+  webhook or bot URLs.
 - Rollout: release. Nothing to set for the queue. Add `heavy_patterns` or `first_turn_base` once every copy of `hk`
   that reads the config, the daemon's included, is 0.74.0.
 - Rollback: remove `heavy_patterns` from `[lanes]` and `first_turn_base` from `[compact]` and its rules, then `hk compact install --release v0.73.0` (an install from

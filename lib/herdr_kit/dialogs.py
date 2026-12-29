@@ -59,6 +59,14 @@ BEFORE = [re.compile(p, re.I) for p in (
     r"(://[^/\s:@]+:)([^@\s/]+)(?=@)",
     r"(\bbasic\s+)([A-Za-z0-9+/=]{8,})",
 )]
+# Capability URLs, where the path itself is the secret. A random `/private_<token>` mixes upper and lower case, which
+# a file or API name after `private_` rarely does, so no re.I here. Known limit: a token without both cases passes.
+PATHS = [re.compile(p) for p in (
+    r"((?:/|%2[Ff])private_)((?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{16,})",
+    r"(hooks\.slack\.com/services/)([A-Z0-9]+/[A-Z0-9]+/[A-Za-z0-9]{16,})",
+    r"(/api/webhooks/\d{16,20}/)([A-Za-z0-9_-]{40,})",
+    r"(api\.telegram\.org/(?:file/)?bot)(\d{6,12}:[A-Za-z0-9_-]{30,})",
+)]
 OPAQUE = re.compile(r"(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_=-]{40,}(?![A-Za-z0-9+_=-])")
 
 
@@ -68,7 +76,7 @@ def fingerprint(secret):
 
 def redact(text):
     text = ASSIGN.sub(lambda m: f"{m.group(1)}={fingerprint(m.group(2))}", text)
-    for rx in BEFORE:
+    for rx in BEFORE + PATHS:
         text = rx.sub(lambda m: m.group(1) + fingerprint(m.group(2)), text)
     for rx in SHAPES:
         text = rx.sub(lambda m: fingerprint(m.group(0)), text)
