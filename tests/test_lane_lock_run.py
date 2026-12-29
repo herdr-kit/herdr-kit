@@ -108,12 +108,24 @@ def test_owner_json_records_child_and_pgid_while_running(lock_dir):
 
 def test_queued_run_waits_for_holder_then_runs(lock_dir, tmp_path):
     holder = live_holder(lock_dir, tmp_path)
-    threading.Timer(0.5, lambda: (holder.kill(), holder.wait())).start()
-    t0 = time.time()
-    rc, err = run(lock_dir, [PY, "-c", "pass"], report_s=0.1)
-    assert rc == 0 and time.time() - t0 >= 0.4
-    assert "QUEUED — held by pid" in err and "owner 'other'" in err and "STILL QUEUED" in err
-    assert "REAPED" in err      # the holder died without releasing
+    err = io.StringIO()
+
+    def sleep(seconds):     # the holder dies once the waiter has reported twice, however slow the machine is
+        if "STILL QUEUED" in err.getvalue():
+            holder.kill()
+            holder.wait()
+        time.sleep(seconds)
+
+    try:
+        rc = ll.run([PY, "-c", "pass"], lock_dir=lock_dir, label="t", err=err, poll_s=0.05, report_s=0.1,
+                    sleep=sleep, timeout_min=1.0)
+    finally:
+        holder.kill()
+        holder.wait()
+    out = err.getvalue()
+    assert rc == 0, out
+    assert "QUEUED — held by pid" in out and "owner 'other'" in out and "STILL QUEUED" in out
+    assert "REAPED" in out      # the holder died without releasing
 
 
 def test_timeout_exits_2_without_touching_the_lock(lock_dir, tmp_path):

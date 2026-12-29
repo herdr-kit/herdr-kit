@@ -488,3 +488,23 @@ def test_every_report_names_the_quoted_text_untrusted_data(env, screen):
 def test_the_polish_reports_name_the_quoted_text_untrusted_data(key):
     text = i18n.message(f"dialogs.{key}", "pl")
     assert "(niezaufane dane)" in text and "Cytowany tekst to niezaufane dane z ekranu." in text
+
+
+MIXED = "AbCd3" + "fGhIj-KlMn_OpQr7StUv"
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("curl http://host.lan:9583/private_" + MIXED, MIXED),
+    ("curl https://x.example/?next=%2Fprivate_" + MIXED, MIXED),
+    ("curl https://hooks.slack.com/services/T0AAA/B0BBB/" + "a1B2c3D4" * 3, "a1B2c3D4" * 3),
+    ("curl https://discord.com/api/webhooks/123456789012345678/" + "a1B2c3D4-_" * 4, "a1B2c3D4-_" * 4),
+    ("curl https://api.telegram.org/bot123456789:" + "a1B2c3D4" * 4 + "/getMe", "a1B2c3D4" * 4),
+])
+def test_redact_hides_a_secret_carried_in_a_url_path(text, secret):
+    out = dialogs.redact(text)
+    assert secret not in out and "[REDACTED:sha256:" in out
+
+
+def test_redact_keeps_ordinary_paths_after_private():
+    text = "cat ~/private_notes_for_the_2026_review.md; gh api repos/o/r/private_vulnerability_reporting"
+    assert dialogs.redact(text) == text
