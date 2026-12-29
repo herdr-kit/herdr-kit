@@ -623,7 +623,7 @@ agent that runs it. It works on macOS and Linux and does not depend on `[lanes] 
 lock still serialises its users and nothing is reprioritised.
 
 ```sh
-hk lanes run [--lane heavy|light] [--owner LABEL] [--timeout-min N] -- COMMAND…   # queue for the lane, run COMMAND while holding it
+hk lanes run [--lane heavy|light] [--owner LABEL] [--timeout-min N] [--min-free-mb N] -- COMMAND…   # queue, run while holding
 hk lanes status                                              # the governor's table, then the holder; last line `exclusive: HELD|free; light: n/N`
 hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own holder (the process group of its command) and free the lane
 ```
@@ -638,6 +638,7 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
 # light_slots = 2                                # slots of the light lane
 # light_held_env = ["MY_LIGHT_HELD"]             # extra variables that mean "already inside a light slot"
 # heavy_patterns = ["\\bgradlew?\\b"]            # a light run whose command line matches takes the heavy lane
+# gates = ["headroom", "pressure"]               # what a heavy run passes before it takes the lane (default none)
 ```
 
 - **The lock** is the directory `<lock_dir>/heavy-lane.lock`, made with `mkdir` (atomic on every POSIX filesystem). The
@@ -671,8 +672,9 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
   (an agent was stopped and its worktree removed, the command kept running): its process group is killed. Only a
   missing directory counts, not one that cannot be read. A lock directory without `owner.json` is reclaimed after
   30 s. Reclaiming takes a mutex of its own (`<lock_dir>/heavy-lane.reclaim`) and judges the holder again under it.
-- **Exit status** is the command's; 2 when the lane did not run (timeout, `lock_dir` not writable), so a command that
-  itself exits 2 cannot be told apart from that; 127 when the command did not start; 128+N when it was killed by
+- **Exit status** is the command's; 2 when the lane did not run (timeout, `lock_dir` not writable, the pressure gate),
+  4 when the headroom gate refused and a command gate's own status when it did, so a command that itself exits with one
+  of these cannot be told apart from that; 127 when the command did not start; 128+N when it was killed by
   signal N; 130 when the wrapper itself got SIGINT, SIGTERM or SIGHUP. A signal while queued leaves the lock alone;
   while holding it is forwarded to the command's group (SIGKILL after 10 s), the lane is released and the exit status
   is 130.
@@ -716,3 +718,51 @@ To roll back: stop using `hk lanes run`. The four keys of the priority queue and
 unknown `[lanes]` key as a config error: set them only once every copy of `hk` that reads the config is 0.68.0, and
 remove them before going back to an earlier release. The same holds for `heavy_patterns`, unknown before 0.74.0. A
 release before 0.74.0 writes no ticket and ignores the queue directories, so both kinds can share a `lock_dir`.
+
+### Lane gates
+
+A gate answers one question before a heavy run takes the lane: does the machine have room for it? `[lanes] gates` is
+a list, judged in its order; it is empty by default. Gates apply to `--lane heavy` runs that would queue: a light run
+and a run inside a lane skip them.
+
+```toml
+[lanes]
+gates = ["headroom", "pressure", { command = ["/path/to/check", "--quiet"] }]
+
+[lanes.headroom]
+# swap_pct = 90          # blocks when more than this share of swap is used …
+# free_pct = 20          # … and less than this share of memory is free
+# on_block = "refuse"    # or "wait"
+# override_env = []      # variables that override this gate, besides HK_LANE_OVERRIDE
+# reason_env = []        # variables that carry the reason of an override
+
+[lanes.pressure]
+# free_pct = 10          # blocks below this share of free memory
+# disk_pct = 3           # blocks when the free space of the volume is below the largest of: this share of it,
+# disk_min_gib = 16      # this many GiB, and twice the swap total
+# volume = ""            # a path on that volume (empty: the home directory)
+# on_block = "refuse"    # or "wait"
+# override_env = []
+# reason_env = []
+```
+
+- **The defaults come from two incidents on one machine.** Check the verdicts in `hk lanes status`, which shows both
+  built-in gates whether or not they are listed, before turning them on or changing a number.
+- **A measurement that fails never blocks:** the gate prints `UNMEASURED` and the run goes on. Free memory is
+  `memory_pressure -Q` on macOS and `MemAvailable` on Linux.
+- **`--min-free-mb N`** is one run's declared need; the pressure gate refuses when less is available, also when the
+  gate is set to wait.
+- **`on_block = "refuse"`** judges before queueing and exits. **`on_block = "wait"`** judges at the front of the queue:
+  the run keeps its place, says why it waits and takes the lane when the gate passes, within its `--timeout-min`. While
+  the lane is free and its front run waits for memory, light runs take no new slot, for at most
+  `priority_yield_max_min` minutes (`<lock_dir>/heavy-lane.blocked.json`; ignored when its waiter is gone or the file
+  was left untouched for 120 s). A blocked run still reaps a holder that is gone or orphaned.
+- **A command gate** runs with `HK_LANE_OWNER` and `HK_LANE_CMD`; status 0 goes on, any other refuses with it and its
+  output is shown. It is always judged before queueing. One that cannot start, or runs over 60 s, is unmeasured.
+- **Overrides** work per gate: a variable named in `override_env`, or `HK_LANE_OVERRIDE` for every built-in gate, set
+  to `1` or to a reason (`0`, `false`, `no` and empty do not count). The pressure gate needs a reason. The override is
+  written to the audit log first; when that fails, the lane does not start. The reason is stored there as typed:
+  put no secrets and no personal data in it. A command gate has no override: only removing it from
+  `[lanes] gates` in the config turns it off.
+- **Rolling back:** remove the gate keys from the config first; an older release rejects `[lanes]` keys it does not
+  know.

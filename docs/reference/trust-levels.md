@@ -279,6 +279,12 @@ table:
 | `lanes` | user | never | which processes this machine's daemon moves to background is your choice |
 | `lanes.dry_run` | user | never | log what the lane governor would do, change nothing |
 | `lanes.enabled` | user | never | the daemon backgrounds heavy lanes while a heavy-lane lock is held |
+| `lanes.gates` | user | never | gates a heavy run passes before it takes the lane: built-in names and a project's own commands |
+| `lanes.headroom.free_pct` | user | never | the headroom gate blocks below this share of free memory, when swap is full too |
+| `lanes.headroom.on_block` | user | never | a blocked run is refused, or waits at the front of the queue |
+| `lanes.headroom.override_env` | user | never | environment variable names that override the headroom gate |
+| `lanes.headroom.reason_env` | user | never | environment variable names that carry the reason of an override |
+| `lanes.headroom.swap_pct` | user | never | the headroom gate blocks above this share of swap used, when free memory is low too |
 | `lanes.heavy_patterns` | user | never | commands that take the heavy lane even when a light slot was asked for |
 | `lanes.held_env` | user | never | environment variable names that mark a command as already running inside the heavy lane |
 | `lanes.light_held_env` | user | never | environment variable names that mark a command as already running inside a light slot |
@@ -286,6 +292,13 @@ table:
 | `lanes.lock_dir` | user | never | the directory of the heavy-lane lock and its audit log |
 | `lanes.owner_env` | user | never | environment variable names that carry the label of a lane's owner |
 | `lanes.patterns` | user | never | regular expressions naming heavy-lane commands |
+| `lanes.pressure.disk_min_gib` | user | never | the pressure gate blocks below this many GiB free |
+| `lanes.pressure.disk_pct` | user | never | the pressure gate blocks below this share of the volume free |
+| `lanes.pressure.free_pct` | user | never | the pressure gate blocks below this share of free memory |
+| `lanes.pressure.on_block` | user | never | a blocked run is refused, or waits at the front of the queue |
+| `lanes.pressure.override_env` | user | never | environment variable names that override the pressure gate |
+| `lanes.pressure.reason_env` | user | never | environment variable names that carry the reason of an override |
+| `lanes.pressure.volume` | user | never | a path on the volume whose free space counts (empty: the home directory) |
 | `lanes.priority_prefixes` | user | never | label prefixes whose lane waiters go before the others |
 | `lanes.priority_yield_max_min` | user | never | minutes a waiter stands aside for a priority waiter, 0 never |
 | `lanes.protect` | user | never | owner.json files of the locks whose holder is protected |
