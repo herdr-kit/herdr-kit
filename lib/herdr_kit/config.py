@@ -1351,7 +1351,8 @@ def load_inbox(raw, errors):
 
 
 IDLE_WATCH_MESSAGE = "[wake:REQUEST] WIP 0 since {since}: idle with no open PR of your own, take the next work package"
-IDLE_WATCH_AGENT_KEYS = {"name", "message", "pr_branch", "pr_branch_not"}
+IDLE_WATCH_AGENT_KEYS = {"name", "message", "pr_branch", "pr_branch_not", "pr_authors"}
+IDLE_WATCH_AUTHOR_RE = re.compile(r"(?:app/)?[A-Za-z0-9][A-Za-z0-9_-]{0,38}")    # a login, or a GitHub App
 
 
 def idle_watch_defaults():
@@ -1364,8 +1365,9 @@ def load_idle_watch(raw, errors):
     Agents are named, never addressed by session or profile, so the watch survives a profile switch. `notify` is the
     agent that gets a copy of every wake and the ALARM after `wakes_before_alarm` wakes in a row that did not help
     ("" = nobody). `[[idle_watch.agent]]` has `name`, `message` (a first line `[wake:KIND] ...`; `{since}` is the clock
-    time idleness began), and optional `pr_branch` / `pr_branch_not`: regular expressions a head branch of the
-    author's open PR must / must not match to count as the agent's own."""
+    time idleness began), optional `pr_branch` / `pr_branch_not`: regular expressions a head branch of an open PR
+    must / must not match to count as the agent's own, and optional `pr_authors`: further authors (logins or
+    `app/<name>`) whose recently updated PRs count beside those of the gh account."""
     from . import inbox          # inbox imports config
     out = idle_watch_defaults()
     st = raw.get("idle_watch", {})
@@ -1415,7 +1417,7 @@ def load_idle_watch(raw, errors):
             continue
         seen.add(name)
         where = f"idle_watch.agent {name!r}"
-        entry = {"name": name, "message": IDLE_WATCH_MESSAGE, "pr_branch": "", "pr_branch_not": ""}
+        entry = {"name": name, "message": IDLE_WATCH_MESSAGE, "pr_branch": "", "pr_branch_not": "", "pr_authors": []}
         if "message" in a:
             if isinstance(a["message"], str) and a["message"].strip():
                 entry["message"] = a["message"].strip()
@@ -1430,6 +1432,12 @@ def load_idle_watch(raw, errors):
                     entry[key] = a[key]
                 except (re.error, TypeError):
                     errors.append(f"{where}.{key}: use a regular expression")
+        if "pr_authors" in a:
+            v = a["pr_authors"]
+            if isinstance(v, list) and all(isinstance(x, str) and IDLE_WATCH_AUTHOR_RE.fullmatch(x) for x in v):
+                entry["pr_authors"] = v
+            else:
+                errors.append(f"{where}.pr_authors: use a list of GitHub logins (app/<name> for a GitHub App)")
         out["agents"].append(entry)
     return out
 

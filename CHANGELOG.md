@@ -28,6 +28,9 @@ and `hk lanes run --min-free-mb`.
   with the addresses to choose from. Behind a pool wall nothing is looked up. Inside a pane nothing changes.
 - Fixed: a priority waiter (`[lanes] priority_prefixes`) that started to wait while another waiter was taking its turn
   could be overtaken by that waiter when the lane came free at the same moment.
+- `[[idle_watch.agent]] pr_authors`: pull requests of further authors, a GitHub App too, count as the agent's
+  own while updated in the last 2 hours, so an agent that opens them through an App is not woken while they are
+  fresh. Empty by default; add it once the daemon runs 0.75.0 (0.74.0 reports it as an unknown key).
 - Rollout: release. Nothing changes until `[lanes] gates` lists a gate. Add `gates`, `[lanes.headroom]` or
   `[lanes.pressure]`, or pass `--min-free-mb`, once every copy of `hk` that reads the config or runs the command is
   0.75.0. Read the verdicts in `hk lanes status` before you list a gate.

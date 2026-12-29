@@ -273,6 +273,7 @@ table:
 | `idle_watch.idle_minutes` | user | never | how long an agent may be idle before it is woken |
 | `idle_watch.message` | user | never | the text of the wake an idle agent gets |
 | `idle_watch.notify` | user | never | the agent that gets a copy of every wake and the ALARM |
+| `idle_watch.pr_authors` | user | never | further PR authors, a GitHub App too, whose fresh PRs count as the agent's |
 | `idle_watch.pr_branch` | user | never | head branches of the author's PRs that count as this agent's own |
 | `idle_watch.pr_branch_not` | user | never | head branches of the author's PRs that are another agent's |
 | `idle_watch.wakes_before_alarm` | user | never | how many wakes in a row may change nothing before the ALARM |
