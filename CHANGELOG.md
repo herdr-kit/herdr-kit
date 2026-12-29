@@ -7,8 +7,8 @@ SPDX-License-Identifier: MIT
 
 ## 0.74.0
 
-`hk lanes run` takes a lane in the order the waiters arrived, and a soft compact can wait for the context to really
-grow. Two new keys, `[lanes] heavy_patterns` and `[compact] first_turn_base`, both off by default.
+`hk lanes run` takes a lane in the order the waiters arrived, a soft compact can wait for the context to really grow,
+and the idle watchdog leaves an agent that waits for its own background task alone. Two new keys, `[lanes] heavy_patterns` and `[compact] first_turn_base`, both off by default.
 
 - Each lane has a queue of its own under `lock_dir`; only the waiter at the front tries the lock. A priority label goes
   first, but not ahead of a waiter that has waited `priority_yield_max_min` minutes. A dead or stopped waiter does not
@@ -25,6 +25,9 @@ grow. Two new keys, `[lanes] heavy_patterns` and `[compact] first_turn_base`, bo
   summary size alone, so an agent whose system prompt and tools are near the soft threshold was compacted again and
   again with no work in between. Hard compacts are not affected: where that base plus the quarter is above
   `hard_threshold`, only the hard compact acts.
+- The idle watchdog counts a background shell, Monitor or subagent of the agent as work for up to 2 hours from its
+  start: no wake while the agent waits for it, and the idle time counts from the moment it ends. Before, an agent
+  that waited for its own shell looked idle and could raise the ALARM.
 - Rollout: release. Nothing to set for the queue. Add `heavy_patterns` or `first_turn_base` once every copy of `hk`
   that reads the config, the daemon's included, is 0.74.0.
 - Rollback: remove `heavy_patterns` from `[lanes]` and `first_turn_base` from `[compact]` and its rules, then `hk compact install --release v0.73.0` (an install from

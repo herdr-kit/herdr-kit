@@ -7,10 +7,12 @@ A cron inside a Claude session dies with a compact, a restart or a profile switc
 could sit unnoticed for hours. This runs in the compact daemon (launchd), is configured by `[idle_watch]` in
 config.toml and finds agents by name in `herdr agent list` of every running session, never by profile.
 
-An agent counts as stalled when its status is idle for `idle_minutes` and the author's open PRs (`gh pr list`, in
+An agent counts as stalled when its status is idle for `idle_minutes`, it has no background task, and the author's open PRs (`gh pr list`, in
 the agent's own folder) hold none whose head branch matches the agent's `pr_branch` and not `pr_branch_not`. If
-`gh` cannot answer, the PR condition is left out: a needless wake costs one turn, a missed stall hours. Herdr reports
-an agent as working while its subagents run, so an idle status already means no working subagent. An agent whose own
+`gh` cannot answer, the PR condition is left out: a needless wake costs one turn, a missed stall hours. Herdr shows
+an agent that waits for its own background shell or Monitor as idle, so the transcript is asked too: a background
+task younger than BACKGROUND_MAX_MINUTES counts as work, and the idle clock starts when it ends. An older one no
+longer counts, so a hung process does not hide the agent for good. An agent whose own
 PR stays open for hours (waiting for CI or a review) is never woken: that wait is the coordinator's PR-merge tick,
 not a stall.
 
@@ -26,12 +28,13 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import compact, config as config_mod, herdr, inbox, pooladopt, pools as pools_mod
+from . import compact, config as config_mod, context, herdr, inbox, pooladopt, pools as pools_mod
 from .compact import iso, log, root, write_atomic
 
 SENDER = "herdr-kit idle watch"
 GH_TIMEOUT = 20
 BLIP_SECONDS = 60       # a stretch of work shorter than this does not restart the idle clock
+BACKGROUND_MAX_MINUTES = 120    # a background task older than this no longer counts as work
 GH_FALLBACKS = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh")
 
 
@@ -76,6 +79,22 @@ def open_prs(cwd):
         return None
 
 
+def running_background(cfg, session, ag, now):
+    """The background tasks (shells, Monitors, subagents) the agent's conversation still waits for, those older than
+    BACKGROUND_MAX_MINUTES left out. [] when they cannot be read: a needless wake costs one turn, a missed stall
+    hours."""
+    try:
+        s = next(x for x in cfg.sessions if x.name == session)
+        sid = (ag.get("agent_session") or {}).get("value") or ""
+        rec = context.find_record(cfg.context["state_dir"], sid, session, ag.get("pane_id"), None, now)
+        sid = context.conversation_id(rec, sid, [compact.claude_dir(s)])
+        return compact.background_tasks(str(compact.claude_dir(s)), sid, now, BACKGROUND_MAX_MINUTES)[0]
+    except Exception as err:     # noqa: BLE001 - the watch goes on with the agent's status alone
+        log({"at": iso(now), "action": "idle_watch_error", "session": session, "agent": ag.get("name"),
+             "error": f"background tasks: {err}"[:300]})
+        return []
+
+
 def own_prs(branches, entry):
     pick, drop = entry["pr_branch"], entry["pr_branch_not"]
     return [b for b in branches if (not pick or re.search(pick, b)) and not (drop and re.search(drop, b))]
@@ -114,7 +133,8 @@ def clock(ts):
     return datetime.fromtimestamp(ts).strftime("%H:%M")
 
 
-def tick(cfg, now=None, agents=None, prs=None, send=None, alarm=compact.alarm, path=None):
+def tick(cfg, now=None, agents=None, prs=None, send=None, alarm=compact.alarm, path=None,
+         background=None):
     """One pass: wake or alarm for the stalled agents. Returns [{"agent", "action": wake|alarm|wake_failed}]. Never
     raises for one agent's problem."""
     st_cfg = cfg.idle_watch
@@ -124,6 +144,7 @@ def tick(cfg, now=None, agents=None, prs=None, send=None, alarm=compact.alarm, p
     path = path or state_path()
     send = send or mail
     prs = prs or open_prs
+    background = background or (lambda session, ag, now: running_background(cfg, session, ag, now))
     found = (agents or (lambda: running_agents(cfg)))()
     state = load_state(path)
     wait = st_cfg["idle_minutes"] * 60
@@ -142,7 +163,7 @@ def tick(cfg, now=None, agents=None, prs=None, send=None, alarm=compact.alarm, p
                                     "last_check": None})
         seq = ag.get("state_change_seq")
         seen, e["last_seen"] = e.get("last_seen"), now
-        if ag.get("agent_status") not in compact.IDLE:
+        if ag.get("agent_status") not in compact.IDLE or background(session, ag, now):
             if e.get("idle_since") is not None:
                 e["resume_idle"] = e["idle_since"]          # a short episode of work gives this clock back
             e["idle_since"] = None

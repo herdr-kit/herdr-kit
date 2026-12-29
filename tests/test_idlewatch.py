@@ -73,6 +73,7 @@ class World:
         self.status, self.seq, self.prs_of, self.sent, self.alarms = "idle", 1, [], [], []
         self.fail_send = False
         self.present = {"api-main", "hq"}
+        self.tasks = []                  # background tasks of api-main, as background() answers
 
     def agents(self):
         return {n: ("sess", {"name": n, "agent_status": self.status if n != "hq" else "idle", "state_change_seq": self.seq,
@@ -88,7 +89,8 @@ class World:
 
     def tick(self, now):
         return idlewatch.tick(self.cfg, now, agents=self.agents, prs=self.prs, send=self.send,
-                              alarm=lambda s, t: self.alarms.append(t), path=self.path)
+                              alarm=lambda s, t: self.alarms.append(t), path=self.path,
+                              background=lambda session, ag, now: self.tasks if ag["name"] == "api-main" else [])
 
     def wakes(self):
         return [s for s in self.sent if s[0] == "sess/api-main" and s[2]]
@@ -265,6 +267,75 @@ def test_no_hq_means_no_copy_but_still_a_wake(world):
     world.tick(1000)
     world.tick(1000 + 20 * MIN)
     assert len(world.wakes()) == 1 and len(world.sent) == 1
+
+
+# --- background work: an agent that waits for its own shell, Monitor or subagent is not idle -------------------------
+
+SHELL = {"id": "bshell001", "kind": "shell"}
+
+
+def test_an_agent_with_a_background_task_is_not_woken(world):
+    world.tasks = [SHELL]
+    for t in (0, 30 * MIN, 90 * MIN):
+        world.tick(1000 + t)
+    assert world.sent == [] and world.alarms == []
+
+
+def test_the_idle_clock_starts_when_the_background_task_ends(world):
+    world.tasks = [SHELL]
+    for t in range(0, 41):
+        world.tick(1000 + t * MIN)
+    world.tasks = []
+    world.tick(1000 + 41 * MIN)
+    world.tick(1000 + 60 * MIN)
+    assert world.sent == []
+    world.tick(1000 + 61 * MIN)
+    assert len(world.wakes()) == 1
+
+
+def test_long_background_work_resets_the_failed_wake_count(world):
+    for t in (0, 20, 40):
+        world.tick(1000 + t * MIN)
+    assert len(world.wakes()) == 2
+    world.tasks = [SHELL]
+    for t in range(41, 70):
+        world.tick(1000 + t * MIN)
+    world.tasks = []
+    world.tick(1000 + 70 * MIN)
+    world.tick(1000 + 90 * MIN)
+    assert len(world.wakes()) == 3 and world.alarms == []
+
+
+def transcript_tick(home, write_config, tmp_path, started_min_ago):
+    """One agent idle since 1000 whose transcript holds a background shell started `started_min_ago` before the
+    second tick, read by the watch's own reader; returns what was sent."""
+    from herdr_kit import compact
+    cfg = load(write_config, home, SECTION)
+    session, sent, start = cfg.sessions[0], [], 100_000.0
+    at = start + 20 * MIN - started_min_ago * MIN
+    d = compact.claude_dir(session) / "projects" / "-x"
+    d.mkdir(parents=True)
+    (d / "sid-idle.jsonl").write_text(json.dumps({
+        "type": "user", "timestamp": compact.iso(at), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1",
+             "content": "Command running in background with ID: bshell001. Output is being written to: /tmp/x"}]}}) + "\n")
+
+    def agents():
+        return {"api-main": (session.name, {"name": "api-main", "agent_status": "done", "state_change_seq": 1,
+                                            "cwd": "/repo", "pane_id": "p", "agent_session": {"value": "sid-idle"}})}
+
+    for now in (start, start + 20 * MIN):
+        idlewatch.tick(cfg, now, agents=agents, prs=lambda cwd: [], path=tmp_path / "idle.json",
+                       send=lambda to, body, wake: sent.append((to, wake)), alarm=lambda s, t: None)
+    return sent
+
+
+def test_a_background_shell_in_the_transcript_holds_the_wake(home, write_config, tmp_path):
+    assert transcript_tick(home, write_config, tmp_path, started_min_ago=30) == []
+
+
+def test_a_background_task_older_than_two_hours_no_longer_holds_the_wake(home, write_config, tmp_path):
+    assert [wake for _, wake in transcript_tick(home, write_config, tmp_path, started_min_ago=141)] == [True]
 
 
 def test_the_compact_tick_runs_the_idle_watch_but_not_in_a_dry_run(home, write_config, fake_herdr, monkeypatch):
