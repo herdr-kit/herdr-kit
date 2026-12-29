@@ -14,7 +14,8 @@ GitHub App is often shared and keeps PRs open for days, which would silence the 
 answer, the PR condition is left out: a needless wake costs one turn, a missed stall hours. Herdr shows
 an agent that waits for its own background shell or Monitor as idle, so the transcript is asked too: a background
 task younger than BACKGROUND_MAX_MINUTES counts as work, and the idle clock starts when it ends. An older one no
-longer counts, so a hung process does not hide the agent for good. An agent whose own
+longer counts, so a hung process does not hide the agent for good; only a background shell still counts while its output
+file was written within SHELL_QUIET_MINUTES, for at most SHELL_MAX_MINUTES (a long test run). An agent whose own
 PR stays open for hours (waiting for CI or a review) is never woken: that wait is the coordinator's PR-merge tick,
 not a stall.
 
@@ -24,6 +25,7 @@ of work in between) `notify` gets an ALARM with a wake, once, and the agent is l
 `idle_minutes` or opened a PR. A stretch of work shorter than a minute (a message answered with one short turn) does not restart the clock. A failed
 send counts as a failed wake. State: idle-watch.json next to the compact log."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -37,6 +39,8 @@ SENDER = "herdr-kit idle watch"
 GH_TIMEOUT = 20
 BLIP_SECONDS = 60       # a stretch of work shorter than this does not restart the idle clock
 BACKGROUND_MAX_MINUTES = 120    # a background task older than this no longer counts as work
+SHELL_QUIET_MINUTES = 30        # ... unless it is a shell whose output file was written within this
+SHELL_MAX_MINUTES = 24 * 60     # ... and even such a shell stops counting at this age
 PR_FRESH_MINUTES = 120          # a PR of a further author counts only while it was updated within this
 GH_FALLBACKS = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh")
 
@@ -99,16 +103,27 @@ def open_prs(cwd, authors=(), now=None):
     return branches
 
 
+def still_writing(task, now):
+    """Whether the task is a shell, at most SHELL_MAX_MINUTES old, whose output file was written lately."""
+    if not task.get("output") or now - task["at"] > SHELL_MAX_MINUTES * 60:
+        return False
+    try:
+        return now - os.stat(task["output"]).st_mtime <= SHELL_QUIET_MINUTES * 60
+    except OSError:
+        return False
+
+
 def running_background(cfg, session, ag, now):
     """The background tasks (shells, Monitors, subagents) the agent's conversation still waits for, those older than
-    BACKGROUND_MAX_MINUTES left out. [] when they cannot be read: a needless wake costs one turn, a missed stall
-    hours."""
+    BACKGROUND_MAX_MINUTES left out unless `still_writing`. [] when they cannot be read: a needless wake costs one
+    turn, a missed stall hours."""
     try:
         s = next(x for x in cfg.sessions if x.name == session)
         sid = (ag.get("agent_session") or {}).get("value") or ""
         rec = context.find_record(cfg.context["state_dir"], sid, session, ag.get("pane_id"), None, now)
         sid = context.conversation_id(rec, sid, [compact.claude_dir(s)])
-        return compact.background_tasks(str(compact.claude_dir(s)), sid, now, BACKGROUND_MAX_MINUTES)[0]
+        running, stale = compact.background_tasks(str(compact.claude_dir(s)), sid, now, BACKGROUND_MAX_MINUTES)
+        return running + [t for t in stale if still_writing(t, now)]
     except Exception as err:     # noqa: BLE001 - the watch goes on with the agent's status alone
         log({"at": iso(now), "action": "idle_watch_error", "session": session, "agent": ag.get("name"),
              "error": f"background tasks: {err}"[:300]})

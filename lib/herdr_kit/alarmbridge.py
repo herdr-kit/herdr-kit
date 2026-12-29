@@ -173,6 +173,7 @@ _ALLOWED = (
     re.compile(rf"api {_REPO}/git/blobs/[0-9a-f]{{40}}"),
     re.compile(rf"api {_REPO}/actions/workflows/{_YAML}"),
     re.compile(rf"api {_REPO}/actions/workflows/[0-9]{{1,20}}/runs\?event=schedule&per_page=20"),
+    re.compile(rf"api {_REPO}/actions/permissions"),
     re.compile(rf"api {_REPO}/actions/runs/[1-9][0-9]{{0,19}}/jobs\?per_page=100"),
 )
 _SEARCH = re.compile(rf"api search/issues\?q=([^&\s]+)&per_page={PER_PAGE}&page=([1-9]|10)")
@@ -184,9 +185,9 @@ def check_read_only(args) -> None:
     """Raises GhError unless `args` is exactly one of the calls this module builds, all of them GET reads with the query
     in the path: repo hygiene's `repo list`, the issue search (pages 1-10 of the one query `_search_query` builds), one
     issue, its timeline, the workflows of a repository, the newest runs of one workflow on one branch, and for the
-    scheduled workflows the root and the files of `.github/workflows`, one blob, one workflow by file name, its scheduled runs and
-    the jobs of one run. No argument may be empty or hold whitespace, so no flag (`-f`, `-X`, `--input`, a header) can
-    ride inside another argument."""
+    scheduled workflows the root and the files of `.github/workflows`, one blob, one workflow by file name, its scheduled
+    runs, the jobs of one run and whether a repository has Actions turned on. No argument may be empty or hold
+    whitespace, so no flag (`-f`, `-X`, `--input`, a header) can ride inside another argument."""
     args = [str(a) for a in args]
     refused = GhError(f"gh {' '.join(args[:2])}: not read-only")
     if any(not a or any(c.isspace() for c in a) for a in args):

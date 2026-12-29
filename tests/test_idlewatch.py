@@ -321,19 +321,27 @@ def test_long_background_work_resets_the_failed_wake_count(world):
     assert len(world.wakes()) == 3 and world.alarms == []
 
 
-def transcript_tick(home, write_config, tmp_path, started_min_ago):
+def transcript_tick(home, write_config, tmp_path, started_min_ago, written_min_ago=None):
     """One agent idle since 1000 whose transcript holds a background shell started `started_min_ago` before the
-    second tick, read by the watch's own reader; returns what was sent."""
+    second tick, read by the watch's own reader; returns what was sent. `written_min_ago`: the shell's output file
+    exists and was last written that long before the second tick."""
     from herdr_kit import compact
     cfg = load(write_config, home, SECTION)
     session, sent, start = cfg.sessions[0], [], 100_000.0
     at = start + 20 * MIN - started_min_ago * MIN
+    output = tmp_path / "tasks" / "bshell001.output"
+    if written_min_ago is not None:
+        output.parent.mkdir()
+        output.write_text("ok\n")
+        written = start + 20 * MIN - written_min_ago * MIN
+        os.utime(output, (written, written))
     d = compact.claude_dir(session) / "projects" / "-x"
     d.mkdir(parents=True)
     (d / "sid-idle.jsonl").write_text(json.dumps({
         "type": "user", "timestamp": compact.iso(at), "message": {"content": [
             {"type": "tool_result", "tool_use_id": "toolu_1",
-             "content": "Command running in background with ID: bshell001. Output is being written to: /tmp/x"}]}}) + "\n")
+             "content": f"Command running in background with ID: bshell001. Output is being written to: {output}. "
+                        "You will be notified when it completes."}]}}) + "\n")
 
     def agents():
         return {"api-main": (session.name, {"name": "api-main", "agent_status": "done", "state_change_seq": 1,
@@ -351,6 +359,24 @@ def test_a_background_shell_in_the_transcript_holds_the_wake(home, write_config,
 
 def test_a_background_task_older_than_two_hours_no_longer_holds_the_wake(home, write_config, tmp_path):
     assert [wake for _, wake in transcript_tick(home, write_config, tmp_path, started_min_ago=141)] == [True]
+
+
+def test_an_old_shell_that_still_writes_holds_the_wake(home, write_config, tmp_path):
+    assert transcript_tick(home, write_config, tmp_path, started_min_ago=600, written_min_ago=1) == []
+
+
+def test_an_old_shell_silent_for_over_half_an_hour_no_longer_holds_the_wake(home, write_config, tmp_path):
+    sent = transcript_tick(home, write_config, tmp_path, started_min_ago=600, written_min_ago=51)
+    assert [wake for _, wake in sent] == [True]
+
+
+def test_a_young_shell_that_is_silent_still_holds_the_wake(home, write_config, tmp_path):
+    assert transcript_tick(home, write_config, tmp_path, started_min_ago=90, written_min_ago=60) == []
+
+
+def test_a_shell_that_has_written_for_over_a_day_no_longer_holds_the_wake(home, write_config, tmp_path):
+    sent = transcript_tick(home, write_config, tmp_path, started_min_ago=25 * 60, written_min_ago=1)
+    assert [wake for _, wake in sent] == [True]
 
 
 def test_the_compact_tick_runs_the_idle_watch_but_not_in_a_dry_run(home, write_config, fake_herdr, monkeypatch):

@@ -5,6 +5,28 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.75.1
+
+Four fixes; no new config key.
+
+- Background tasks were lost with Claude Code 2.1.352, which writes every message a second time without a time. A
+  running shell, Monitor or subagent then counted as older than any limit: compact and restart did not wait for it, the
+  idle watch woke its agent, and a `/clear` answer to READY was not turned into `/compact` while a subagent ran (the
+  subagent would die). A finished task could also come back as stale.
+- The idle watch no longer wakes an agent, or raises its ALARM, while a background shell older than 2 hours still writes
+  its output file: written in the last 30 minutes, it counts as work for up to 24 hours from its start. Younger tasks
+  count as before.
+- Scheduled workflows: a repository with Actions turned off raises nothing, and its open schedule alarms end
+  (`alarm_dropped`, `actions off`). The bridge reads `repos/{repo}/actions/permissions` for that; where the account may
+  not read it, the repository counts as turned on.
+- `hk compact <action> --dry-run` is refused for every action but `once`. `install`, `uninstall`, `halt`, `resume`,
+  `run` and the others used to ignore the flag and act.
+- Rollback: `hk compact install --release v0.75.0` (an install from archives: `hk compact install --release-file` with
+  the 0.75.0 archive, and its `SHA256SUMS` and `SHA256SUMS.sigstore.json` next to it). The command of an installer
+  clone: set `auto_update = false` under `[features]` in the config, then
+  `git -C ~/.local/share/herdr-kit checkout --detach v0.75.0` (with `HERDR_KIT_DIR`, that folder). The command of an
+  unpacked archive: run `sh <0.75.0 folder>/install.sh --in-place` from a terminal.
+
 ## 0.75.0
 
 A heavy run can now be refused, or made to wait, on a machine that is short of memory, swap or disk. New keys

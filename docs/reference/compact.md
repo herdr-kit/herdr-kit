@@ -15,7 +15,8 @@ at a moment that suits the agent, in any project and without anything in its rep
 cache state come from the context records (see Context above), or from the transcript of an
 agent that has no record (`size_source`, below). A daemon (`hk compact
 install`: a launchd agent on macOS, a systemd user unit on Linux) checks every `interval` seconds;
-`hk compact once [--dry-run]` runs one pass and prints the decision for each agent. With Claude Code,
+`hk compact once [--dry-run]` runs one pass and prints the decision for each agent; every other `hk compact` action
+refuses `--dry-run` (since 0.75.1; before, `install`, `halt` and the others ignored it and acted). With Claude Code,
 the setup wizard (`hk init`, which the installer starts) offers it: yes turns `[compact]` on and
 installs the daemon, in dry run (it only logs what it would do) unless you let it act; a daemon that is
 already installed is left as it is.

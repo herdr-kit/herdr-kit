@@ -174,6 +174,20 @@ def workflow_files(run, repo) -> dict[str, str]:
     return out
 
 
+def actions_on(run, repo) -> bool:
+    """False when Actions are turned off for the repository: no run can come. True too when the account may not read the
+    setting (it takes admin rights)."""
+    try:
+        answer = run(["api", f"repos/{repo}/actions/permissions"])
+    except GhError as err:
+        if "HTTP 403" in str(err) or "HTTP 404" in str(err):
+            return True
+        raise
+    if not isinstance(answer, dict) or not isinstance(answer.get("enabled"), bool):
+        raise _bad("actions/permissions")
+    return answer["enabled"]
+
+
 def blob_text(run, repo, sha) -> str:
     answer = run(["api", f"repos/{repo}/git/blobs/{sha}"])
     if not isinstance(answer, dict) or answer.get("encoding") != "base64" or not isinstance(answer.get("content"), str):
@@ -485,11 +499,19 @@ class _Read:
             found = workflow_files(self.run, repo)
             if not found and (known or mine):     # a 404 also hides a repository that cannot be read: its root tells
                 self.run(["api", f"repos/{repo}/contents"])
+            off = bool(found) and not actions_on(self.run, repo)
         except GhError as err:
             self.failed("schedule files", err, repo)
             self.unread.update(mine)
             if first:
                 self.own["owed"][repo] = sorted(owed | {"*"})
+            return True
+        if off:
+            for key in mine:
+                _end(self.cfg, self.alarms, key, "actions off", self.now, self.note)
+            # marked like a workflow a person disabled: turned on again, no fire of the time it was off is expected
+            self.own["files"][repo] = {f: {**e, "disabled": True} for f, e in known.items() if f in found}
+            self._keep_owed(repo, set())
             return True
         entries = {}
         done = self.cycle["repos"].get(repo) if isinstance(self.cycle["repos"].get(repo), list) else []
@@ -666,6 +688,11 @@ def refresh(cfg, alarms, keys, run, state, now, note) -> set[str]:
                 continue
             repo, file = rec["repo"], rec["workflow"]
             try:
+                if not actions_on(run, repo):
+                    for entry in ((own.get("files") or {}).get(repo) or {}).values():
+                        entry["disabled"] = True
+                    _end(cfg, alarms, k, "actions off", now, note)
+                    continue
                 wf = workflow(run, repo, file)
                 if wf["state"] == "disabled_manually":
                     entry = ((own.get("files") or {}).get(repo) or {}).get(file)
