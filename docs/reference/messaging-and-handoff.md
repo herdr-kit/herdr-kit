@@ -19,12 +19,19 @@ hk inbox send api "PR 12 merged at 14:05"              # from an agent's pane: a
 hk inbox send work/api - < note.md                     # <session>/<agent>; - reads the text from stdin
 hk inbox send api --wake "review PR 12, please"        # also prompt it now (queued while it works)
 hk inbox send work/api --from me "deploy window moved" # outside a Herdr pane, say who sends
+hk inbox send api --from nightly "the build failed"    # outside a pane: the running session that holds api
 hk inbox send night/api --queue "read after the restart" # leave it for a Herdr session that is not running
 hk inbox read [--peek] [--json]                        # the calling pane's unread messages (--as <session>/<agent>)
 hk inbox list [--json]                                 # every mailbox: unread, oldest unread, read
 ```
 
 Use `--wake` only for what the recipient must act on now: a review request, a verdict, an order from a person.
+
+A script outside Herdr (a timer, a launchd job) need not know the session, which a handoff changes: name the agent
+alone. It is looked for in the running sessions (those the config declares, when it declares any) and the command
+prints the address it chose. When no running session lists it, or several do, the send is refused, also with
+`--queue`: a mailbox belongs to a session and none is guessed. With more than one pool only the sessions the sender
+may write to are looked at, so say who sends with `--as`.
 
 No prompt of herdr-kit is typed into text you have not sent. Before typing, it reads the pane: unsent text in the input
 box, the `!` shell mode or an open dialog means nothing is typed (a screen it does not recognise takes the prompt).

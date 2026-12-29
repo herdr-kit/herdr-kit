@@ -81,8 +81,6 @@ def test_outside_a_pane_the_sender_and_the_session_must_be_named(home, fake_herd
     fake_herdr.set({"sessions": {"s1": {"running": True, "workspaces": [], "agents": AGENTS}}})
     with pytest.raises(inbox.InboxError, match="--from"):
         inbox.send("s1/bob", "x")
-    with pytest.raises(inbox.InboxError, match="session"):
-        inbox.send("bob", "x", sender="operator")
     msg, _ = inbox.send("s1/bob", "x", sender="operator")
     assert msg["from"] == "operator"
     for bad in ("o" * (inbox.SENDER_MAX + 1), "op\nerator", "op\x1b[2Jerator", "  ", "op\u0085", "op\u2028",
@@ -940,3 +938,85 @@ def test_an_orphan_that_read_cannot_reach_is_named_by_its_folder(pane, fake_herd
     inbox.doctor_check(lambda state, what, hint="", **kw: rows.append((what, hint)))
     assert len(rows) == 1 and "gone/bob" in rows[0][0], rows
     assert str(away) in rows[0][1] and "hk inbox read" not in rows[0][1], rows
+
+
+# --- a bare agent name from outside a pane: looked up among the running sessions ----------------------------------
+
+ONE_SESSION = '''
+[[profile]]
+name = "one"
+env = {{ CLAUDE_CONFIG_DIR = "{home}/c1" }}
+[[session]]
+name = "s1"
+profile = "one"
+projects = ["x"]
+[[project]]
+name = "x"
+path = "{home}"
+'''
+
+
+def holding(*sessions, stopped=()):
+    """Herdr with `sessions`, each with alice and bob; those of `stopped` have their server down."""
+    return {"sessions": {n: {"running": n not in stopped, "workspaces": [], "agents": AGENTS} for n in sessions}}
+
+
+def test_outside_a_pane_a_bare_name_reaches_the_running_session_that_holds_the_agent(home, fake_herdr, capsys):
+    fake_herdr.set(holding("s1", "s2", stopped=("s2",)))
+    msg, err = inbox.send("bob", "x", sender="timer", wake=True)
+    assert err is None and msg["to"] == "s1/bob" and msg["from"] == "timer"
+    (call,) = prompts(fake_herdr)
+    assert call["session"] == "s1" and call["args"][2] == "bob"
+    cli.main(["inbox", "send", "bob", "--from", "timer", "y"])
+    assert "queued for s1/bob" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("queue", [False, True])
+def test_a_bare_name_no_running_session_has_is_refused(home, fake_herdr, queue):
+    fake_herdr.set(holding("s1", "s2", stopped=("s2",)))
+    with pytest.raises(inbox.InboxError, match=r"no running session has an agent carol .*<session>/carol.*--queue"):
+        inbox.send("carol", "x", sender="timer", queue=queue)
+    assert mail(home) == []
+
+
+def test_a_session_that_lists_no_agents_is_named_in_the_refusal(home, fake_herdr):
+    fake_herdr.set(TWO)
+    with pytest.raises(inbox.InboxError, match=r"no agent list from: [^)]*s3"):
+        inbox.send("carol", "x", sender="timer")
+
+
+def test_a_bare_name_two_running_sessions_hold_is_refused_with_both_addresses(home, fake_herdr):
+    fake_herdr.set(holding("s1", "s3"))
+    with pytest.raises(inbox.InboxError, match=r"bob runs in several sessions.*hk inbox send s1/bob, .*s3/bob"):
+        inbox.send("bob", "x", sender="timer")
+    assert mail(home) == []
+
+
+def test_a_bare_name_is_looked_up_only_in_the_sessions_the_config_declares(home, fake_herdr, write_config):
+    fake_herdr.set(holding("s1", "s3"))
+    write_config(ONE_SESSION.format(home=home))
+    assert inbox.send("bob", "x", sender="timer")[0]["to"] == "s1/bob"
+
+
+@pytest.mark.parametrize("states", [None, {}])
+def test_a_bare_name_is_refused_when_herdr_cannot_list_its_sessions(home, fake_herdr, monkeypatch, states):
+    monkeypatch.setattr(inbox.herdr, "session_states", lambda: states)
+    with pytest.raises(inbox.InboxError, match=r"Herdr does not say which sessions run.*<session>/bob"):
+        inbox.send("bob", "x", sender="timer")
+    assert mail(home) == []
+
+
+def test_a_bare_name_in_a_pane_whose_agent_herdr_does_not_name_is_not_looked_up(home, fake_herdr, monkeypatch):
+    fake_herdr.set(holding("s1"))
+    monkeypatch.setenv("HERDR_ENV", "1")
+    monkeypatch.setenv("HERDR_SESSION", "s2")
+    monkeypatch.setenv("HERDR_PANE_ID", "w9:p9")
+    with pytest.raises(inbox.InboxError, match="give the session too"):
+        inbox.send("bob", "x", sender="timer")
+    assert mail(home) == []
+
+
+def test_a_bare_name_wrong_only_in_case_gets_the_address_hint(home, fake_herdr):
+    fake_herdr.set(holding("s1"))
+    with pytest.raises(inbox.InboxError, match=r"did you mean 'bob'"):
+        inbox.send("Bob", "x", sender="timer")

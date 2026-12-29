@@ -23,6 +23,9 @@ and `hk lanes run --min-free-mb`.
   time gets later, so a failure that replaces another one is told although the count stays the same. New key
   `[[alarm_bridge.probe]] rising`, empty by default; add it once the daemon runs 0.75.0 (0.74.0 reports it as an unknown
   key, so remove it before going back).
+- Outside a Herdr pane `hk inbox send` takes a bare agent name (`hk inbox send --from nightly api "..."`) and finds
+  the one running session that holds the agent, so a script keeps reaching it after a handoff. None or several: refused
+  with the addresses to choose from. Behind a pool wall nothing is looked up. Inside a pane nothing changes.
 - Rollout: release. Nothing changes until `[lanes] gates` lists a gate. Add `gates`, `[lanes.headroom]` or
   `[lanes.pressure]`, or pass `--min-free-mb`, once every copy of `hk` that reads the config or runs the command is
   0.75.0. Read the verdicts in `hk lanes status` before you list a gate.
