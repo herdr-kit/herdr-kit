@@ -241,6 +241,7 @@ REGISTRY = (
     Key("alarm_bridge.workflows", "user", "the workflows whose failed runs on the default branch are alarms"),
     Key("alarm_bridge.rewake_minutes", "user", "how often an alarm without a reaction is woken again"),
     Key("alarm_bridge.escalate_minutes", "user", "how long an alarm may stay without a reaction before notify is told"),
+    Key("alarm_bridge.reescalate_hours", "user", "how often notify hears of an alarm still open after its reaction"),
     Key("alarm_bridge.max_age_days", "user", "how old a run alarm may get before it ends as stale"),
     Key("alarm_bridge.backlog_hours", "user", "how old an alarm open at the first pass must be to count as backlog"),
     Key("alarm_bridge.notify", "user", "the agent that gets escalations and the alarms of an owner who is not running"),

@@ -616,7 +616,7 @@ SCHEMA = (
        ("alarm_bridge.label", "agent-alert"), ("alarm_bridge.authors", ["github-actions[bot]"]),
        ("alarm_bridge.ignore_actors", ["github-actions[bot]"]), ("alarm_bridge.workflows", ["deploy-*"]),
        ("alarm_bridge.rewake_minutes", 60), ("alarm_bridge.escalate_minutes", 120), ("alarm_bridge.max_age_days", 14),
-       ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
+       ("alarm_bridge.backlog_hours", 24), ("alarm_bridge.reescalate_hours", 48), ("alarm_bridge.notify", "hq"), ("alarm_bridge.skip_repos", ["acme/x"]),
        ("alarm_bridge.owner[].repo", "acme/*"), ("alarm_bridge.owner[].workflow", "deploy-*"),
        ("alarm_bridge.owner[].agent", "agent-a")]
     + [("alarm_bridge.schedule.enabled", True), ("alarm_bridge.schedule.every_hours", 24),

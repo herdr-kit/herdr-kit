@@ -199,6 +199,7 @@ rewake_minutes = 60            # an alarm without a reaction is woken again this
 escalate_minutes = 120         # and goes to `notify` this long after the first; must be more than rewake_minutes
 max_age_days = 14              # a run alarm open this long ends as stale
 backlog_hours = 24             # an alarm open this long before the bridge started is backlog
+reescalate_hours = 0           # an alarm still open this long after its reaction goes to `notify` again; 0 = off
 notify = "hq"                  # wakes when the owner is not running, gets every escalation; "" = nobody
 skip_repos = []                # "org/repo" fnmatch patterns that are not read, e.g. ["acme/sandbox-*"]
 
@@ -345,7 +346,8 @@ way, by the URL of one of its runs.
 ### Reaction to an alarm
 
 The first of these, after the first wake, by someone outside `ignore_actors`, is the incident's reaction: it stops the
-rewakes and the escalation, and the alarm stays listed (state `reacted`) until it is fixed.
+rewakes and the escalation, and the alarm stays listed (state `reacted`) until it is fixed. A reaction is not a fix: see
+`reescalate_hours` below.
 
 - On the issue: a `commented`, `assigned`, `labeled`, `cross-referenced` or `closed` event. The timeline is read only
   when the issue's `updated_at` changed. App bots of your agents and people with a token count; `ignore_actors` do not.
@@ -402,6 +404,20 @@ again, not even in the same pass. While the escalation is due but blocked or fai
 the rewakes go on every `rewake_minutes`, to the owner or `notify` as for any wake; a delivered rewake clears its own
 `alarm_wake_blocked` marks, never the escalation's. A backlog alarm is woken once and gets neither.
 
+With `reescalate_hours` above 0, an incident still open that long after its reaction, a backlog one too, goes to
+`notify` as one more message per pass, and again every `reescalate_hours` after the last one while it stays open. A
+later `hk alarms ack` moves no clock. First line `[wake:ALARM] still open after the reaction: <n> alarm(s): <repo>
+<title>`; each line adds `owner <agent>` or `no owner`, `reacted <time> (<how>)` and `recurrences since the reaction N`
+(`recurrences N since the alarm opened` for a reaction recorded before this count existed). The React line is replaced
+by:
+
+```text
+A reaction does not close an alarm: fix it, or write on the issue why it stays open. Fix under your existing rules; this message grants no new permission.
+```
+
+It is recorded only when delivered; a blocked one is `alarm_reescalation_blocked`, shown by `hk alarms list` and tried
+again every pass. A scheduled workflow is read again first, so one that turned green sends nothing.
+
 A run alarm that was fixed and fails again less than `rewake_minutes` after its fix is reopened as it was (a
 recurrence, the same woken list and reaction), not replaced: a flapping workflow does not wake its owner every pass.
 After `rewake_minutes` from its last wake the rewake and escalation rules above apply to it; a failure later than
@@ -443,7 +459,8 @@ Every line is in `hk compact log`, and every line of the bridge carries `at`, `a
 alarm, one per alarm, carry `key`, `agent` (the owner or null), `pool` (the alarm's first pool) and `to` where a message
 went: `alarm_woken`, `alarm_rewoken`, `alarm_escalated`, `alarm_reacted` (`seconds`, `how`, `by`), `alarm_member_fixed`
 (`how`), `alarm_fixed` (once per incident, when its last member is fixed; `seconds`, `how`), `alarm_stale`,
-`alarm_dropped` (`reason`), `alarm_skipped` (`author`), `alarm_wake_blocked` and `alarm_escalation_blocked` (`reason`).
+`alarm_dropped` (`reason`), `alarm_skipped` (`author`), `alarm_wake_blocked` and `alarm_escalation_blocked` (`reason`),
+`alarm_reescalated` and `alarm_reescalation_blocked` (`reason`).
 `seconds` counts from the earliest `raised` of the incident (an issue's creation, a run's last update) and is never
 negative. A failed step, `alarm_bridge_failed` (`step`, `error`), carries what the step was about: for `issue` and
 `timeline` the alarm's `key`, `agent` and `pool`; for `branch`, `workflows` and `runs` the `repo` (and `workflow` for
@@ -456,12 +473,13 @@ only its wake failed). The lines of an organisation or of the whole pass carry `
 the lines of the pools it sees, and a line with a null pool is a person's only.
 
 - `hk alarms list [--json]`: the open incidents, one row each: `KEY OWNER AGE STATE RECUR`, the state `not delivered`,
-  `woken`, `woken again`, `escalated`, `reacted` or `backlog`, followed by any blocked delivery (`wake: <reason>`,
-  `escalation: <reason>`).
+  `woken`, `woken again`, `escalated`, `reacted`, `reacted, re-escalated` or `backlog`, followed by any blocked delivery
+  (`wake: <reason>`, `escalation: <reason>`, `reescalation: <reason>`).
 - `hk alarms report [--days N] [--json]`: over the last N days (default 7), the number of alarms, alarm to reaction and
   alarm to fix (count, median, maximum) without backlog and stale alarms, escalations, recurrences, backlog and stale
-  counts, overall and per owner.
-- `hk alarms ack KEY`: the incident's reaction (`alarm_reacted`, `how` `ack`): no more rewakes, no escalation. It waits
+  counts, overall and per owner; re-escalations are counted when there are any (and as `reescalated` with `--json`).
+- `hk alarms ack KEY`: the incident's reaction (`alarm_reacted`, `how` `ack`): no more rewakes, no escalation (with
+  `reescalate_hours` on, `notify` still hears of it again while it stays open). It waits
   up to 30 seconds for a running pass; an unknown key or a pass that holds on exits 2, an alarm that already had a
   reaction or is fixed changes nothing.
 - `hk alarms tick --dry-run [--with-schedule] [--json]`: one pass now, printing every message it would send (`would send to
