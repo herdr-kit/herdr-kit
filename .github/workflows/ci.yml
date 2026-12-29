@@ -74,7 +74,8 @@ jobs:
   # End-to-end scenarios (tests/e2e): a new computer per scenario in a container, with real Herdr and mise.
   e2e:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    # A run takes about 14 minutes on a loaded self-hosted runner.
+    timeout-minutes: 25
     env:
       # One image tag per run: the docker daemon may be shared with other runners and repositories.
       HERDR_KIT_E2E_IMAGE: herdr-kit-e2e:${{ github.run_id }}-${{ github.run_attempt }}

@@ -159,3 +159,9 @@ def test_run_lane_light_and_status_counts(hk, lock_dir):
 def test_run_lane_bogus_is_a_usage_error(hk):
     got = hk("lanes", "run", "--lane", "bogus", "--", PY, "-c", "pass")
     assert got.returncode == 2 and "invalid choice" in got.stderr
+
+
+def test_cli_passes_heavy_patterns(hk):
+    got = hk("lanes", "run", "--lane", "light", "--", PY, "-c", "pass", "sim-test",
+             extra_config='heavy_patterns = ["sim-test$"]\n')
+    assert got.returncode == 0 and "heavy_patterns" in got.stderr and "ACQUIRED light slot" not in got.stderr

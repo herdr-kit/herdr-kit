@@ -5,6 +5,29 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.74.0
+
+`hk lanes run` takes a lane in the order the waiters arrived. One new key, `[lanes] heavy_patterns`, empty by default.
+
+- Each lane has a queue of its own under `lock_dir`; only the waiter at the front tries the lock. A priority label goes
+  first, but not ahead of a waiter that has waited `priority_yield_max_min` minutes. A dead or stopped waiter does not
+  hold the lane.
+- A run at its timeout passes waiters ahead of it that stay untouched for 6 s on a free lane. A `--lane light` call
+  of the exclusive lane's holder does not wait in the light queue. A lane left free for 30 s is tried out of turn,
+  so waiters that read different priority settings do not leave it idle.
+- The order holds among runs through `hk lanes run`. A tool that takes the same lock directory by itself writes no
+  ticket and can still get in first.
+- `hk lanes status` lists the waiters; the queued lines of `hk lanes run` name the position.
+- With `heavy_patterns` set, `hk lanes run --lane light` whose command line matches takes the exclusive lane.
+- Rollout: release. Nothing to set for the queue. Add `heavy_patterns` once every copy of `hk` that reads the config
+  is 0.74.0.
+- Rollback: remove `heavy_patterns` from `[lanes]`, then `hk compact install --release v0.73.0` (an install from
+  archives: `hk compact install --release-file` with the 0.73.0 archive, and its `SHA256SUMS` and
+  `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
+  `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.73.0` (with `HERDR_KIT_DIR`,
+  that folder). The command of an unpacked archive: run `sh <0.73.0 folder>/install.sh --in-place` from a terminal.
+  0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key: remove it first.
+
 ## 0.73.0
 
 Scheduled workflows that fail, miss their cron or skip their main job wake their owner. One new table,

@@ -184,12 +184,17 @@ def test_known_limits_cover_the_cross_wall_table_and_no_new_command():
     assert "No new command." in flat(entry())
     parser = cli.build_parser()
     sub = next(a for a in parser._actions if a.__class__.__name__ == "_SubParsersAction")
-    assert sorted(sub.choices) == sorted(COMMANDS_0_64_0)
+    assert sorted(sub.choices) == sorted([*COMMANDS_0_64_0, "repo-hygiene", "alarms"])   # 0.69.0 adds repo-hygiene, 0.71.0 alarms
     assert "`hk profile add --providers`" in flat(entry())                            # the flag is deferred, not added
     # the registry gains no pattern: `compact` is classed as a whole, so the two new keys are the class of their parents
     old_keys = set(json.loads(KEYS_0_64_0.read_text(encoding="utf-8")))
-    assert {k.pattern for k in keys.REGISTRY} - old_keys == {"profile.providers", "features.migrate_same_profile",   # the second: 0.66.2
-                                                             "features.input_guard"}                               # 0.70.3
+    new_keys = {k.pattern for k in keys.REGISTRY if k.pattern.split(".")[0] not in ("repo_hygiene", "alarm_bridge", "hook_watch")}   # own tests
+    assert new_keys - old_keys == {"profile.providers", "features.migrate_same_profile",
+                                                                      "lanes.lock_dir", "lanes.held_env", "lanes.owner_env",
+                                                                          "lanes.priority_prefixes", "lanes.priority_yield_max_min",
+                                                                          "lanes.light_slots", "lanes.light_held_env",
+                                                                          "lanes.heavy_patterns",      # this one: 0.74.0
+                                                                          "features.input_guard"}   # 0.66.2, 0.67.0, 0.68.0, 0.70.3
     assert keys.classify("compact.providers") == keys.classify("compact.restart_precheck_required")
     assert keys.classify("compact.rule.providers") == keys.classify("compact.rule.dry_run")
     assert keys.classify("compact.providers")[0] != keys.classify("profile.providers")[0]       # control: classes differ

@@ -582,6 +582,7 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
 # priority_yield_max_min = 45                    # minutes the other waiters stand aside for a priority waiter; 0 never
 # light_slots = 2                                # slots of the light lane
 # light_held_env = ["MY_LIGHT_HELD"]             # extra variables that mean "already inside a light slot"
+# heavy_patterns = ["\\bgradlew?\\b"]            # a light run whose command line matches takes the heavy lane
 ```
 
 - **The lock** is the directory `<lock_dir>/heavy-lane.lock`, made with `mkdir` (atomic on every POSIX filesystem). The
@@ -590,6 +591,19 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
   `[lanes] protect` defaults to that file. A waiter polls every 2 s, prints the holder when it enters the queue and
   one line every 120 s, and gives up after `--timeout-min` (default 120) with exit status 2 without having touched
   the lock. There is no preemption and no daemon: a running holder is never signalled by a waiter.
+- **Order.** Waiters take a lane in the order they arrived, one queue per lane. Each writes a ticket in
+  `<lock_dir>/heavy-lane.queue/` (light: `heavy-lane.light.queue/`), touches it on every poll and tries the lock only
+  when its ticket is at the front; for the light lane, when its place is within the number of slots that can be taken
+  now. The `mkdir` of the lock is still the only thing that grants. A priority label goes first, but not ahead of a
+  waiter that has waited `priority_yield_max_min` minutes (`0`: arrival order only). The ticket of a dead process is
+  removed, and one the reader has seen untouched for 120 s of its own monotonic clock is passed over, so a stopped
+  process does not hold the lane and a machine that slept keeps its order. A run whose timeout is too short to see
+  that does not give up on a free lane at once: it watches the tickets ahead for 6 s and takes the lane when none of
+  them is touched. A lane left free for 30 s is tried out of turn:
+  waiters that read different priority settings (changed while they wait) can each see the other ahead. A `--lane light` call of the exclusive lane's holder does not wait in the light queue, because the
+  exclusive lane is held until it ends. A queue that cannot be written prints one
+  warning and that waiter polls without a place. The order holds among runs through `hk lanes run`: a tool that takes
+  the lock directory by itself writes no ticket and can still get in first.
 - **The label** is `--owner`, else `HK_LANE_OWNER`, else the first set variable of `owner_env`, else `unknown-<pid>`.
   `abort` stops the holder only when its label is yours (`--as` names another one) and refuses, printing the real
   holder, otherwise. Never kill the wrapper by process name.
@@ -621,22 +635,29 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
   turns standing aside off. A marker whose waiter is gone (or whose pid was reused after `at`) is ignored and
   removed. Priority decides who tries the lock next, never who is signalled: a running holder is untouched. When `lock_dir` is
   shared with another implementation of the lock that has its own priority prefixes, set `priority_prefixes` to the same
-  list on both sides: the default is one prefix, `promote:`. With
-  several priority waiters the marker is the last one's; they keep their order among themselves by polling.
+  list on both sides: the default is one prefix, `promote:`. Among waiters of `hk lanes run` the queue decides (see
+  Order); the marker is for another implementation that shares `lock_dir`, and the marker of a waiter that has a ticket
+  is not stood aside for.
 - **The light lane.** `hk lanes run --lane light -- COMMAND` takes one of `light_slots` slots, the directories
   `<lock_dir>/heavy-lane.light/slot-0 …` (the first free one, in order), for work that may run beside other light
   work. The lane is independent of the exclusive lock: a slot can be held while the exclusive lock is, and neither
   waits for the other. A slot has the same `owner.json`, reaping and exit statuses as
-  the exclusive lock, and `abort --lane light` stops your own slots; the light lane has no priority, no marker and
-  does not set `HK_LANE_HELD`. A command inside a slot runs with `HK_LANE_LIGHT_HELD=<wrapper pid>` (and every
+  the exclusive lock, and `abort --lane light` stops your own slots; the light lane has a queue of its own, ordered
+  the same way, no marker, and does not set `HK_LANE_HELD`. A command inside a slot runs with `HK_LANE_LIGHT_HELD=<wrapper pid>` (and every
   `light_held_env` name set to it); a `hk lanes run --lane light` below it runs at once. If another tool shares
   `lock_dir`, set `light_slots` to the number of slots it uses: both count one `heavy-lane.light` directory, and
   `hk doctor` warns when it sees a slot beyond `light_slots`.
+- **Heavy commands.** `heavy_patterns` (regular expressions, default empty) is matched against the command line of
+  `hk lanes run --lane light`. A match takes the exclusive lane instead and says so; inside the heavy holder it runs at
+  once; inside a light slot it runs in that slot with a warning, because a slot is not upgraded. Only the command line
+  is matched, not what a script starts.
 - **Status.** `hk lanes status` prints the holder of the exclusive lane, one line per held light slot, the live
-  priority waiter, and ends with `exclusive: HELD|free; light: n/N` (`n` slots held by a live process out of `N`).
+  priority waiter, one line per queued waiter (`queue heavy #1: 'label' (pid N, waiting M min)`), and ends with
+  `exclusive: HELD|free; light: n/N` (`n` slots held by a live process out of `N`).
 - The resource gates (headroom, pressure) are not in this release.
 
 To roll back: stop using `hk lanes run`. The four keys of the priority queue and the light lane (`priority_prefixes`,
 `priority_yield_max_min`, `light_slots`, `light_held_env`) are unknown to a release before 0.68.0, which reports an
 unknown `[lanes]` key as a config error: set them only once every copy of `hk` that reads the config is 0.68.0, and
-remove them before going back to an earlier release.
+remove them before going back to an earlier release. The same holds for `heavy_patterns`, unknown before 0.74.0. A
+release before 0.74.0 writes no ticket and ignores the queue directories, so both kinds can share a `lock_dir`.

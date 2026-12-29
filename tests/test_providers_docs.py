@@ -219,6 +219,7 @@ def test_this_release_adds_no_command_and_no_other_key():
                                         "lanes.lock_dir", "lanes.held_env", "lanes.owner_env",      # these: 0.67.0
                                         "lanes.priority_prefixes", "lanes.priority_yield_max_min",
                                         "lanes.light_slots", "lanes.light_held_env",                 # these: 0.68.0
+                                        "lanes.heavy_patterns",      # this one: 0.74.0
                                         "features.input_guard"} | {                                  # 0.70.3
         k for k in now if k.split(".")[0] in ("repo_hygiene", "alarm_bridge", "hook_watch")}  # the last: 0.72.0
     assert len(old) > 100                                                 # positive control: the fixture is the registry

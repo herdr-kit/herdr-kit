@@ -775,7 +775,8 @@ def lanes_defaults():
     lock_dir = str(state_dir() / "lanes")
     return {"enabled": False, "dry_run": True, "patterns": list(DEFAULT_PATTERNS),
             "protect": lanes_protect_default(lock_dir), "lock_dir": lock_dir, "held_env": [], "owner_env": [],
-            "priority_prefixes": ["promote:"], "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": []}
+            "priority_prefixes": ["promote:"], "priority_yield_max_min": 45, "light_slots": 2, "light_held_env": [],
+            "heavy_patterns": []}
 
 
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -796,21 +797,23 @@ def load_lanes(raw, errors):
                 out[key] = st[key]
             else:
                 errors.append(f"lanes.{key}: use true or false")
-    if "patterns" in st:
-        pats = st["patterns"]
+    for key in ("patterns", "heavy_patterns"):
+        if key not in st:
+            continue
+        pats = st[key]
         if not isinstance(pats, list) or not all(isinstance(x, str) and x for x in pats):
-            errors.append("lanes.patterns: use a list of regular expressions")
+            errors.append(f"lanes.{key}: use a list of regular expressions")
+            continue
+        bad = []
+        for x in pats:
+            try:
+                re.compile(x)
+            except re.error:
+                bad.append(x)
+        if bad:
+            errors.append(f"lanes.{key}: not a regular expression: {', '.join(bad)}")
         else:
-            bad = []
-            for x in pats:
-                try:
-                    re.compile(x)
-                except re.error:
-                    bad.append(x)
-            if bad:
-                errors.append(f"lanes.patterns: not a regular expression: {', '.join(bad)}")
-            else:
-                out["patterns"] = list(pats)
+            out[key] = list(pats)
     if "lock_dir" in st:
         if isinstance(st["lock_dir"], str) and st["lock_dir"]:
             out["lock_dir"] = os.path.expanduser(st["lock_dir"])

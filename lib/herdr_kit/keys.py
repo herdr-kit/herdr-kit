@@ -276,6 +276,7 @@ REGISTRY = (
     Key("lanes.enabled", "user", "the daemon backgrounds heavy lanes while a heavy-lane lock is held"),
     Key("lanes.dry_run", "user", "log what the lane governor would do, change nothing"),
     Key("lanes.patterns", "user", "regular expressions naming heavy-lane commands"),
+    Key("lanes.heavy_patterns", "user", "commands that take the heavy lane even when a light slot was asked for"),
     Key("lanes.protect", "user", "owner.json files of the locks whose holder is protected"),
     Key("lanes.lock_dir", "user", "the directory of the heavy-lane lock and its audit log"),
     Key("lanes.held_env", "user", "environment variable names that mark a command as already running inside the heavy lane"),
