@@ -231,6 +231,7 @@ reference_url = "https://www.example.org/"  # read when `url` cannot be reached:
 agent = "agent-a"              # woken by the alarm
 equals = { status = "ok" }     # fields of the JSON answer and the values they must have
 same = [["services_count", "services_alive_count"]]   # pairs of number fields that must be equal
+rising = ["silent_newest_at"]   # times of the newest failure; a later one wakes again
 after = 2                      # bad reads in a row that open the alarm, good ones that end it
 ```
 
@@ -280,11 +281,18 @@ it is not running), with the rewake, escalation, `ack` and re-escalation of ever
 it (`how` `probe`). The message names the fields and values of your config, HTTP codes and the numbers of the `same`
 fields and of number fields of `equals`; the text of the answer goes into no message and no log.
 
+A field of `rising` says when the newest failure began: epoch seconds or an ISO 8601 time with a time zone, `null`
+when there is none. A missing field or any other value makes the read bad; a time alone never does. The alarm keeps the
+latest time of each field. A later one counts like a grown gap (below): a failure that replaced another one is told,
+though the count is the same. A field with no kept time counts any time as later. A time more than 5 minutes ahead
+of this machine's clock makes the read bad and is not kept. A service that keeps failing and recovering next to one
+that stays down gets a later time each time, so it wakes again each time it stays failed for `after` reads.
+
 The gap is the sum of the differences of the `same` pairs and of the number fields of `equals` from their values (so
 `silent = 0` counts what is silent). When it stays above the one already reported for `after`
 reads, the alarm counts a recurrence and wakes as new, also after an `ack`: something else failed. A failure that comes
-while another one heals leaves the gap equal and wakes nobody, so the owner of an open probe alarm looks at the service
-again from time to time.
+while another one heals leaves the gap equal and wakes nobody unless a `rising` field shows it, so without one the owner
+of an open probe alarm looks at the service again from time to time.
 
 When `url` cannot be reached, `reference_url` is read. No answer from either means this machine is offline: the read
 counts for nothing, nobody is woken, the counts start again, and `alarm_probe_offline` and later `alarm_probe_online`

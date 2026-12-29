@@ -226,14 +226,15 @@ PROBE = ('[alarm_bridge]\n[[alarm_bridge.probe]]\nname = "svc"\nurl = "https://s
 def test_probe_loads_with_defaults(home, write_config):
     assert load(write_config, home, PROBE).alarm_bridge["probes"] == [
         {"name": "svc", "url": "https://svc.example/health", "reference_url": "https://ref.example/", "agent": "agent-a",
-         "equals": {}, "same": [], "after": 2}]
+         "equals": {}, "same": [], "rising": [], "after": 2}]
 
 
 def test_probe_loads_its_rules(home, write_config):
     probe = load(write_config, home, PROBE + 'equals = { status = "ok", up = true }\n'
-                                             'same = [["count", "alive"]]\nafter = 3\n').alarm_bridge["probes"][0]
+                                             'same = [["count", "alive"]]\nrising = ["since"]\nafter = 3\n').alarm_bridge["probes"][0]
     assert probe["equals"] == {"status": "ok", "up": True}
     assert probe["same"] == [["count", "alive"]]
+    assert probe["rising"] == ["since"]
     assert probe["after"] == 3
 
 
@@ -249,6 +250,8 @@ def test_probe_loads_its_rules(home, write_config):
     ('agent = "agent-a"\n', 'agent = "agent-a"\nafter = 0\n', "alarm_bridge.probe[0].after"),
     ('agent = "agent-a"\n', 'agent = "agent-a"\nequals = { status = 1.5 }\n', "alarm_bridge.probe[0].equals"),
     ('agent = "agent-a"\n', 'agent = "agent-a"\nsame = [["count"]]\n', "alarm_bridge.probe[0].same"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nrising = "since"\n', "alarm_bridge.probe[0].rising"),
+    ('agent = "agent-a"\n', 'agent = "agent-a"\nrising = ["a b"]\n', "alarm_bridge.probe[0].rising"),
     ('agent = "agent-a"\n', 'agent = "agent-a"\nfoo = 1\n', "alarm_bridge.probe[0]: unknown key(s) foo"),
 ])
 def test_probe_errors(home, write_config, old, new, message):

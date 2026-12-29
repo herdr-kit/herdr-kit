@@ -19,6 +19,10 @@ and `hk lanes run --min-free-mb`.
 - `hk lanes status`, the lane's messages and audit log and the daemon's lane lines show a program and fixed words
   (`go test ...`) instead of other processes' arguments. A restart's launch line shows `...` for inline JSON and
   prompts. The daemon log and the lane audit log are readable by their owner only.
+- A probe can name `rising` fields, the time its newest failure began: an open alarm wakes its owner again when that
+  time gets later, so a failure that replaces another one is told although the count stays the same. New key
+  `[[alarm_bridge.probe]] rising`, empty by default; add it once the daemon runs 0.75.0 (0.74.0 reports it as an unknown
+  key, so remove it before going back).
 - Rollout: release. Nothing changes until `[lanes] gates` lists a gate. Add `gates`, `[lanes.headroom]` or
   `[lanes.pressure]`, or pass `--min-free-mb`, once every copy of `hk` that reads the config or runs the command is
   0.75.0. Read the verdicts in `hk lanes status` before you list a gate.

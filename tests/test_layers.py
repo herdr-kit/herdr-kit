@@ -622,7 +622,7 @@ SCHEMA = (
     + [("alarm_bridge.probe[].name", "svc"), ("alarm_bridge.probe[].url", "https://svc.example/health"),
        ("alarm_bridge.probe[].reference_url", "https://ref.example/"), ("alarm_bridge.probe[].agent", "agent-a"),
        ("alarm_bridge.probe[].equals", {"status": "ok"}), ("alarm_bridge.probe[].same", [["a", "b"]]),
-       ("alarm_bridge.probe[].after", 2)]
+       ("alarm_bridge.probe[].rising", ["newest_at"]), ("alarm_bridge.probe[].after", 2)]
     + [("alarm_bridge.schedule.enabled", True), ("alarm_bridge.schedule.every_hours", 24),
        ("alarm_bridge.schedule.grace_hours", 6), ("alarm_bridge.schedule.streak", 2),
        ("alarm_bridge.schedule.skip[].repo", "acme/*"), ("alarm_bridge.schedule.skip[].reasons", ["red"]),

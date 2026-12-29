@@ -236,6 +236,7 @@ table:
 | `alarm_bridge.probe.equals` | user | never | fields of a probe's answer and the values they must have |
 | `alarm_bridge.probe.name` | user | never | the name of a probe, in its alarm key |
 | `alarm_bridge.probe.reference_url` | user | never | the https URL read to tell that the machine is offline |
+| `alarm_bridge.probe.rising` | user | never | time fields of a probe's answer whose later value wakes again |
 | `alarm_bridge.probe.same` | user | never | pairs of number fields of a probe's answer that must be equal |
 | `alarm_bridge.probe.url` | user | never | the https URL a probe reads |
 | `alarm_bridge.reescalate_hours` | user | never | how often notify hears of an alarm still open after its reaction |
