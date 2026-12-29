@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """The lane governor: while a process holds the exclusive heavy-lane lock, every other heavy lane of the user runs in
-Darwin background (E cores, throttled I/O); when nobody holds it, what the governor backgrounded runs normally again.
+Darwin background (E cores, throttled I/O), except the holders of light-lane slots; when nobody holds the lock, what the
+governor backgrounded runs normally again.
 
 Only Darwin background is used, never nice: a non-root process cannot lower nice again, so a lane niced while it
 waited for the lock would keep the penalty as the holder. Background is cleared as easily as it is set. A process is in
@@ -18,6 +19,8 @@ from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .lane_lock import light_lane
+from .lane_lock import read_owner as read_lock_owner
 from .procargs import brief
 
 Proc = namedtuple("Proc", "pid ppid pgid uid pri start command")
@@ -165,13 +168,22 @@ def owned(procs, ours, uid):
     return out
 
 
-def plan(procs, patterns, owners, uid, ours=None):
+def _shielded(procs, owners, beside, uid):
+    """The user's processes the governor leaves at normal priority: the runs of `owners` and, only while one of those is
+    alive, the runs of `beside` (light-lane holders, which never push anything to background themselves)."""
+    out = {pid for pid in protected_pids(procs, owners) if procs[pid].uid == uid}
+    if out:
+        out |= {pid for pid in protected_pids(procs, beside) if procs[pid].uid == uid}
+    return out
+
+
+def plan(procs, patterns, owners, uid, ours=None, beside=()):
     """[(action, pid, pattern)], action "background" or "release", sorted by pid. `ours` ({pid: start}): processes
     the governor put in background before. Only those and their descendants are ever released, even after they left
     their lane tree; a process in background for another reason (taskpolicy -b, launchd) keeps it."""
     lane = lane_pids(procs, patterns, uid)
     mine = owned(procs, ours or {}, uid)
-    shielded = {pid for pid in protected_pids(procs, owners) if procs[pid].uid == uid}
+    shielded = _shielded(procs, owners, beside, uid)
     actions = []
     if shielded:
         for pid, pattern in lane.items():
@@ -256,7 +268,8 @@ def tick(cfg, run_ps=run_ps, setprio=os.setpriority, log=None, state_path=None, 
             return []
         procs = parse_ps(run_ps(), clock())
         owners = _owners(st) if st["enabled"] else []
-        actions = plan(procs, st["patterns"], owners, uid, ours=state["ours"])
+        beside = _light(st) if st["enabled"] else []
+        actions = plan(procs, st["patterns"], owners, uid, ours=state["ours"], beside=beside)
         dry = st["enabled"] and st["dry_run"]
         done = actions if dry else apply(actions, setprio)
         said = set()
@@ -289,13 +302,19 @@ def _owners(st):
     return [o for o in (read_owner(p) for p in st["protect"]) if o]
 
 
+def _light(st):
+    """The owner.json of every held slot of the light lane of `lock_dir`."""
+    owners = (read_lock_owner(light_lane(st["lock_dir"], n)) for n in range(st["light_slots"]))
+    return [o for o in owners if o]
+
+
 def status(cfg, run_ps=run_ps, uid=None, state_path=None, clock=time.time):
     """One line per lane or protected process (pid, PRI, state, pattern, program), then what the next tick does."""
     st = cfg.lanes
     uid = os.getuid() if uid is None else uid
     procs = parse_ps(run_ps(), clock())
     lane = lane_pids(procs, st["patterns"], uid)
-    shielded = {p for p in protected_pids(procs, _owners(st)) if procs[p].uid == uid} if st["enabled"] else set()
+    shielded = _shielded(procs, _owners(st), _light(st), uid) if st["enabled"] else set()
     lines = []
     for pid in sorted(set(lane) | shielded):
         p = procs[pid]
@@ -304,7 +323,8 @@ def status(cfg, run_ps=run_ps, uid=None, state_path=None, clock=time.time):
     if not st["enabled"]:
         lines.append("next tick: off")
     else:
-        actions = plan(procs, st["patterns"], _owners(st), uid, ours=load_state(state_path or default_state_path())["ours"])
+        actions = plan(procs, st["patterns"], _owners(st), uid, beside=_light(st),
+                       ours=load_state(state_path or default_state_path())["ours"])
         n = sum(a == "background" for a, _, _ in actions)
         lines.append(f"next tick: {n} background, {len(actions) - n} release" + (" (dry run)" if st["dry_run"] else ""))
     return "\n".join(lines)

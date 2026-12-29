@@ -611,7 +611,9 @@ Register it per Claude profile in `settings.json` (event `SessionStart`):
 Long test runs fail when other agents' test runs take the CPU at the same time. If your machine already serialises
 heavy runs with a mkdir lock that records its holder in an `owner.json` (`pid`, `childPid`, `pgid`), the compact
 daemon can give the holder the CPU: while the lock is held, every other heavy lane of yours runs in Darwin background
-(E cores, throttled I/O; what `taskpolicy -b` does). When nobody holds the lock, what the governor put in background
+(E cores, throttled I/O; what `taskpolicy -b` does). The holders of light-lane slots of `lock_dir` (`hk lanes run
+--lane light`) are the exception: they keep normal priority, at most `light_slots` of them beside the holder, and a
+light holder on its own puts nothing into the background. When nobody holds the lock, what the governor put in background
 (and the children that inherited it) runs normally again; a process in background for another reason (`taskpolicy -b`,
 a launchd `Background` job) keeps it. The governor remembers each process it backgrounded by pid and start time, so a
 reused pid is never released. Nothing is stopped, killed or reniced, and only processes inside lane trees are changed.
