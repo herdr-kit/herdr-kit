@@ -26,6 +26,9 @@ and `hk lanes run --min-free-mb`.
 - Outside a Herdr pane `hk inbox send` takes a bare agent name (`hk inbox send --from nightly api "..."`) and finds
   the one running session that holds the agent, so a script keeps reaching it after a handoff. None or several: refused
   with the addresses to choose from. Behind a pool wall nothing is looked up. Inside a pane nothing changes.
+- Fixed: `hk inbox send --wake` to an agent the daemon was clearing failed (`agent_not_found`, or "no agent"),
+  because the pane has no name for a few seconds after the `/clear`. The wake is now owed and typed after the
+  resume.
 - Fixed: a priority waiter (`[lanes] priority_prefixes`) that started to wait while another waiter was taking its turn
   could be overtaken by that waiter when the lane came free at the same moment.
 - `[[idle_watch.agent]] pr_authors`: pull requests of further authors, a GitHub App too, count as the agent's

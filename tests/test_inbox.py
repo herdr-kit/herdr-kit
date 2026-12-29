@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from herdr_kit import cli, i18n, inbox
+from herdr_kit import cli, compact, herdr, i18n, inbox
 
 AGENTS = [{"name": "alice", "pane_id": "w1:p1", "agent_status": "idle", "workspace_id": "w1"},
           {"name": "bob", "pane_id": "w1:p2", "agent_status": "working", "workspace_id": "w1"}]
@@ -1020,3 +1020,42 @@ def test_a_bare_name_wrong_only_in_case_gets_the_address_hint(home, fake_herdr):
     fake_herdr.set(holding("s1"))
     with pytest.raises(inbox.InboxError, match=r"did you mean 'bob'"):
         inbox.send("Bob", "x", sender="timer")
+
+
+def clear_window(home, fake_herdr, kind="clear"):
+    """Bob's pane between the daemon's /clear and the tick that gives it its name back."""
+    agents = [AGENTS[0], {**AGENTS[1], "name": None}]
+    fake_herdr.set({"sessions": {"s1": {"running": True, "workspaces": [], "agents": agents}}})
+    compact.root().mkdir(parents=True, exist_ok=True)
+    (compact.root() / "state.json").write_text(json.dumps(
+        {"s1/w1:p2": {"agent": "bob", "inflight": {"kind": kind}}}))
+
+
+def test_a_wake_during_the_daemons_clear_is_owed_not_failed(pane, fake_herdr, home, capsys, monkeypatch):
+    def not_found(*args, **kw):
+        raise herdr.HerdrError("herdr agent prompt failed: agent_not_found")
+    pane("alice")
+    clear_window(home, fake_herdr)
+    monkeypatch.setattr(herdr, "prompt", not_found)
+    assert cli.main(["inbox", "send", "bob", "slot is yours", "--wake"]) == 0
+    out = capsys.readouterr().out
+    assert "not woken: its pane is being cleared" in out and "do not send it again" in out
+    assert [m["body"] for _, m in inbox.held("s1", "bob")] == ["slot is yours"]
+
+
+def test_an_unnamed_pane_without_a_clear_in_flight_still_refuses(pane, fake_herdr, home):
+    pane("alice")
+    clear_window(home, fake_herdr, kind="compact")
+    with pytest.raises(inbox.InboxError, match="no agent bob"):
+        inbox.send("bob", "slot is yours", wake=True)
+
+
+def test_a_timed_out_wake_during_the_clear_stays_a_failure(pane, fake_herdr, home, monkeypatch):
+    def timed_out(*args, **kw):
+        raise herdr.HerdrError("herdr agent prompt timed out")     # it may have typed: owing it could type it twice
+    pane("alice")
+    clear_window(home, fake_herdr)
+    monkeypatch.setattr(herdr, "prompt", timed_out)
+    msg, err = inbox.send("bob", "slot is yours", wake=True)
+    assert err == "herdr agent prompt timed out" and "held" not in msg
+    assert inbox.held("s1", "bob") == []

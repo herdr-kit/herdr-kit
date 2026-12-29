@@ -2194,6 +2194,32 @@ def inbox_message(body, at, name="1-aa", sender="lead-desk"):
 NUDGE = '[inbox]\nidle_nudge_minutes = 15\n[msg_policy]\nunlimited = ["lead-desk"]\n'
 
 
+def test_a_wake_sent_during_our_clear_is_typed_once_after_the_resume(env, monkeypatch):
+    from herdr_kit import herdr, inbox
+
+    def not_found(*args, **kw):
+        raise herdr.HerdrError("herdr agent prompt failed: agent_not_found")
+    cfg = env.config(extra="[inbox]\nidle_nudge_minutes = 0\n")
+    env.agent()
+    run(cfg, T0)
+    run(cfg, T0 + 61)
+    env.write_default_state(T0 + 70)
+    ident = env.ready(T0 + 75, "clear")
+    assert run(cfg, T0 + 80)[0]["action"] == "clear"
+    env.agent(sid="sid-2", ctx=40_000, updated=T0 + 85, name=None)
+    with monkeypatch.context() as m:
+        m.setattr(herdr, "prompt", not_found)
+        msg, err = inbox.send("s1/reviewer", "OPEN-045?", sender="operator", wake=True)
+    assert err is None and msg["clearing"] is True
+    assert run(cfg, T0 + 90)[0]["action"] == "resume"
+    env.agent(sid="sid-2", ctx=42_000, updated=T0 + 92)
+    assert nudges(env) == []                                   # not into a pane whose resume is in flight
+    env.say(T0 + 95, f"RESUMED id={ident} state={env.default_state()}", sid="sid-2")
+    for at in (100, 130, 160):
+        run(cfg, T0 + at)
+    assert len(nudges(env)) == 1 and inbox.pending("s1", "reviewer") == []
+
+
 def nudges(env):
     return [p for p in env.prompts() if "OPEN-045" in p]
 
