@@ -1515,7 +1515,7 @@ def load_repo_hygiene(raw, errors):
 
 
 ALARM_BRIDGE_OWNER_KEYS = {"repo", "workflow", "agent"}
-ALARM_BRIDGE_PROBE_KEYS = {"name", "url", "reference_url", "agent", "equals", "same", "after"}
+ALARM_BRIDGE_PROBE_KEYS = {"name", "url", "reference_url", "agent", "equals", "same", "rising", "after"}
 ALARM_BRIDGE_PROBE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 ALARM_BRIDGE_FIELD_RE = re.compile(r"[A-Za-z0-9_.-]{1,60}")
 ALARM_BRIDGE_LABEL_RE = re.compile(r"[A-Za-z0-9._:-]{1,50}")
@@ -1662,7 +1662,8 @@ def _probe_url(v) -> bool:
 def load_alarm_bridge_probes(items, errors):
     """[[alarm_bridge.probe]]: each pass the bridge reads `url` (no credentials) and after `after` bad reads in a row
     (default 2) opens an alarm for `agent`. A read is bad unless it is HTTP 200 with a JSON object in which every field
-    of `equals` has that value and the two number fields of every pair in `same` are equal. `reference_url` is read when
+    of `equals` has that value, the two number fields of every pair in `same` are equal and every field of `rising` is a
+    time or null; a later time in one of those wakes an open alarm again. `reference_url` is read when
     `url` cannot be reached, to tell a machine that is offline from a service that is down."""
     from . import inbox          # inbox imports config
     if not isinstance(items, list):
@@ -1699,12 +1700,17 @@ def load_alarm_bridge_probes(items, errors):
         if not isinstance(same, list) or not all(isinstance(pair, list) and len(pair) == 2 and all(
                 isinstance(f, str) and ALARM_BRIDGE_FIELD_RE.fullmatch(f) for f in pair) for pair in same):
             errors.append(f"{where}.same: use a list of pairs of field names")
+        rising = p.get("rising", [])
+        if not isinstance(rising, list) or not all(isinstance(f, str) and ALARM_BRIDGE_FIELD_RE.fullmatch(f)
+                                                   for f in rising):
+            errors.append(f"{where}.rising: use a list of field names")
         after = p.get("after", 2)
         if not isinstance(after, int) or isinstance(after, bool) or after < 1:
             errors.append(f"{where}.after: use a whole number, 1 or more")
         if len(errors) == before:
             out.append({"name": name, "url": p["url"], "reference_url": p["reference_url"], "agent": agent,
-                        "equals": dict(equals), "same": [list(pair) for pair in same], "after": after})
+                        "equals": dict(equals), "same": [list(pair) for pair in same], "rising": list(rising),
+                        "after": after})
     return out
 
 

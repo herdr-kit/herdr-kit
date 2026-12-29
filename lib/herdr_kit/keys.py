@@ -257,6 +257,7 @@ REGISTRY = (
     Key("alarm_bridge.probe.agent", "user", "the agent woken by a probe's alarm"),
     Key("alarm_bridge.probe.equals", "user", "fields of a probe's answer and the values they must have"),
     Key("alarm_bridge.probe.same", "user", "pairs of number fields of a probe's answer that must be equal"),
+    Key("alarm_bridge.probe.rising", "user", "time fields of a probe's answer whose later value wakes again"),
     Key("alarm_bridge.probe.after", "user", "how many bad reads in a row open a probe's alarm"),
     Key("alarm_bridge.schedule", "user", "the alarm bridge also reads scheduled workflows that are red, missed or skipped", node=True),
     Key("alarm_bridge.schedule.enabled", "user", "turns the scheduled-workflow source on"),

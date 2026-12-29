@@ -9,12 +9,14 @@ import math
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 
 from .compact import iso
 
 TIMEOUT = 10.0               # seconds for one read
 BODY_MAX = 64 * 1024         # bytes of an answer read
 NUMBER_MAX = 10 ** 12        # a `same` field beyond this (or not finite) is no number
+AHEAD_MAX = 5 * 60           # seconds a `rising` time may be ahead of this clock
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -50,15 +52,27 @@ def _number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= NUMBER_MAX
 
 
+def _mark(v) -> float | None:
+    """Epoch seconds of a `rising` value: a number of seconds or an ISO 8601 time with a zone, else None."""
+    if isinstance(v, str) and len(v) <= 40:
+        try:
+            at = datetime.fromisoformat(v)
+            v = at.timestamp() if at.tzinfo else None
+        except (ValueError, OverflowError):
+            return None
+    return float(v) if _number(v) else None
+
+
 def _result(problem=None, gap=None, offline=False):
     return {"offline": offline, "problem": problem, "gap": gap}
 
 
-def read(probe, get=fetch) -> dict:
+def read(probe, get=fetch, now=None) -> dict:
     """One read of `probe`: {"offline", "problem", "gap"}. `problem` is None for a good answer. `gap` is the sum of the
     differences of the `same` pairs and of the number fields of `equals` from their values, None when one of them could
-    not be read. `offline` (neither `url` nor `reference_url`
-    could be reached) is no statement about the service."""
+    not be read. `offline` (neither `url` nor `reference_url` could be reached) is no statement about the service. A
+    probe with `rising` fields also gets "marks": {field: epoch seconds} of the ones that are not null, when the answer
+    is a JSON object."""
     status, body = get(probe["url"])
     if status is None:
         if get(probe["reference_url"])[0] is None:
@@ -97,7 +111,22 @@ def read(probe, get=fetch) -> dict:
         elif doc[pair[0]] != doc[pair[1]]:
             problems.append(f"{pair[0]} {doc[pair[0]]}, {pair[1]} {doc[pair[1]]}")
             gap += abs(doc[pair[0]] - doc[pair[1]])
-    return _result("; ".join(problems) or None, gap if whole else None)
+    marks = {}
+    for field in probe.get("rising") or []:
+        if field not in doc:
+            problems.append(f"field {field} missing")
+        elif doc[field] is not None:
+            mark = _mark(doc[field])
+            if mark is None:
+                problems.append(f"field {field} is not a time")
+            elif mark > (time.time() if now is None else now) + AHEAD_MAX:
+                problems.append(f"field {field} is in the future")       # kept, it would hide every later one
+            else:
+                marks[field] = mark
+    got = _result("; ".join(problems) or None, gap if whole else None)
+    if probe.get("rising"):
+        got["marks"] = marks
+    return got
 
 
 # --- the alarms -------------------------------------------------------------------------------------------------------
@@ -120,7 +149,7 @@ def _record(probe, st, got, now):
     return {"kind": "probe", "repo": name, "workflow": None, "owner": probe["agent"], "url": probe["url"],
             "title": got["problem"], "raised": st["first_bad"], "opened": now, "woken": [], "to": [], "escalated": None,
             "reacted": None, "fixed": None, "recurrences": 0, "linked": None, "backlog": False, "blocked": {},
-            "gap": got["gap"] or 0}
+            "gap": got["gap"] or 0, **({"marks": got.get("marks", {})} if probe.get("rising") else {})}
 
 
 def _keep(cfg, probe, st, got, alarms, now, emit):
@@ -159,13 +188,18 @@ def _keep(cfg, probe, st, got, alarms, now, emit):
             alarms[key] = _record(probe, st, got, now)
         return
     rec["title"] = got["problem"]
-    if got["gap"] is None or got["gap"] <= rec.get("gap", 0):
+    kept, marks = rec.get("marks") or {}, got.get("marks") or {}
+    later = {f: m for f, m in marks.items() if f not in kept or m > kept[f]}
+    wider = got["gap"] is not None and got["gap"] > rec.get("gap", 0)
+    if not (wider or later):
         st["high"] = 0
         return
     st["high"] = st.get("high", 0) + 1
-    if st["high"] >= after:                      # more is down than was reported: woken as new, also after a reaction
-        rec.update(gap=got["gap"], woken=[], to=[], escalated=None, reacted=None, blocked={},
-                   recurrences=rec.get("recurrences", 0) + 1)
+    if st["high"] >= after:          # more is down than was reported, or something newer: woken as new, also after a reaction
+        if later:
+            rec["marks"] = {**kept, **later}
+        rec.update(gap=rec.get("gap", 0) if got["gap"] is None else got["gap"], woken=[], to=[], escalated=None,
+                   reacted=None, blocked={}, recurrences=rec.get("recurrences", 0) + 1)
         rec.pop("reescalated", None)
         rec.pop("recurred", None)
         st["high"] = 0
@@ -199,7 +233,7 @@ def apply(cfg, state, alarms, now, get, emit) -> list[dict]:
         st = dict(known[name]) if isinstance(known.get(name), dict) else {}
         table[name] = st
         try:
-            got = read(probe, get)
+            got = read(probe, get, now)
         except Exception as err:     # noqa: BLE001 - one probe stops neither the others nor the GitHub sources
             _emit(cfg, probe, "alarm_bridge_failed", now, emit, step="probe", error=f"{type(err).__name__}: {err}"[:300])
             continue
