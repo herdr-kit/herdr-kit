@@ -79,10 +79,14 @@ pr_branch_not = "^chore/tracking-hygiene"   # head branches that are another age
 [[idle_watch.agent]]
 name = "api-hygiene"
 pr_branch = "^chore/tracking-hygiene"       # only these head branches count as this agent's PRs
+pr_authors = ["app/build-bot"]              # PRs a GitHub App (or another login) opens count too, while fresh
 ```
 
-An agent counts as stalled when its status is `idle` for `idle_minutes` and none of the author's open PRs in its folder
-(`gh pr list --author @me`) has a head branch matching `pr_branch` and not `pr_branch_not`. A background shell,
+An agent counts as stalled when its status is `idle` for `idle_minutes` and no counted open PR in its folder has a
+head branch matching `pr_branch` and not `pr_branch_not`. Counted are the PRs of the gh account
+(`gh pr list --author @me`), however old, and those of the entry's `pr_authors` (logins, or `app/<name>` for a GitHub
+App) that were updated in the last 2 hours; an App is often shared and keeps PRs open for days, so an older one says
+nothing about this agent. Since 0.75.0; older releases report `pr_authors` as an unknown key. A background shell,
 Monitor or subagent the agent waits for counts as work, read from its transcript, until 2 hours after its start: no
 wake in that time, and `idle_minutes` count from the moment it ends. A task older than that no longer counts, so a hung
 process still leads to a wake. When `gh` cannot answer, the PR condition is

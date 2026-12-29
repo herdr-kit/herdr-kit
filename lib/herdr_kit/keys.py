@@ -213,6 +213,7 @@ REGISTRY = (
     Key("idle_watch.message", "user", "the text of the wake an idle agent gets"),
     Key("idle_watch.pr_branch", "user", "head branches of the author's PRs that count as this agent's own"),
     Key("idle_watch.pr_branch_not", "user", "head branches of the author's PRs that are another agent's"),
+    Key("idle_watch.pr_authors", "user", "further PR authors, a GitHub App too, whose fresh PRs count as the agent's"),
     Key("repo_hygiene", "user", "the daemon walks the repos of your organisations and reports stale PRs and branches", node=True),
     Key("repo_hygiene.enabled", "user", "turns the repository hygiene watch on"),
     Key("repo_hygiene.every_minutes", "user", "how often the repositories are checked"),

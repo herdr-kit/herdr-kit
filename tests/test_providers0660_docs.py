@@ -196,6 +196,7 @@ def test_known_limits_cover_the_cross_wall_table_and_no_new_command():
                                                                           "lanes.priority_prefixes", "lanes.priority_yield_max_min",
                                                                           "lanes.light_slots", "lanes.light_held_env",
                                                                           "lanes.heavy_patterns",      # this one: 0.74.0
+                                                                          "idle_watch.pr_authors",     # this one: 0.75.0
                                                                           "features.input_guard"}   # 0.66.2, 0.67.0, 0.68.0, 0.70.3
     assert keys.classify("compact.providers") == keys.classify("compact.restart_precheck_required")
     assert keys.classify("compact.rule.providers") == keys.classify("compact.rule.dry_run")

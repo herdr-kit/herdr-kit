@@ -3,6 +3,9 @@
 
 """[idle_watch]: the daemon wakes a named agent that sat idle with no open PR of its own (config and tick)."""
 import json
+import os
+import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -63,6 +66,18 @@ def test_idle_watch_parses_agents_and_filters(home, write_config):
 ])
 def test_idle_watch_config_errors(home, write_config, extra, text):
     assert text in load_error(write_config, home, extra)
+
+
+def test_idle_watch_parses_further_pr_authors(home, write_config):
+    cfg = load(write_config, home, SECTION + 'pr_authors = ["app/build-bot", "second_login"]\n'
+               '[[idle_watch.agent]]\nname = "api-hygiene"\n')
+    a, b = cfg.idle_watch["agents"]
+    assert a["pr_authors"] == ["app/build-bot", "second_login"] and b["pr_authors"] == []
+
+
+@pytest.mark.parametrize("value", ['"app/x"', "[1]", '[""]', '["--web"]', '["a b"]', '["@me"]', '["x/y"]'])
+def test_idle_watch_refuses_a_pr_author_that_is_not_a_login(home, write_config, value):
+    assert "pr_authors: use a list" in load_error(write_config, home, SECTION + f"pr_authors = {value}\n")
 
 
 class World:
@@ -504,3 +519,85 @@ def test_idle_watch_alarm_is_not_sent_to_another_pools_coordinator_and_is_logged
     assert [a[0] for a in alarms if "wanda" in a[1]] == ["sw"]                    # the desktop alarm still says it
     assert [w["agent"] for w in walls] == ["wanda", "wanda"]                      # the wake's copy and the alarm
     assert all("pool work" in w["reason"] for w in walls)
+
+
+NOW = 1_800_000_000
+
+
+def pr(head, minutes_ago):
+    return {"headRefName": head,
+            "updatedAt": datetime.fromtimestamp(NOW - minutes_ago * MIN, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def fake_gh(tmp_path, monkeypatch, answers):
+    """A `gh` on PATH: `pr list --author <a>` prints answers[a], and fails for an author that is not there."""
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    (d / "answers.json").write_text(json.dumps(answers))
+    gh = d / "gh"
+    gh.write_text(f"#!{sys.executable}\n"
+                  "import json, pathlib, sys\n"
+                  "here = pathlib.Path(__file__).parent\n"
+                  "with open(here / 'calls', 'a') as f:\n"
+                  "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                  "answers = json.loads((here / 'answers.json').read_text())\n"
+                  "author = sys.argv[sys.argv.index('--author') + 1]\n"
+                  "if author not in answers:\n"
+                  "    sys.exit(1)\n"
+                  "print(json.dumps(answers[author]))\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    return d
+
+
+def authors_asked(bin_dir):
+    calls = [json.loads(line) for line in (bin_dir / "calls").read_text().splitlines()]
+    return [c[c.index("--author") + 1] for c in calls]
+
+
+def test_open_prs_asks_only_for_the_gh_account_by_default(tmp_path, monkeypatch):
+    d = fake_gh(tmp_path, monkeypatch, {"@me": [pr("mine", 5000)]})
+    assert idlewatch.open_prs(str(tmp_path)) == ["mine"]
+    assert authors_asked(d) == ["@me"]
+
+
+def test_a_further_authors_pr_counts_only_while_it_is_fresh(tmp_path, monkeypatch):
+    fake_gh(tmp_path, monkeypatch, {"@me": [pr("mine", 5000)],
+                                    "app/bot": [pr("new", 119), pr("old", 121), {"headRefName": "undated"},
+                                                {"headRefName": "garbled", "updatedAt": "soon"}]})
+    assert idlewatch.open_prs(str(tmp_path), ["app/bot"], NOW) == ["mine", "new"]
+
+
+@pytest.mark.parametrize("answers, expected", [
+    ({"app/bot": [pr("new", 5)]}, ["new"]),
+    ({"@me": [pr("mine", 5)]}, ["mine"]),
+    ({}, None),
+])
+def test_a_query_that_fails_leaves_only_its_author_out(tmp_path, monkeypatch, answers, expected):
+    fake_gh(tmp_path, monkeypatch, answers)
+    assert idlewatch.open_prs(str(tmp_path), ["app/bot"], NOW) == expected
+
+
+def apps_tick(home, write_config, tmp_path, extra):
+    cfg = load(write_config, home, SECTION + extra)
+    sent = []
+
+    def agents():
+        return {"api-main": ("sess", {"name": "api-main", "agent_status": "idle", "state_change_seq": 1,
+                                      "cwd": str(tmp_path), "pane_id": "p"})}
+
+    for now in (NOW - 20 * MIN, NOW):
+        idlewatch.tick(cfg, now, agents=agents, path=tmp_path / "idle.json", background=lambda *a: [],
+                       send=lambda to, body, wake: sent.append(wake), alarm=lambda s, t: None)
+    return sent
+
+
+@pytest.mark.parametrize("extra, woken", [
+    ('', True),
+    ('pr_authors = ["app/bot"]\n', False),
+    ('pr_authors = ["app/bot"]\npr_branch_not = "^lane-b/"\n', True),
+])
+def test_a_fresh_app_pr_of_its_own_keeps_the_agent_from_being_woken(home, write_config, tmp_path, monkeypatch,
+                                                                    extra, woken):
+    fake_gh(tmp_path, monkeypatch, {"@me": [], "app/bot": [pr("lane-b/fix", 5)]})
+    assert apps_tick(home, write_config, tmp_path, extra) == ([True] if woken else [])

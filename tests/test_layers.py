@@ -607,7 +607,8 @@ SCHEMA = (
     + [("inbox.idle_nudge_minutes", 15)]
     + [("idle_watch.enabled", True), ("idle_watch.idle_minutes", 20), ("idle_watch.wakes_before_alarm", 2),
        ("idle_watch.notify", "hq"), ("idle_watch.agent[].name", "a"), ("idle_watch.agent[].message", "[wake:REQUEST] x"),
-       ("idle_watch.agent[].pr_branch", "^x"), ("idle_watch.agent[].pr_branch_not", "^y")]
+       ("idle_watch.agent[].pr_branch", "^x"), ("idle_watch.agent[].pr_branch_not", "^y"),
+       ("idle_watch.agent[].pr_authors", ["app/x"])]
     + [("repo_hygiene.enabled", True), ("repo_hygiene.every_minutes", 120), ("repo_hygiene.orgs", ["acme"]),
        ("repo_hygiene.notify", "hq"), ("repo_hygiene.pr_open_hours", 48), ("repo_hygiene.red_check_hours", 24),
        ("repo_hygiene.bot_duplicates", 2), ("repo_hygiene.dedup_hours", 24), ("repo_hygiene.skip_repos", ["acme/x"]),

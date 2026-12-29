@@ -7,9 +7,11 @@ A cron inside a Claude session dies with a compact, a restart or a profile switc
 could sit unnoticed for hours. This runs in the compact daemon (launchd), is configured by `[idle_watch]` in
 config.toml and finds agents by name in `herdr agent list` of every running session, never by profile.
 
-An agent counts as stalled when its status is idle for `idle_minutes`, it has no background task, and the author's open PRs (`gh pr list`, in
-the agent's own folder) hold none whose head branch matches the agent's `pr_branch` and not `pr_branch_not`. If
-`gh` cannot answer, the PR condition is left out: a needless wake costs one turn, a missed stall hours. Herdr shows
+An agent counts as stalled when its status is idle for `idle_minutes`, it has no background task, and the open PRs
+(`gh pr list`, in the agent's own folder) hold none whose head branch matches the agent's `pr_branch` and not
+`pr_branch_not`: the PRs of the gh account, and those of the entry's `pr_authors` updated within PR_FRESH_MINUTES (a
+GitHub App is often shared and keeps PRs open for days, which would silence the watch for good). If `gh` cannot
+answer, the PR condition is left out: a needless wake costs one turn, a missed stall hours. Herdr shows
 an agent that waits for its own background shell or Monitor as idle, so the transcript is asked too: a background
 task younger than BACKGROUND_MAX_MINUTES counts as work, and the idle clock starts when it ends. An older one no
 longer counts, so a hung process does not hide the agent for good. An agent whose own
@@ -35,6 +37,7 @@ SENDER = "herdr-kit idle watch"
 GH_TIMEOUT = 20
 BLIP_SECONDS = 60       # a stretch of work shorter than this does not restart the idle clock
 BACKGROUND_MAX_MINUTES = 120    # a background task older than this no longer counts as work
+PR_FRESH_MINUTES = 120          # a PR of a further author counts only while it was updated within this
 GH_FALLBACKS = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh")
 
 
@@ -64,19 +67,36 @@ def running_agents(cfg):
     return out
 
 
-def open_prs(cwd):
-    """Head branches of the author's open PRs in the repository of `cwd`, or None when gh cannot say."""
+def _fresh(updated, now):
+    try:
+        when = datetime.fromisoformat(str(updated).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return now - when <= PR_FRESH_MINUTES * 60
+
+
+def open_prs(cwd, authors=(), now=None):
+    """Head branches of the open PRs in the repository of `cwd`: those of the gh account, and those of `authors` that
+    were updated within PR_FRESH_MINUTES. A query that fails leaves its author out; None when gh cannot say at all."""
     gh = shutil.which("gh") or next((p for p in GH_FALLBACKS if shutil.which(p)), None)
     if not gh or not cwd:
         return None
-    try:
-        r = subprocess.run([gh, "pr", "list", "--state", "open", "--author", "@me", "--limit", "100", "--json",
-                            "headRefName"], cwd=cwd, capture_output=True, text=True, timeout=GH_TIMEOUT, check=False)
-        if r.returncode:
-            return None
-        return [str(p.get("headRefName") or "") for p in json.loads(r.stdout)]
-    except (OSError, ValueError, subprocess.SubprocessError, TypeError, AttributeError):
-        return None
+    now = time.time() if now is None else now
+    branches = None
+    for author in ("@me", *authors):
+        mine = author == "@me"
+        try:
+            r = subprocess.run([gh, "pr", "list", "--state", "open", "--author", author, "--limit", "100", "--json",
+                                "headRefName" if mine else "headRefName,updatedAt"], cwd=cwd, capture_output=True,
+                               text=True, timeout=GH_TIMEOUT, check=False)
+            if r.returncode:
+                continue
+            found = [str(p.get("headRefName") or "") for p in json.loads(r.stdout)
+                     if mine or _fresh(p.get("updatedAt"), now)]
+        except (OSError, ValueError, subprocess.SubprocessError, TypeError, AttributeError):
+            continue
+        branches = (branches or []) + found
+    return branches
 
 
 def running_background(cfg, session, ag, now):
@@ -185,7 +205,8 @@ def tick(cfg, now=None, agents=None, prs=None, send=None, alarm=compact.alarm, p
             continue
         e["last_check"] = now
         try:
-            branches = prs(ag.get("cwd") or "")
+            cwd, authors = ag.get("cwd") or "", entry["pr_authors"]
+            branches = prs(cwd, authors, now) if authors else prs(cwd)
             if branches is not None and own_prs(branches, entry):
                 e["wakes"], e["alarmed"] = 0, False
                 continue
