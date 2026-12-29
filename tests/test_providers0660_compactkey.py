@@ -45,7 +45,8 @@ def test_providers_defaults_to_claude_and_old_config_loads_the_same(cfgdir, writ
     # every other compact value is what the old release gave (the other keys added since are test_layers' ADDED_KEYS)
     for k in want:
         assert got["compact"][k] == want[k], k
-    added = {"continue_after_compact", "continue_template", "focus_idle_minutes", "restart_min_idle_minutes", "providers"}
+    added = {"continue_after_compact", "continue_template", "first_turn_base", "focus_idle_minutes",
+             "restart_min_idle_minutes", "providers"}
     assert set(got["compact"]) - set(want) == added - set(want)
 
 

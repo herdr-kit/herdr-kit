@@ -101,7 +101,13 @@ focus. macOS only (`HIDIdleTime`); elsewhere a focused pane holds back as before
 Without a confirmation within `verify_minutes` you get a notification and the agent is left alone
 until its context changes or `hk compact reset AGENT`. At most one action per agent per
 `cooldown_minutes`, one in flight at a time, and none until the context has grown again after the
-last one. An agent can hold compaction before a critical step: `hk compact hold --for 30m --reason
+last one. That growth counts from the size the compact reports, which is the summary alone; with
+`first_turn_base = true` (global or per rule, off by default, 0.74.0) a soft compact counts it from the
+first turn after the compact, system prompt and tools included, and waits for a quarter of
+`soft_threshold` on top of it. Set it for an agent whose base is near its soft threshold, which would
+otherwise be compacted again and again with no work in between; a hard compact does not wait for it, so
+where the base plus that quarter is above `hard_threshold`, only the hard compact acts.
+Releases before 0.74.0 reject the key. An agent can hold compaction before a critical step: `hk compact hold --for 30m --reason
 deploy` in its own pane (at most 60 min), `hk compact release`. HQ holds an agent of its session while
 that agent works on a task it gave: `hk compact hold <agent> --for 30m --reason hq`, then
 `hk compact release <agent>`; a hold also stops `hk activate reload`. Each holder has its own hold, so
@@ -192,6 +198,7 @@ cooldown_minutes = 30
 # prepare_template = "…"       # default: the self-contained request described above
 # resume_template = "…"        # sent after /clear
 # continue_after_compact = true # the continue prompt after a verified /compact; false turns it off
+# first_turn_base = false       # a soft compact waits for growth past the first turn after the last compact
 # continue_template = "…"      # its text (must not be empty; turn the step off with the key above)
 # focus_template = ""          # text after /compact
 # providers = ["claude"]       # the kinds of agent hk may act on (claude is always on); add "codex" for `hk restart --dry-run`

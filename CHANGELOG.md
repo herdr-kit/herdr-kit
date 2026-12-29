@@ -7,7 +7,8 @@ SPDX-License-Identifier: MIT
 
 ## 0.74.0
 
-`hk lanes run` takes a lane in the order the waiters arrived. One new key, `[lanes] heavy_patterns`, empty by default.
+`hk lanes run` takes a lane in the order the waiters arrived, and a soft compact can wait for the context to really
+grow. Two new keys, `[lanes] heavy_patterns` and `[compact] first_turn_base`, both off by default.
 
 - Each lane has a queue of its own under `lock_dir`; only the waiter at the front tries the lock. A priority label goes
   first, but not ahead of a waiter that has waited `priority_yield_max_min` minutes. A dead or stopped waiter does not
@@ -19,14 +20,20 @@ SPDX-License-Identifier: MIT
   ticket and can still get in first.
 - `hk lanes status` lists the waiters; the queued lines of `hk lanes run` name the position.
 - With `heavy_patterns` set, `hk lanes run --lane light` whose command line matches takes the exclusive lane.
-- Rollout: release. Nothing to set for the queue. Add `heavy_patterns` once every copy of `hk` that reads the config
-  is 0.74.0.
-- Rollback: remove `heavy_patterns` from `[lanes]`, then `hk compact install --release v0.73.0` (an install from
+- `first_turn_base = true` (in `[compact]` or a `[[compact.rule]]`): after a compact, a soft compact waits until the
+  context has grown by a quarter of `soft_threshold` past the first turn after it. Before, the growth counted from the
+  summary size alone, so an agent whose system prompt and tools are near the soft threshold was compacted again and
+  again with no work in between. Hard compacts are not affected: where that base plus the quarter is above
+  `hard_threshold`, only the hard compact acts.
+- Rollout: release. Nothing to set for the queue. Add `heavy_patterns` or `first_turn_base` once every copy of `hk`
+  that reads the config, the daemon's included, is 0.74.0.
+- Rollback: remove `heavy_patterns` from `[lanes]` and `first_turn_base` from `[compact]` and its rules, then `hk compact install --release v0.73.0` (an install from
   archives: `hk compact install --release-file` with the 0.73.0 archive, and its `SHA256SUMS` and
   `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
   `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.73.0` (with `HERDR_KIT_DIR`,
   that folder). The command of an unpacked archive: run `sh <0.73.0 folder>/install.sh --in-place` from a terminal.
-  0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key: remove it first.
+  0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key and `first_turn_base` as an unknown `[compact]` key:
+  remove them first.
 
 ## 0.73.0
 
