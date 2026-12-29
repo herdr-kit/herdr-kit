@@ -2328,7 +2328,8 @@ def build_parser():
     p = sub.add_parser("inbox", help="file mailbox for messages between agents, read at the recipient's next turn "
                                     "(send, read, list, hook)")
     p.add_argument("action", nargs="?", default="list", choices=["send", "read", "list", "hook"])
-    p.add_argument("to", nargs="?", help="send: <agent> (the caller's session) or <session>/<agent>")
+    p.add_argument("to", nargs="?", help="send: <agent> (the caller's session; outside a pane the running session that "
+                                        "holds it) or <session>/<agent>")
     p.add_argument("text", nargs="*", help="send: the message; - reads it from stdin")
     p.add_argument("--wake", action="store_true",
                    help="send: also prompt the recipient now (only for what it must act on now: a review request, "

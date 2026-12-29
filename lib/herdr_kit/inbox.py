@@ -272,8 +272,38 @@ def unknown_agent(sname, agent):
             f"the message; check the address, or --queue to leave it for an agent that starts later")
 
 
+def find(to, cfg, here, src):
+    """(session, agent) for a bare agent name from outside a Herdr pane: the one running session that lists the agent,
+    among those the config declares (all of them when the config declares none or does not load). A session behind a
+    pool wall is neither looked at nor named. Raises InboxError when no session or several hold the agent, since a
+    mailbox belongs to a session and none is guessed."""
+    agent = address(to, "any")[1]                    # the name's own checks, and their hint
+    address_form = f"give <session>/{agent}"
+    running = sorted(n for n, up in (herdr.session_states() or {}).items() if up)
+    if not running:
+        raise InboxError(f"{to!r}: Herdr does not say which sessions run, so nobody can be looked up; {address_form}")
+    declared = {s.name for s in cfg.all_sessions if not s.implicit} if cfg is not None else set()
+    running = [n for n in running if not declared or n in declared]
+    if cfg is not None and running:
+        walls = {n: wall(cfg, here, src, n) for n in running}
+        running = [n for n in running if not walls[n]]
+        if not running:
+            raise Refused(next(iter(walls.values())))
+    listed = {n: running_agents(n) for n in running}
+    found = [n for n in running if agent in (listed[n] or ())]
+    if len(found) == 1:
+        return found[0], agent
+    if found:
+        raise InboxError(f"{agent} runs in several sessions, so say which: hk inbox send "
+                         f"{', '.join(f'{n}/{agent}' for n in found)}")
+    silent = ", ".join(n for n in running if listed[n] is None)
+    raise InboxError(f"no running session has an agent {agent}{f' (no agent list from: {silent})' if silent else ''}; "
+                     f"{address_form} with --queue to leave the message for when it runs there")
+
+
 def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, queue=False, as_=None, cfg=None):
-    """Write a message to `to`'s mailbox; with `wake` also prompt the recipient. Returns (message, error or None):
+    """Write a message to `to`'s mailbox (`<session>/<agent>`; a bare `<agent>` is one of the caller's session in a
+    pane, and outside one is looked up, see `find`); with `wake` also prompt the recipient. Returns (message, error or None):
     a failed wake leaves the message unread, so the recipient still gets it at its next turn. A wake that finds unsent
     text in the recipient's input box types nothing and is not an error: the message gets `held`, is marked for the
     daemon (`held()`), and goes with the next prompt typed there or once the box is empty. `system`: a message
@@ -300,13 +330,19 @@ def send(to, body, sender=None, wake=False, lang=i18n.DEFAULT, system=False, que
                         or any(c not in SENDER_PUNCT and unicodedata.category(c)[0] not in "LN" for c in sender)):
         raise InboxError(f"--from {sender!r}: a name of at most {SENDER_MAX} characters: letters, digits and "
                          f"{SENDER_PUNCT.strip()!r} or a space")
-    sname, agent = address(to, here[0] if here else None)
+    # a bare name from outside a pane names no session: looked up below. In a pane it means the pane's own session,
+    # also when Herdr does not answer: never looked up elsewhere then
+    look_up = not system and "/" not in to and os.environ.get("HERDR_ENV") != "1"
+    if not look_up:
+        sname, agent = address(to, here[0] if here else None)
     try:
         cfg = cfg or pool_config()
     except Refused as e:
         if not system:
             raise
         raise InboxError(str(e)) from None      # herdr-kit's own message: the callers of a system send catch InboxError
+    if look_up:
+        sname, agent = find(to, cfg, here, src)
     if not system and cfg is not None and (why := wall(cfg, here, src, sname)):
         raise Refused(why)
     if not body.strip():

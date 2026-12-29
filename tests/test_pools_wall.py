@@ -224,6 +224,19 @@ def test_inbox_send_within_a_pool_works(mail, home):
     assert inbox.send("alice", "same session")[1] is None
 
 
+def test_a_bare_name_is_looked_up_only_in_the_senders_pool(mail, home, fake_herdr):
+    with pytest.raises(inbox.InboxError, match=r"several sessions.*hk inbox send s1/alice, s3/alice") as e:
+        inbox.send("alice", "x", as_="s3/alice")
+    assert "s2" not in str(e.value) and mailbox_files(home) == []
+    with pytest.raises(inbox.Refused, match="--as"):
+        inbox.send("alice", "x", sender="operator")            # no sender named: nothing is looked up
+    assert mailbox_files(home) == []
+    state = fake_herdr.state()
+    state["sessions"]["s3"]["running"] = False
+    fake_herdr.set(state)
+    assert inbox.send("alice", "x", as_="s3/alice")[0]["to"] == "s1/alice"
+
+
 def test_plain_terminal_send_needs_as_when_there_are_pools(mail, home, capsys):
     with pytest.raises(inbox.Refused, match="--as"):
         inbox.send("s1/alice", "x", sender="operator")
