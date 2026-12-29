@@ -79,9 +79,11 @@ agents = ["reviewer"]
         def transcript(self, entry, sid="sid-1"):
             d = cdir / "projects" / "-rk"
             d.mkdir(parents=True, exist_ok=True)
-            with open(d / f"{sid}.jsonl", "a") as fh:
+            path = d / f"{sid}.jsonl"
+            before = path.stat().st_mtime if path.exists() else 0
+            with open(path, "a") as fh:
                 fh.write(json.dumps(entry) + "\n")
-            at = compact.ts_of(entry.get("timestamp"))
+            at = compact.ts_of(entry.get("timestamp")) or before      # a line without a time keeps the file's
             os.utime(d / f"{sid}.jsonl", (at, at))        # the steward skips transcripts older than the clear
 
         def turn(self, at, ctx=350_000, ttl="1h", sid="sid-1"):
@@ -2858,3 +2860,38 @@ def test_a_nudge_held_by_a_draft_uses_up_no_try(env):
     typing(env, "")
     run(cfg, T0 + 2100)
     assert len(nudges(env)) == 1
+
+
+# --- the copies of messages Claude Code 2.1.352 writes next to them (`api-request-blob`, no timestamp) ----------------
+
+def blob(env, role, content):
+    """One such line, as written: the message again, without `timestamp`."""
+    env.transcript({"type": "api-request-blob", "hash": "h", "sessionId": "sid-1",
+                        "message": {"role": role, "content": content}})
+
+
+def started_blob(env, text, tool_use_id="toolu_1"):
+    blob(env, "user", [{"type": "tool_result", "tool_use_id": tool_use_id, "content": text}])
+
+
+def test_a_copy_of_a_message_does_not_age_its_background_task(env):
+    cfg = env.config(allow_clear=True)
+    env.agent(status="working", ctx=600_000)
+    text = "Async agent launched successfully.\nagentId: a7d5a8b786eaae76c (internal ID)"
+    use_result(env, T0 - 20, text, "toolu_2")
+    started_blob(env, text, "toolu_2")
+    assert run(cfg, T0)[0]["action"] == "prepare"
+    env.write_default_state(T0 + 30)
+    env.ready(T0 + 30, mode="clear")
+    env.transcript({"type": "system", "subtype": "turn_duration", "timestamp": iso(T0 + 31)})
+    row = run(cfg, T0 + 50)[0]
+    assert row["action"] == "compact" and "would die on /clear" in row["reason"]
+    assert "background_stale" not in actions(env)
+
+
+def test_a_copy_of_a_message_does_not_bring_a_finished_task_back(env, home):
+    text = "Command running in background with ID: bki52gsof. Output is being written to: /tmp/x"
+    use_result(env, T0 - 30, text)
+    note(env, T0 - 10, "bki52gsof")
+    started_blob(env, text)
+    assert compact.background_tasks(home / ".claude_x", "sid-1", T0, 180) == ([], [])

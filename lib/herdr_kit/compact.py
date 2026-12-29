@@ -67,6 +67,7 @@ STARTED = re.compile(r"Command running in background with ID: (\w+)|Async agent 
                      r"|Monitor started \(task (\w+), expires in (\d+)m", re.S)
 STARTED_BY = {"shell": ("Bash",), "subagent": ("Agent", "Task"), "monitor": ("Monitor",)}
 NOTE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+SHELL_OUTPUT = re.compile(r"Output is being written to: (\S+\.output)")
 _tasks_cache = {}
 
 
@@ -935,7 +936,9 @@ class TaskScan:
         except ValueError:
             return
         at = ts_of(e.get("timestamp")) or 0
-        content = (e.get("message") or {}).get("content")
+        # Claude Code 2.1.352 writes each message again as `api-request-blob`, without a time: read as a new call it
+        # would start the task anew at time 0 (stale at once, so no guard before /clear) or bring a finished one back.
+        content = None if e.get("type") == "api-request-blob" else (e.get("message") or {}).get("content")
         for c in content if isinstance(content, list) else []:
             if not isinstance(c, dict):
                 continue
@@ -952,7 +955,8 @@ class TaskScan:
                 tool = self.uses.pop(c.get("tool_use_id"), None)    # one result per call: kept no longer
                 if kind and not c.get("is_error") and (tool is None or tool in STARTED_BY[kind]):
                     tid = m.group(1) or m.group(2) or m.group(3)
-                    self.tasks[tid] = {"id": tid, "kind": kind, "at": at,
+                    out = SHELL_OUTPUT.search(text[:2000]) if kind == "shell" else None
+                    self.tasks[tid] = {"id": tid, "kind": kind, "at": at, "output": out.group(1) if out else None,
                                   "expires": at + int(m.group(4)) * 60 if m.group(4) else None}
                     self.by_use[c.get("tool_use_id")] = tid
             elif c.get("type") == "tool_use" and c.get("name") == "TaskStop":

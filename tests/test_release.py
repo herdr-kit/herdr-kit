@@ -884,3 +884,15 @@ def test_release_workflow_signs_keyless_checks_main_and_publishes_the_bundle():
     for job in workflow_jobs().values():                                # the tag reaches scripts through env only
         assert "${{ github" not in job.split("steps:", 1)[1].replace("GH_TOKEN: ${{ github.token }}", "")
     assert release.ISSUER in text and release.WORKFLOW == ".github/workflows/release.yml"
+
+
+@pytest.mark.parametrize("action", ["install", "uninstall", "halt", "resume", "run", "release"])
+def test_dry_run_is_refused_for_every_compact_action_but_once(home, monkeypatch, action):
+    """`--dry-run` belongs to `once`; the other actions used to ignore it and act for real."""
+    from herdr_kit import compact
+    for name in ("install", "install_release", "install_release_file", "uninstall", "halt", "run_loop", "hold"):
+        monkeypatch.setattr(compact, name, lambda *a, **k: pytest.fail("acted despite --dry-run"))
+    argv = ["compact", action, "--dry-run"] + (["--release", "v1.0.0"] if action == "install" else [])
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    assert "--dry-run" in str(e.value) and "once" in str(e.value)

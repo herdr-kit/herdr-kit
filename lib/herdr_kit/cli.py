@@ -534,6 +534,8 @@ def compact_log_wall(cfg, who):
 
 def cmd_compact(a):
     from . import compact
+    if a.dry_run and a.action != "once":
+        sys.exit(f"hk compact {a.action}: --dry-run belongs to `hk compact once`; nothing was done")
     if a.action == "run":
         return compact.run_loop()
     if a.action == "install":

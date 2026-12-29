@@ -45,6 +45,7 @@ class SWorld(World):
                                   "baseline": {"acme": {"done": BEFORE - H, "count": 0, "backlog": 0}}})
         self.files = {REPO: {"nightly.yml": DAILY}} if files is None else files
         self.runs_of, self.states, self.jobs, self.broken, self.ids = {}, {}, {}, set(), {}
+        self.actions_off = set()                 # repositories whose Actions are turned off
         self.error = "gh api: exit 1: HTTP 502"
 
     def wf_id(self, repo, file):
@@ -67,6 +68,8 @@ class SWorld(World):
 
     def answer_schedule(self, line):
         repo = r"api repos/([\w.-]+/[\w.-]+)"
+        if m := re.fullmatch(rf"{repo}/actions/permissions", line):
+            return {"enabled": m[1] not in self.actions_off}
         if re.fullmatch(rf"{repo}/contents", line):
             return [{"name": "README.md", "type": "file", "sha": "0" * 40}]
         if m := re.fullmatch(rf"{repo}/contents/\.github/workflows", line):
@@ -627,3 +630,59 @@ def test_a_changed_cron_of_an_owed_file_expects_no_fire_from_before_the_change(t
     w.files[REPO]["nightly.yml"] = DAILY.replace("0 1", "0 2")
     w.tick(cfg())
     assert w.state()["schedule"]["files"][REPO]["nightly.yml"]["since"] == NOW
+
+
+# --- a repository with Actions turned off: no run can come, so its schedules owe none ---------------------------------
+
+def test_a_repository_with_actions_off_raises_nothing(tmp_path, monkeypatch):
+    w = SWorld(tmp_path, monkeypatch)
+    w.set_runs(two_reds())
+    w.actions_off = {REPO}
+    w.tick(cfg(), BEFORE)
+    w.tick(cfg())
+    assert w.sent == [] and schedule_alarms(w) == {}
+    assert not [c for c in w.schedule_calls() if "runs" in c]
+
+
+def test_turning_actions_off_ends_the_alarm_at_the_next_read(tmp_path, monkeypatch):
+    w, _ = red_and_woken(tmp_path, monkeypatch)
+    w.actions_off = {REPO}
+    w.tick(cfg(**QUIET), NOW + DAY)
+    assert len(w.sent) == 1 and schedule_alarms(w) == {}
+    assert [e["reason"] for e in w.actions("alarm_dropped")] == ["actions off"]
+
+
+def test_actions_turned_off_after_the_wake_stop_the_rewake(tmp_path, monkeypatch):
+    w, _ = red_and_woken(tmp_path, monkeypatch)
+    w.actions_off = {REPO}
+    w.tick(cfg(), NOW + H)                       # before the next daily read
+    assert len(w.sent) == 1 and schedule_alarms(w) == {}
+    assert [e["reason"] for e in w.actions("alarm_dropped")] == ["actions off"]
+
+
+def test_actions_turned_on_again_expect_no_fire_from_the_time_they_were_off(tmp_path, monkeypatch):
+    w = seeded(tmp_path, monkeypatch)
+    w.actions_off = {REPO}
+    w.tick(cfg())
+    w.actions_off = set()
+    w.tick(cfg(), NOW + DAY)
+    assert schedule_alarms(w) == {}
+    w.tick(cfg(), NOW + 3 * DAY)
+    assert w.rec(KEY)["reason"] == "missed"
+
+
+def test_permissions_the_account_may_not_read_count_as_actions_on(tmp_path, monkeypatch):
+    w = seeded(tmp_path, monkeypatch)
+    w.broken, w.error = {"actions/permissions"}, "gh api: exit 1: HTTP 403: Resource not accessible"
+    w.set_runs(two_reds())
+    w.tick(cfg())
+    assert w.rec(KEY)["reason"] == "red" and len(w.sent) == 1
+
+
+def test_permissions_that_cannot_be_read_change_nothing(tmp_path, monkeypatch):
+    w = seeded(tmp_path, monkeypatch)
+    w.broken = {"actions/permissions"}
+    w.set_runs(two_reds())
+    res = w.tick(cfg())
+    assert w.sent == [] and schedule_alarms(w) == {}
+    assert any("502" in f for f in res["failed"])

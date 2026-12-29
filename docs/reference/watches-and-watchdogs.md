@@ -90,7 +90,8 @@ nothing about this agent. `updatedAt` also moves on another person's comment or 
 up to 2 hours later. Since 0.75.0; older releases report `pr_authors` as an unknown key. A background shell,
 Monitor or subagent the agent waits for counts as work, read from its transcript, until 2 hours after its start: no
 wake in that time, and `idle_minutes` count from the moment it ends. A task older than that no longer counts, so a hung
-process still leads to a wake. When `gh` cannot answer, the PR condition is
+process still leads to a wake. One exception, since 0.75.1: a background shell whose output file was written in the last
+30 minutes still counts, up to 24 hours after its start (a long test run that prints as it goes). When `gh` cannot answer, the PR condition is
 left out (one needless wake beats a missed stall). The check repeats every `idle_minutes`. After `wakes_before_alarm`
 wakes without a PR or a long stretch of work in between, `notify` gets the ALARM once and the agent is left alone until
 it works for `idle_minutes` or opens a PR. A wake that cannot be sent counts as a failed wake. `hk doctor` warns about a
@@ -312,7 +313,10 @@ organisation configured).
 With `[alarm_bridge.schedule] enabled = true` the bridge reads, every `every_hours`, the files in `.github/workflows` of
 the default branch of each repository it lists, takes their `cron` lines (in UTC), and for every file with one reads the
 workflow's state, its newest 20 scheduled runs and the jobs of the runs it judges. That is about one call per repository
-and two per scheduled workflow, plus the file text only when the file changed. One alarm per workflow
+and two per scheduled workflow, plus the file text only when the file changed. A repository with Actions turned off is
+not read past its file list and raises nothing, and its open schedule alarms end (`alarm_dropped`, `actions off`); turned
+on again, no fire of the time they were off is expected. That setting (`repos/{repo}/actions/permissions`, one more call
+per repository with workflow files) takes admin rights: without them the repository counts as turned on. One alarm per workflow
 (`schedule:<org/repo>:<workflow file>`), for the first of these reasons:
 
 - `red`: the newest `streak` completed scheduled runs that decide (`success`, `failure`, `timed_out`,
@@ -548,7 +552,9 @@ left at any name never blocks a write and is never followed or truncated). Every
 lock on `alarm-bridge.json.lock`, so they never interleave; a dry run takes none.
 
 The `gh` calls are a fixed list of reads with the query in the path: repo hygiene's `repo list`, the issue search, one
-issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch. Any other call,
+issue, its timeline, the workflows of a repository and the newest runs of one workflow on one branch, and for the
+scheduled workflows the files, one workflow, its scheduled runs, the jobs of a run and whether a repository has Actions
+turned on. Any other call,
 and any argument that is empty or holds whitespace, is refused before `gh` starts; no call carries a field or a method,
 so none can write. The only other reads are the URLs of the probes.
 
