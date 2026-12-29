@@ -60,7 +60,8 @@ def test_defaults_are_off(home, write_config):
     assert ab == {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert",
                   "authors": ["github-actions[bot]"], "ignore_actors": ["github-actions[bot]"],
                   "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60, "escalate_minutes": 120,
-                  "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [], "owners": [], "schedule": SCHEDULE_DEFAULTS}
+                  "max_age_days": 14, "backlog_hours": 24, "reescalate_hours": 0, "notify": "hq", "skip_repos": [], "owners": [],
+                  "schedule": SCHEDULE_DEFAULTS}
 
 
 def test_defaults_are_fresh_lists():
@@ -98,6 +99,9 @@ OWNER = '[alarm_bridge]\n[[alarm_bridge.owner]]\n'
     ('[alarm_bridge]\nescalate_minutes = true\n', "alarm_bridge.escalate_minutes"),
     ('[alarm_bridge]\nmax_age_days = 0\n', "alarm_bridge.max_age_days"),
     ('[alarm_bridge]\nbacklog_hours = -1\n', "alarm_bridge.backlog_hours"),
+    ('[alarm_bridge]\nreescalate_hours = -1\n', "alarm_bridge.reescalate_hours: use a whole number, 0 or more"),
+    ('[alarm_bridge]\nreescalate_hours = 1.5\n', "alarm_bridge.reescalate_hours"),
+    ('[alarm_bridge]\nreescalate_hours = true\n', "alarm_bridge.reescalate_hours"),
     ('[alarm_bridge]\norgs = ["a--b"]\n', "alarm_bridge.orgs"),
     ('[alarm_bridge]\norgs = "acme"\n', "alarm_bridge.orgs"),
     ('[alarm_bridge]\nlabel = "a b"\n', "alarm_bridge.label"),
@@ -124,6 +128,10 @@ def test_a_login_or_a_bot_login_is_accepted(home, write_config, login):
     assert ab["authors"] == [login] and ab["ignore_actors"] == [login]
 
 
+def test_reescalate_hours_loads(home, write_config):
+    assert load(write_config, home, "[alarm_bridge]\nreescalate_hours = 48\n").alarm_bridge["reescalate_hours"] == 48
+
+
 def test_escalate_must_exceed_rewake(home, write_config):
     text = load_error(write_config, home, '[alarm_bridge]\nrewake_minutes = 60\nescalate_minutes = 60\n')
     assert "alarm_bridge.escalate_minutes: use more than rewake_minutes (60)" in text
@@ -140,7 +148,8 @@ def test_every_key_has_a_trust_level():
     table = (ROOT / "docs" / "reference" / "trust-levels.md").read_text(encoding="utf-8")
     for key in ("alarm_bridge", *(f"alarm_bridge.{k}" for k in (
             "enabled", "every_minutes", "orgs", "label", "authors", "ignore_actors", "workflows", "rewake_minutes",
-            "escalate_minutes", "max_age_days", "backlog_hours", "notify", "skip_repos", "owner", "owner.repo",
+            "escalate_minutes", "max_age_days", "backlog_hours", "reescalate_hours", "notify", "skip_repos", "owner",
+            "owner.repo",
             "owner.workflow", "owner.agent"))):
         assert f"| `{key}` | user | never |" in table, key
 

@@ -1171,7 +1171,8 @@ def cmd_alarms(a):
                     f"{d['fixed']['n']} / {_span(d['fixed']['median_s'])} / {_span(d['fixed']['max_s'])}",
                     d["escalated"], d["recurrences"], d["backlog"], d["stale"])
         print(f"last {a.days} day(s): {doc['alarms']} alarm(s), {doc['escalated']} escalated, {doc['recurrences']} "
-              f"recurrence(s), {doc['backlog']} backlog, {doc['stale']} stale")
+              f"recurrence(s), {doc['backlog']} backlog, {doc['stale']} stale"
+              + (f", {doc['reescalated']} re-escalated" if doc["reescalated"] else ""))
         print(f"reaction: n {doc['reacted']['n']}, median {_span(doc['reacted']['median_s'])}, max "
               f"{_span(doc['reacted']['max_s'])}; fix: n {doc['fixed']['n']}, median {_span(doc['fixed']['median_s'])}, "
               f"max {_span(doc['fixed']['max_s'])} (backlog and stale alarms left out)")
@@ -1200,7 +1201,9 @@ def cmd_alarms(a):
         if got == "unwritable":
             print("the alarm-bridge state file could not be written; nothing was recorded")
             sys.exit(2)
-        print({"acked": f"acked {a.key}: no more rewakes or escalation for it",
+        hours = cfg.alarm_bridge["reescalate_hours"]
+        later = f"; while it stays open, notify hears of it again every {hours} h" if hours else ""
+        print({"acked": f"acked {a.key}: no more rewakes or escalation for it{later}",
                "already": f"{a.key} already had a reaction: nothing changed",
                "fixed": f"{a.key} is fixed or ended: nothing to ack"}[got])
         return 0

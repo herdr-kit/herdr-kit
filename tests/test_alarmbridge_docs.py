@@ -53,6 +53,7 @@ def test_the_reference_page_quotes_the_message_lines_as_the_code_writes_them():
                  "[wake:ALARM] <n> alarm(s): <repo> <title>",
                  "[wake:ALARM] again: <n> alarm(s): <repo> <title>",
                  "[wake:ALARM] escalation: <n> alarm(s) without a reaction for <escalate_minutes> min: <repo> <title>",
+                 "[wake:ALARM] still open after the reaction: <n> alarm(s): <repo> <title>", alarmbridge.AGAIN_LINE,
                  "- and K more: hk alarms list"):
         assert line in text, line
 

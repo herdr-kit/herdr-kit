@@ -8,7 +8,8 @@ SPDX-License-Identifier: MIT
 ## 0.74.0
 
 `hk lanes run` takes a lane in the order the waiters arrived, a soft compact can wait for the context to really grow,
-and the idle watchdog leaves an agent that waits for its own background task alone. Two new keys, `[lanes] heavy_patterns` and `[compact] first_turn_base`, both off by default.
+and the idle watchdog leaves an agent that waits for its own background task alone. An alarm that stays open after its reaction can go to `notify` again. Three new keys, `[lanes]
+heavy_patterns`, `[compact] first_turn_base` and `[alarm_bridge] reescalate_hours`, all off by default.
 
 - Each lane has a queue of its own under `lock_dir`; only the waiter at the front tries the lock. A priority label goes
   first, but not ahead of a waiter that has waited `priority_yield_max_min` minutes. A dead or stopped waiter does not
@@ -30,15 +31,19 @@ and the idle watchdog leaves an agent that waits for its own background task alo
   that waited for its own shell looked idle and could raise the ALARM.
 - The dialog record redacts a secret carried in a URL path: a `/private_<token>` path and Slack, Discord and Telegram
   webhook or bot URLs.
-- Rollout: release. Nothing to set for the queue. Add `heavy_patterns` or `first_turn_base` once every copy of `hk`
+- `reescalate_hours` (in `[alarm_bridge]`): an alarm still open that long after its reaction (a comment or `hk alarms
+  ack`) goes to `notify` again, and then every `reescalate_hours`, one message per pass, with the recurrences since the
+  reaction. Before, a reaction silenced an alarm for good, fixed or not.
+- Rollout: release. Nothing to set for the queue. Add `heavy_patterns`, `first_turn_base` or `reescalate_hours` once every copy of `hk`
   that reads the config, the daemon's included, is 0.74.0.
-- Rollback: remove `heavy_patterns` from `[lanes]` and `first_turn_base` from `[compact]` and its rules, then `hk compact install --release v0.73.0` (an install from
+- Rollback: remove `heavy_patterns` from `[lanes]`, `first_turn_base` from `[compact]` and its rules and
+  `reescalate_hours` from `[alarm_bridge]`, then `hk compact install --release v0.73.0` (an install from
   archives: `hk compact install --release-file` with the 0.73.0 archive, and its `SHA256SUMS` and
   `SHA256SUMS.sigstore.json` next to it). The command of an installer clone: set `auto_update = false` under
   `[features]` in the config, then `git -C ~/.local/share/herdr-kit checkout --detach v0.73.0` (with `HERDR_KIT_DIR`,
   that folder). The command of an unpacked archive: run `sh <0.73.0 folder>/install.sh --in-place` from a terminal.
-  0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key and `first_turn_base` as an unknown `[compact]` key:
-  remove them first.
+  0.73.0 reports `heavy_patterns` as an unknown `[lanes]` key, `first_turn_base` as an unknown `[compact]` key and
+  `reescalate_hours` as an unknown `[alarm_bridge]` key: remove them first.
 
 ## 0.73.0
 

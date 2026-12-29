@@ -230,6 +230,7 @@ table:
 | `alarm_bridge.owner.agent` | user | never | the agent woken for the alarms of an owner entry |
 | `alarm_bridge.owner.repo` | user | never | the repository pattern of an owner entry |
 | `alarm_bridge.owner.workflow` | user | never | the workflow pattern of an owner entry (none: every workflow) |
+| `alarm_bridge.reescalate_hours` | user | never | how often notify hears of an alarm still open after its reaction |
 | `alarm_bridge.rewake_minutes` | user | never | how often an alarm without a reaction is woken again |
 | `alarm_bridge.schedule` | user | never | the alarm bridge also reads scheduled workflows that are red, missed or skipped |
 | `alarm_bridge.schedule.enabled` | user | never | turns the scheduled-workflow source on |

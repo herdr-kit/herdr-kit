@@ -1513,7 +1513,8 @@ def load_hook_watch(raw, errors):
 def alarm_bridge_defaults():
     return {"enabled": False, "every_minutes": 5, "orgs": [], "label": "agent-alert", "authors": ["github-actions[bot]"],
             "ignore_actors": ["github-actions[bot]"], "workflows": ["Prod Redeploy", "deploy-*"], "rewake_minutes": 60,
-            "escalate_minutes": 120, "max_age_days": 14, "backlog_hours": 24, "notify": "hq", "skip_repos": [],
+            "escalate_minutes": 120, "max_age_days": 14, "backlog_hours": 24, "reescalate_hours": 0, "notify": "hq",
+            "skip_repos": [],
             "owners": [], "schedule": alarm_bridge_schedule_defaults()}
 
 
@@ -1591,7 +1592,9 @@ def load_alarm_bridge(raw, errors):
     `authors`, and the failed runs of `workflows` (fnmatch patterns), in the repositories of `orgs`
     (empty = `repo_hygiene.orgs`), and wakes the owner of each. An alarm without a reaction (a comment or an action by
     someone outside `ignore_actors`) is woken again every `rewake_minutes` and goes to `notify` ("" = nobody) after
-    `escalate_minutes`, which must be more than `rewake_minutes`. A run alarm older than `max_age_days` ends as stale;
+    `escalate_minutes`, which must be more than `rewake_minutes`. With `reescalate_hours` above 0, an alarm still open
+    that long after its reaction goes to `notify` again, and then every `reescalate_hours`. A run alarm older than
+    `max_age_days` ends as stale;
     alarms older than `backlog_hours` when the bridge starts are backlog. `skip_repos` are fnmatch patterns on
     "org/repo". Each `[[alarm_bridge.owner]]` has `repo` (fnmatch on "org/repo"), an optional `workflow` (fnmatch on the
     workflow) and `agent`; the first match wins."""
@@ -1613,7 +1616,7 @@ def load_alarm_bridge(raw, errors):
             errors.append("alarm_bridge.enabled: use true or false")
     bad = set()
     for key, low in (("every_minutes", 1), ("rewake_minutes", 1), ("escalate_minutes", 1), ("max_age_days", 1),
-                     ("backlog_hours", 0)):
+                     ("backlog_hours", 0), ("reescalate_hours", 0)):
         if key in st:
             v = st[key]
             if isinstance(v, int) and not isinstance(v, bool) and v >= low:

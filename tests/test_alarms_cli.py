@@ -350,6 +350,34 @@ def test_report_counts_and_medians(home, write_config, capsys):
     assert "3 alarm(s)" in out and "OWNER" in out
 
 
+def test_report_counts_the_re_escalations_only_when_there_are_some(home, write_config, capsys):
+    cfg = setup(write_config, home)
+    now = time.time()
+    key = "issue:acme/widgets#7"
+
+    def line(action, at, **kw):
+        return {"at": compact.iso(at), "action": action, "key": key, "agent": "agent-a", "pool": "default", **kw}
+
+    lines = [line("alarm_woken", now - 3 * DAY, to="s/agent-a")]
+    compact.log_path().write_text("".join(json.dumps(x) + "\n" for x in lines))
+    write_state({})
+    assert "re-escalated" not in run(["alarms", "report"], capsys)[1]
+    lines += [line("alarm_reescalated", now - DAY, to="s/agent-hq"), line("alarm_reescalated", now - 60, to="s/agent-hq")]
+    compact.log_path().write_text("".join(json.dumps(x) + "\n" for x in lines))
+    assert ab.report(cfg)["reescalated"] == 2 and ab.report(cfg)["owners"]["agent-a"]["reescalated"] == 2
+    assert "0 stale, 2 re-escalated" in run(["alarms", "report"], capsys)[1]
+
+
+def test_ack_says_that_notify_hears_again_when_re_escalation_is_on(home, write_config, capsys):
+    write_config(PROJ.format(home=home, enabled="false", orgs='["acme"]').replace(
+        "[alarm_bridge]", "[alarm_bridge]\nreescalate_hours = 48"))
+    assert config.load(check_paths=False).alarm_bridge["reescalate_hours"] == 48
+    now = time.time()
+    write_state({"issue:acme/widgets#7": rec("issue:acme/widgets#7", now, woken=[now - 30 * M])})
+    code, out, _ = run(["alarms", "ack", "issue:acme/widgets#7"], capsys)
+    assert code == 0 and "while it stays open, notify hears of it again every 48 h" in out
+
+
 def test_report_with_no_log_is_empty(home, write_config):
     cfg = setup(write_config, home)
     doc = ab.report(cfg)
