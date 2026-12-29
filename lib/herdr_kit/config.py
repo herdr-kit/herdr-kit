@@ -489,6 +489,9 @@ COMPACT_RULE = {"dry_run": True, "window_tokens": 1_000_000, "soft_threshold": "
                 # 2026-10-11, on by default; continue_after_compact = false turns it off).
                 "continue_after_compact": True,
                 "continue_template": i18n.message("compact.continue"),
+                # The growth a soft compact waits for counts from the first turn after the last compact (system
+                # prompt and tools included), not from the summary size. Hard is not affected.
+                "first_turn_base": False,
                 "focus_template": "",
                 "restart_precheck": "",     # hk restart: a shell command it runs first; exit 0 = clear
                 # hk restart: minutes idle before a restart; lower it for an agent its own session cron wakes
@@ -521,7 +524,8 @@ def check_compact_fields(fields, where, errors):
                                            or fields["focus_idle_minutes"] < 0):
         errors.append(f"{where}.focus_idle_minutes = {fields['focus_idle_minutes']!r}: use a whole number of minutes"
                       " (0 = a focused pane always holds back)")
-    for k in ("enabled", "dry_run", "skip_focused", "exclude", "allow_clear", "continue_after_compact"):
+    for k in ("enabled", "dry_run", "skip_focused", "exclude", "allow_clear", "continue_after_compact",
+              "first_turn_base"):
         if k in fields and not isinstance(fields[k], bool):
             errors.append(f"{where}.{k} = {fields[k]!r}: use true or false")
     for k in ("soft_threshold", "hard_threshold"):

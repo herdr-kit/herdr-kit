@@ -750,6 +750,73 @@ def test_no_second_compact_before_the_context_grows(env):
     assert run(cfg, T0 + 1200)[0]["action"] == "prepare"
 
 
+def compacted_with_base(env, base, **rule):
+    """An agent after one compact whose summary is 30k and whose first turn after it is `base` tokens (None: no
+    turn yet). Soft 300k, hard 500k, so a soft compact waits for 75k of growth."""
+    cfg = env.config(cooldown_minutes=5, **rule)
+    env.agent(ctx=600_000, warm=False)
+    run(cfg, T0)
+    run(cfg, T0 + 61)
+    env.boundary(T0 + 100, pre=600_000, post=30_000)
+    if base:
+        env.turn(T0 + 110, ctx=base)
+    run(cfg, T0 + 120)
+    return cfg
+
+
+def row_at_ctx(env, cfg, ctx):
+    env.agent(ctx=ctx, updated=T0 + 400)
+    return run(cfg, T0 + 1000)[0]
+
+
+def test_without_first_turn_base_the_summary_size_is_the_base(env):
+    cfg = compacted_with_base(env, 350_000)
+    assert row_at_ctx(env, cfg, 360_000)["action"] == "prepare"
+
+
+def test_first_turn_base_holds_a_soft_compact_until_real_growth(env):
+    cfg = compacted_with_base(env, 350_000, first_turn_base=True)
+    assert row_at_ctx(env, cfg, 360_000)["reason"] == "grown too little since the last compact"
+
+
+def test_first_turn_base_compacts_after_growth_by_the_margin(env):
+    cfg = compacted_with_base(env, 350_000, first_turn_base=True)
+    assert row_at_ctx(env, cfg, 430_000)["action"] == "prepare"
+
+
+def test_first_turn_base_without_a_turn_after_the_compact_behaves_as_before(env):
+    cfg = compacted_with_base(env, None, first_turn_base=True)
+    assert row_at_ctx(env, cfg, 360_000)["action"] == "prepare"
+
+
+def test_first_turn_base_never_holds_a_hard_compact(env):
+    cfg = compacted_with_base(env, 450_000, first_turn_base=True)
+    assert row_at_ctx(env, cfg, 510_000)["action"] == "prepare"
+
+
+def test_first_turn_base_is_the_first_main_thread_turn_not_a_later_or_side_one(env):
+    cfg = env.config(cooldown_minutes=5, first_turn_base=True)
+    env.agent(ctx=600_000, warm=False)
+    run(cfg, T0)
+    run(cfg, T0 + 61)
+    env.boundary(T0 + 100, pre=600_000, post=30_000)
+    env.transcript({"type": "assistant", "isSidechain": True, "timestamp": iso(T0 + 105),
+                    "message": {"usage": {"input_tokens": 20_000}, "content": []}})
+    env.turn(T0 + 110, ctx=350_000)
+    env.turn(T0 + 115, ctx=430_000)         # the work since: it must not move the base
+    run(cfg, T0 + 120)
+    assert row_at_ctx(env, cfg, 430_000)["action"] == "prepare"
+
+
+def test_first_turn_base_outlives_the_transcript_tail(env, monkeypatch):
+    cfg = compacted_with_base(env, 350_000, first_turn_base=True)
+    assert row_at_ctx(env, cfg, 360_000)["reason"] == "grown too little since the last compact"
+    env.turn(T0 + 1100, ctx=380_000)
+    monkeypatch.setattr(compact, "TAIL_BYTES", 400)         # the boundary and the first turn are out of the tail
+    env.agent(ctx=380_000, updated=T0 + 1150)
+    assert run(cfg, T0 + 1200)[0]["reason"] == "grown too little since the last compact"
+
+
 def use_result(env, at, text, tool_use_id="toolu_1"):
     env.transcript({"type": "user", "timestamp": iso(at),
                     "message": {"content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": text}]}})

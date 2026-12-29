@@ -247,6 +247,7 @@ ADDED_FIELDS = {"hq": lambda lang: {"specialists": {}, "knowledge": []},        
 # is 15 by default: the bar hk restart had built in (0.21.1).
 ADDED_KEYS = {("compact", "continue_after_compact"): lambda lang: True,
               ("compact", "continue_template"): lambda lang: i18n.message("compact.continue", lang),
+              ("compact", "first_turn_base"): lambda lang: False,                                # 0.74.0
               ("compact", "focus_idle_minutes"): lambda lang: 0,
               ("compact", "restart_min_idle_minutes"): lambda lang: 15,
               ("compact", "providers"): lambda lang: ["claude"],                                 # 0.66.0

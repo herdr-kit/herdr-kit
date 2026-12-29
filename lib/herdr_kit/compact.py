@@ -474,19 +474,28 @@ def transcript_cache(cdir, sid):
     return transcript_usage(cdir, sid)[1]
 
 
+def first_turn_after_compact(cdir, sid):
+    """Tokens of the first main-thread turn after the last compact boundary in a transcript's tail: the real
+    size the context starts from (system prompt and tools included; the boundary's postTokens is the summary
+    alone). None when the tail holds no boundary or no turn after it."""
+    return transcript_usage(cdir, sid)[2]
+
+
 def transcript_usage(cdir, sid):
-    """(transcript_ctx, transcript_cache) of a conversation, read once per change of its transcript."""
+    """(transcript_ctx, transcript_cache, first_turn_after_compact) of a conversation, read once per change of
+    its transcript."""
     paths = glob.glob(str(Path(cdir) / "projects" / "*" / f"{glob.escape(sid)}.jsonl")) if sid else []
     if not paths:
-        return None, None
+        return None, None, None
     try:
         st = os.stat(paths[0])
     except OSError:
-        return None, None
+        return None, None, None
     cached = _usage_cache.get(paths[0])
     if cached and cached[0] == (st.st_size, st.st_mtime):
         return cached[1]
     last, turn_at, ttl = None, None, None
+    compacted, first = False, None
     with open(paths[0], "rb") as fh:
         fh.seek(0, os.SEEK_END)
         fh.seek(max(0, fh.tell() - TAIL_BYTES))
@@ -503,19 +512,22 @@ def transcript_usage(cdir, sid):
                 post = (e.get("compactMetadata") or {}).get("postTokens")
                 last = (t, int(post) if post is not None else None)     # a compact since the last turn
                 turn_at, ttl = None, None       # the TTL before a compact says nothing after it
+                compacted, first = True, None
                 continue
             u = (e.get("message") or {}).get("usage") or {}
             if e.get("type") == "assistant" and not e.get("isSidechain") and u and t:
                 last = (t, sum(int(u.get(k) or 0) for k in
                                ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")))
                 turn_at = t
+                if compacted and first is None and last[1] > 0:
+                    first = last[1]
                 split = u.get("cache_creation")
                 if isinstance(split, dict):
                     if int(split.get("ephemeral_1h_input_tokens") or 0) > 0:
                         ttl = 3600
                     elif int(split.get("ephemeral_5m_input_tokens") or 0) > 0:
                         ttl = 300
-    out = (last, turn_at + ttl if turn_at is not None and ttl else None)
+    out = (last, turn_at + ttl if turn_at is not None and ttl else None, first)
     _usage_cache[paths[0]] = ((st.st_size, st.st_mtime), out)
     return out
 
@@ -1261,11 +1273,18 @@ def decide(cfg, s, ag, project, data, now, halted, busy, is_attached, send, inde
     if failed:
         return out(reason=f"alarm earlier; hk compact reset {name}")
     last = e.get("last") or {}
-    if last.get("action") in ("verified", "cleared") and last.get("ctx_after") is not None and \
-            ctx < last["ctx_after"] + 0.25 * rule["soft"]:
+    if last.get("action") in ("verified", "cleared") and last.get("ctx_after") is not None:
         # After a compact the context starts at its base (system prompt, tools); acting again before it
         # has grown would loop when the threshold sits close to that base.
-        return out(reason=f"grown too little since the last {'compact' if last['action'] == 'verified' else 'clear'}")
+        grown_from = last["ctx_after"]
+        if phase == "soft" and rule["first_turn_base"] and last["action"] == "verified":
+            # A verified compact's ctx_after is the summary alone: count from the first turn after it, kept
+            # once seen (the transcript's tail moves on).
+            if not last.get("base"):
+                last["base"] = first_turn_after_compact(cdir, sid)
+            grown_from = last["base"] or grown_from
+        if ctx < grown_from + 0.25 * rule["soft"]:
+            return out(reason=f"grown too little since the last {'compact' if last['action'] == 'verified' else 'clear'}")
     base = {"session": s.name, "pane": pane, "agent": name, "claude_session": sid, "ctx_before": ctx,
             "ctx_after": None, "phase": phase, "dry_run": rule["dry_run"]}
     if tx_only:
