@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as config_mod, context, dialogs, herdr, i18n, pools as pools_mod, providers
+from .lane_lock import open_private_append
 
 IDLE = ("idle", "done")
 HARD_MIN_IDLE = 10      # seconds of idle enough to act once the agent was asked to prepare (hard and soft)
@@ -90,7 +91,7 @@ def ts_of(value):
 
 
 def log(entry):
-    with open(log_path(), "a") as fh:
+    with open_private_append(log_path()) as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -1936,7 +1937,7 @@ def tail(n=20, follow=False, keep=None, group=None):
     lines a caller may not see before the last `n` are taken, and the lines left out are counted on a last line.
     `group(lines) -> [(heading, lines)]` prints the lines under headings (a human on several pools)."""
     path = log_path()
-    path.touch()
+    path.touch(mode=0o600)
     lines = path.read_text().splitlines()
     hidden = 0
     if keep:

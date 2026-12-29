@@ -678,7 +678,7 @@ def server_priority_checks(cfg, check):
         if not found:
             check(WARN, f"Herdr server {name}: PRI not read",
                   f"no process '{' '.join(['herdr', *herdr.session_args(name), 'server'])}' matched; "
-                  "see ps -axo pid,pri,args | grep herdr",
+                  "see ps -axo pid,pri,comm | grep herdr",
                   id="server_priority", unlocks="", pools=where)
             continue
         low = found[1] <= herdr.SERVER_LOW_PRI

@@ -624,7 +624,7 @@ lock still serialises its users and nothing is reprioritised.
 
 ```sh
 hk lanes run [--lane heavy|light] [--owner LABEL] [--timeout-min N] [--min-free-mb N] -- COMMAND…   # queue, run while holding
-hk lanes status                                              # the governor's table, then the holder; last line `exclusive: HELD|free; light: n/N`
+hk lanes status                                              # the governor's table, then the holder (programs, not arguments); last line `exclusive: HELD|free; light: n/N`
 hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own holder (the process group of its command) and free the lane
 ```
 
@@ -679,9 +679,9 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
   while holding it is forwarded to the command's group (SIGKILL after 10 s), the lane is released and the exit status
   is 130.
 - **Audit log** `<lock_dir>/lane-audit.log`: one `key=value` line per release (`owner= stall_ms= run_ms= rc= cmd=
-  lane=heavy`) and one per `ABORTED`, `REAPED` and `SIGNALED` event, with the caller (pid, parent and its command,
-  cwd, argv) and the target; written before the first signal is sent, never with the environment. A line that cannot
-  be written is printed and never blocks the kill.
+  lane=heavy`) and one per `ABORTED`, `REAPED` and `SIGNALED` event, with the caller (pid, parent and its program,
+  cwd, program) and the target; written before the first signal is sent, never with the environment. A line that
+  cannot be written is printed and never blocks the kill. The file is readable by its owner only.
 - **Several tools, one lock.** The directory layout and the `owner.json` fields are a wire format: another tool that
   uses the same names can share `lock_dir` with `hk lanes run`, and the governor protects whichever holds it. `hk
   doctor` warns about a `lock_dir` that is not writable and about a holder that is gone.
@@ -711,7 +711,10 @@ hk lanes abort [--lane heavy|light] [--as LABEL]             # stop your own hol
 - **Status.** `hk lanes status` prints the holder of the exclusive lane, one line per held light slot, the live
   priority waiter, one line per queued waiter (`queue heavy #1: 'label' (pid N, waiting M min)`), and ends with
   `exclusive: HELD|free; light: n/N` (`n` slots held by a live process out of `N`).
-- The resource gates (headroom, pressure) are not in this release.
+- **No arguments.** `status`, the lane's messages, the audit log and the daemon's `lane_*` log lines show a command
+  as its program, the script or module of an interpreter, words from a fixed list (`run`, `test`, `build`, `ci`, …)
+  and `...` for the rest: `mise run ci`, `go test ...`, `bash run.sh ...`. A command line can carry a token, and
+  what `hk` prints ends up in its reader's transcript.
 
 To roll back: stop using `hk lanes run`. The four keys of the priority queue and the light lane (`priority_prefixes`,
 `priority_yield_max_min`, `light_slots`, `light_held_env`) are unknown to a release before 0.68.0, which reports an

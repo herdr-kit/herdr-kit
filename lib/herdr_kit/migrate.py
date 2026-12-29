@@ -44,6 +44,7 @@ from . import (
     restart,
     switch,
 )
+from .procargs import brief
 
 # What a probe of Herdr and Claude Code measured about two sessions that share one Claude profile: `None` while it has not
 # been measured (`SHARED` is then the refusal); else `{"survives_exit": bool, "clear": [<herdr args, "{pane}" for the pane>]
@@ -469,7 +470,7 @@ def other_runs(own_pid):
     for line in out.splitlines():
         parts = line.split(None, 1)
         if switch.HANDOFF_NEEDLE in line and parts and parts[0] != str(own_pid):
-            found.append(line.strip())
+            found.append(f"{parts[0]} {brief(parts[1])}")
     return found
 
 

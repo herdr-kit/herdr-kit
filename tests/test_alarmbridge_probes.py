@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         status = 503 if self.path == "/down" else 200
         body = b"x" * (200 * 1024) if self.path == "/big" else json.dumps(HEALTHY).encode()
+        # recorded before the answer: the client may read the list the moment it has the body
+        self.server.seen.append(dict(self.headers))
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -92,7 +94,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except OSError:
             pass
-        self.server.seen.append(dict(self.headers))
 
     def log_message(self, *args):
         pass

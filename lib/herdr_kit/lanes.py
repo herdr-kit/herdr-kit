@@ -18,6 +18,8 @@ from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .procargs import brief
+
 Proc = namedtuple("Proc", "pid ppid pgid uid pri start command")
 
 DEFAULT_PATTERNS = ("vitest", "turbo run test", "mise run (ci|test)", "ci-local", "ci-job-runner", "scan-trace/regen",
@@ -263,7 +265,7 @@ def tick(cfg, run_ps=run_ps, setprio=os.setpriority, log=None, state_path=None, 
             if (action, pid) in state["said"]:
                 continue
             entry = {"at": _iso(now), "action": f"lane_{action}", "pid": pid, "pattern": pattern,
-                     "command": procs[pid].command[:120]}
+                     "command": brief(procs[pid].command)}
             if dry:
                 entry["dry_run"] = True
             log(entry)
@@ -288,7 +290,7 @@ def _owners(st):
 
 
 def status(cfg, run_ps=run_ps, uid=None, state_path=None, clock=time.time):
-    """One line per lane or protected process (pid, PRI, state, pattern, command), then what the next tick does."""
+    """One line per lane or protected process (pid, PRI, state, pattern, program), then what the next tick does."""
     st = cfg.lanes
     uid = os.getuid() if uid is None else uid
     procs = parse_ps(run_ps(), clock())
@@ -298,7 +300,7 @@ def status(cfg, run_ps=run_ps, uid=None, state_path=None, clock=time.time):
     for pid in sorted(set(lane) | shielded):
         p = procs[pid]
         state = "protected" if pid in shielded else "background" if p.pri == BACKGROUND_PRI else "normal"
-        lines.append(f"{pid} {p.pri} {state} {lane.get(pid, '-')} {p.command[:80]}")
+        lines.append(f"{pid} {p.pri} {state} {lane.get(pid, '-')} {brief(p.command)}")
     if not st["enabled"]:
         lines.append("next tick: off")
     else:

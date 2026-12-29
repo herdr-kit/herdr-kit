@@ -40,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import activate, compact, config as config_mod, crons, herdr, i18n, providers, reconcile
+from .procargs import launch_line
 
 WINDOW = ("03:00", "05:30")
 READY_MINUTES = 10
@@ -465,7 +466,7 @@ def restart_other(cfg, r, reason, outside_window, dry_run, new_conversation):
         return False
     why = reason or outside_window or "asked by hand"
     mode = "new conversation from the state file" if new_conversation else "resume"
-    print(f"{label}: restart ({why}; {mode}); in {cwd}; launch: {adapter.process} {shlex.join(args)}")
+    print(f"{label}: restart ({why}; {mode}); in {cwd}; launch: {adapter.process} {launch_line(args)}")
     print(f"dry run only: {run_reason(kind)}")
     return True
 
@@ -521,7 +522,7 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
     state = config_mod.expand(compact.fill(rule["state_file"] or default, values))
     values["state_file"] = values["state_file_latest"] = state
     mode = "new conversation from the state file" if new_conversation else "resume"
-    print(f"{r['session']}/{agent}: restart ({why}; {mode}); in {cwd}; launch: claude {shlex.join(args)}")
+    print(f"{r['session']}/{agent}: restart ({why}; {mode}); in {cwd}; launch: claude {launch_line(args)}")
     if dry_run:
         return True
     key = f"{r['session']}/{r['pane']}@hk-restart"
@@ -534,7 +535,7 @@ def restart(cfg, agent, session=None, reason=None, outside_window=None, dry_run=
                          + "\n" + i18n.message("crons.list_first", cfg.ui["language"]), timeout=15)
         except herdr.InputHeld:         # the operator's draft is never typed into
             return stop(r, "unsent text in the input box: nothing typed")
-        log(r, "restart_prepare", f"id {ident}; {why}; {mode}; cwd {cwd}; claude {shlex.join(args)}")
+        log(r, "restart_prepare", f"id {ident}; {why}; {mode}; cwd {cwd}; claude {launch_line(args)}")
         rx = re.compile(rf"READY-FOR-RESTART\s+id={ident}\s+state=(\S+)|(DEFER)-RESTART\s+id={ident}")
         m = wait_for(r["cdir"], r["sid"], rx, sent - 5, READY_MINUTES)
         if not m:
@@ -583,8 +584,8 @@ def relaunch(cfg, r, rule, args, cwd, values, ident, expected=None, new_conversa
         start(r, args)
         proc = claude_process(r["session"], r["pane"])
         if not proc or proc.get("cwd") != cwd or proc["argv"][1:] != args:
-            got = f"cwd {proc and proc.get('cwd')}, argv {proc and proc['argv']}"
-            return fail(r, f"new process differs: {got}; expected cwd {cwd}, claude {shlex.join(args)}")
+            got = f"cwd {proc and proc.get('cwd')}, argv {proc and launch_line(proc['argv'])}"
+            return fail(r, f"new process differs: {got}; expected cwd {cwd}, claude {launch_line(args)}")
         template = rule["resume_template"]
         if new_conversation:            # a rule's own resume_template speaks of a resumed conversation
             template = cfg.restart["fresh_template"]
